@@ -389,5 +389,6 @@
   "P2.24": "zig-utils/zig-regex#60",
   "P2.25": "zig-utils/zig-regex#61",
   "P2.26": "zig-utils/zig-regex#62",
-  "P2.27": "zig-utils/zig-regex#63"
+  "P2.27": "zig-utils/zig-regex#63",
+  "P6.24": "zig-utils/zig-anti-virus#111"
 }

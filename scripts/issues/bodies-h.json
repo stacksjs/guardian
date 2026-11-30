@@ -253,5 +253,35 @@
    "CRS still matches identically to PCRE2, with no slowdown in the CRS benchmark",
    "`zig build test` passes"
   ]
+ },
+ {
+  "key": "P6.24",
+  "goal": "Peak process memory with N workers stays near the configured budget plus the nominal figure, instead of growing by each worker's resident scratch.",
+  "refs": [
+   "docs/experiments/P5-adversarial-memory.md",
+   "src/engine/scratch.zig",
+   "src/engine/budget.zig",
+   "src/fmt/adversarial.zig",
+   "tools/adversarial_mem.zig",
+   "zig-utils/zig-anti-virus#58"
+  ],
+  "scope": [
+   "Take materialisation slabs over 1 MiB from the shared big-window budget, as decoder windows already are",
+   "Count a decoder work buffer against the budget for as long as its pages stay touched, or trim the worker's scratch when its token goes back",
+   "Wire Scratch.trim into the worker pool's idle path",
+   "Rerun adversarial-mem with 1, 4 and one worker per core on macOS and Linux and update the experiment doc"
+  ],
+  "notes": [
+   "P5.20 measured per-worker scratch outside the budget: up to 16.7 MiB on the adversarial corpus and up to the 64 MiB reservation on stacked decoders (49.3 MiB measured on zip-in-zst-twice)",
+   "With ten workers the walk path peaked at 168 to 170 MiB, over P5.01's budget + nominal line of 125.0 MiB; up to four workers fit",
+   "The gate passed on a restated ceiling, budget + nominal + workers x the 64 MiB scratch reservation; this issue is what brings it back toward budget + nominal",
+   "No production worker calls Scratch.trim yet"
+  ],
+  "accept": [
+   "adversarial-mem with one worker per core stays under the 125.0 MiB budget + nominal line on macOS and Linux, or the doc records the remaining excess and why",
+   "The budget's peak still never exceeds its capacity, and an exhausted budget refuses rather than allocates",
+   "adversarial-mem gates on the tighter ceiling",
+   "`zig build test` passes"
+  ]
  }
 ]
