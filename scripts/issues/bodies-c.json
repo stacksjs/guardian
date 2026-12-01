@@ -354,19 +354,22 @@
       "Load generator speaking the clamd protocol to both daemons",
       "Memory sampler at 10 Hz from /proc/<pid>/smaps_rollup (Private_Dirty, Anonymous, RSS, PSS) and macOS task_info phys_footprint, built on zig-benchmarks' external-process mode",
       "Metrics: files/s, MB/s, CPU time, INSTREAM p50/p95/p99/p99.9, startup to first PING, reload peak, faults, syscalls per file, candidates per MB, hashed bytes skipped",
-      "JSON result files with hardware, commit, database version; `zav bench --compare a.json b.json`"
+      "JSON result files with hardware, commit, database version; `zav bench --compare a.json b.json`",
+      "Prefilter counters carried over from P4.16 (zig-utils/zig-anti-virus#33): stage one and stage two on the PE partition over B1 and B2 with SMT on and off on an x86_64 host with two threads per core, and hardware cache-miss counts per MB (perf stat on Linux)"
     ],
     "out_of_scope": [
       "CI gating on the results (P6.22)"
     ],
     "notes": [
       "Results are reported as medians of 5 runs with Mann-Whitney comparison",
-      "The malware corpus never enters CI artifacts or the repository"
+      "The malware corpus never enters CI artifacts or the repository",
+      "P4.16 closed without these: the maintainer's Apple Silicon machine has no SMT and no unprivileged cache-miss counters, and the hosted runners do not allow toggling SMT"
     ],
     "accept": [
       "One command runs B1 and S1 against zavd and clamd and writes comparable result files",
       "Memory sampler output matches a manual smaps_rollup read within 1%",
-      "README documents how to reproduce every number"
+      "README documents how to reproduce every number",
+      "docs/experiments/E2-prefilter.md gains SMT on/off rates and cache-miss counts per MB for the PE partition on x86_64, with hardware details"
     ]
   },
   {
