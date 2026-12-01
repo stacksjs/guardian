@@ -283,5 +283,150 @@
    "adversarial-mem gates on the tighter ceiling",
    "`zig build test` passes"
   ]
+ },
+ {
+  "key": "P6.25",
+  "goal": "The layer scan matches an object re-typed by a magic found past its head, or by a disk-image magic, first as the type it had before, as clamscan does, so no detection of that type is lost.",
+  "refs": [
+   "src/engine/layerscan.zig",
+   "src/fmt/ftm.zig",
+   "docs/clean-room.md",
+   "docs/experiments/P4-gate.md",
+   "tests/differential/cases/scan-model.case",
+   "zig-utils/zig-anti-virus#38"
+  ],
+  "scope": [
+   "ASCII text whose HTML magic lies past byte 1024: matched raw with target 0, then scanned as HTML (zav types it HTML and skips the raw pass)",
+   "ASCII text with an MHTML or ISO 9660 magic past the head: the text pass with targets 0 and 7 before the re-typed scan",
+   "GIF, PNG, JPEG and PDF re-typed to UDF by a magic in the first 32 KiB: keep the raw pass with the image or PDF target",
+   "A GIF with an HTML magic in its head and a UDF magic later: typed UDF with no HTML scan, as clamscan does",
+   "Record each rule black-box in scan-model.case with clamscan 1.5.4, a case that fails on the old code"
+  ],
+  "notes": [
+   "Found by the second review of the P4.21 gate (zig-utils/zig-anti-virus#38). A real target-0 signature on a VBS-like text file with an HTML tag after about 1.9 KB is found by clamscan and missed by zav",
+   "P4.21 already scans a GIF with an HTML magic anywhere in it raw first, then as HTML; this issue generalises that to the other re-types",
+   "The raw-file gate builds no text sample with a body before a far HTML tag, so it cannot see these"
+  ],
+  "accept": [
+   "scan-model.case covers HTML, MHTML, ISO 9660 and UDF magics past the head, for text, GIF, PNG, JPEG and PDF, and `zig build diff` passes",
+   "clean-room.md's scan model states the re-typing rules with their offsets",
+   "The realdb gate still agrees on every sample"
+  ]
+ },
+ {
+  "key": "P6.26",
+  "goal": "Whole-file hashes and the first reported detection follow libclamav: no hash on objects it never hashes, and the same signature named first when several match.",
+  "refs": [
+   "src/engine/layerscan.zig",
+   "src/engine/hashscan.zig",
+   "docs/clean-room.md",
+   "zig-utils/zig-anti-virus#38"
+  ],
+  "scope": [
+   "No whole-file hash for an object typed HTML from its head (clamscan reports no .hdb or .hsb hit there, as a file or as a member; it does with --scan-html=no)",
+   "Check the whole-file hash after the object's raw body pass and after its container members, the order clamscan reports in",
+   "Within one buffer, report a target-specific signature before a target-0 one, as clamscan does even when the target-0 match comes earlier",
+   "Cases for each in scan-model.case or hash.case"
+  ],
+  "notes": [
+   "Found by the second review of the P4.21 gate. With --allmatch the sets already agree; without it clamscan and zav name different signatures",
+   "IGNORED objects are already skipped whole, hashes included (P4.21)"
+  ],
+  "accept": [
+   "Cases pin the HTML hash rule and the reporting order without --allmatch, and `zig build diff` passes",
+   "The layer scan's header comment states the order"
+  ]
+ },
+ {
+  "key": "P6.27",
+  "goal": "The layer scan finds archives appended to or embedded in objects that are not containers (images, text, binary data) and scans their members, as clamscan does through its self-extractor magics.",
+  "refs": [
+   "src/engine/layerscan.zig",
+   "src/fmt/scan.zig",
+   "src/fmt/ftm.zig",
+   "zig-utils/zig-anti-virus#38"
+  ],
+  "scope": [
+   "A ZIP appended to a GIF, PNG, JPEG, text or binary-data object: its members are scanned",
+   "The same for the other self-extractor magics the database names (RAR, CAB, 7z, ARJ)",
+   "Reuse what fmt/scan.zig's walker already does for appended archives",
+   "Cases recorded with clamscan 1.5.4"
+  ],
+  "notes": [
+   "Found by the second review of the P4.21 gate: clamscan --allmatch detects a member signature in all five carriers, zav in none",
+   "Not in known.txt before this issue"
+  ],
+  "accept": [
+   "Cases for each carrier and archive type, and `zig build diff` passes",
+   "clean-room.md's scan model lists the rule"
+  ]
+ },
+ {
+  "key": "P6.28",
+  "goal": "HandlerType logical signatures are covered by differential cases, and the layer scan follows clamscan for the GIF and HTML handlers.",
+  "refs": [
+   "src/engine/layerscan.zig",
+   "docs/clean-room.md",
+   "tests/differential/cases/ldb.case",
+   "zig-utils/zig-anti-virus#38"
+  ],
+  "scope": [
+   "A HandlerType:CL_TYPE_GIF signature matching the HTML forms of a GIF or an HTML file",
+   "HandlerType:CL_TYPE_HTML signatures, which clamscan 1.5.4 never alerts on when loaded alone, even on an HTML file",
+   "A HandlerType equal to the file's own type, and one that re-scans a container member",
+   "Correct clean-room.md's HandlerType rule to what the cases show"
+  ],
+  "notes": [
+   "No differential case exercises HandlerType today; the 12 HandlerType signatures in the databases are checked only by the raw-file gate",
+   "Found by the second review of the P4.21 gate"
+  ],
+  "accept": [
+   "HandlerType cases recorded with clamscan 1.5.4 pass in `zig build diff`",
+   "The realdb gate still agrees on every sample"
+  ]
+ },
+ {
+  "key": "P6.29",
+  "goal": "Every target type the databases use has signature differentials, not only targets 0, PE, ELF and mail.",
+  "refs": [
+   "tests/differential/cases/",
+   "tools/diff/realdb.py",
+   "tools/diff/gate.py",
+   "docs/experiments/P4-gate.md",
+   "zig-utils/zig-anti-virus#38"
+  ],
+  "scope": [
+   "Cases with body and logical signatures for OLE2 (2), HTML (3), graphics (5), text (7), Mach-O (9), PDF (10), SWF (11) and Java (12), on fixtures of each type",
+   "Optionally extend realdb.py gate to build typed samples for the database signatures of those targets (about 16,000 in main 63 and daily 28197)",
+   "Build one alternative of each OR group at the same offset in the gate generator (about 500 target-0 signatures are left out for it)"
+  ],
+  "notes": [
+   "The P4.21 gate covers target-0 .ndb and .ldb signatures; the case suite has no target 2, 9, 10, 11 or 12 signature",
+   "Counts from main 63 and daily 28197: OLE2 6,035; HTML 4,802; text 2,392; Mach-O 2,121; SWF 258; PDF 230; graphics 76; Java 38"
+  ],
+  "accept": [
+   "At least one recorded case per target type, and `zig build diff` passes",
+   "docs/experiments/P4-gate.md, or its successor, states which targets the gate and the cases cover"
+  ]
+ },
+ {
+  "key": "P6.30",
+  "goal": "A .cdb filename regex with an unmatched closing parenthesis loads and matches as libclamav does.",
+  "refs": [
+   "src/compile/cdb.zig",
+   "tests/differential/cases/cdb.case",
+   "zig-utils/zig-anti-virus#38"
+  ],
+  "scope": [
+   "posixPattern: a `)` with no open group is a literal, with or without a leading `(?i)` (clamscan 1.5.4 loads `a)`, `(?i)a)`, `)` and `(a))b`)",
+   "Find what `(a)b)` matches (it loads in clamscan 1.5.4)",
+   "Cases in cdb.case"
+  ],
+  "notes": [
+   "Found by the first review of the P4.21 gate; no line in main 63 or daily 28197 is affected"
+  ],
+  "accept": [
+   "The cases pass in `zig build diff`, and the realdb refusal check still lists no .cdb line"
+  ]
  }
 ]

@@ -2,7 +2,7 @@
   "__labels:stacksjs/guardian": "area:app,area:build,area:cli,area:deploy,area:desktop,area:docs,area:graph,area:ui,area:update,area:waf,blocked,epic,guardian,needs-human,phase:0,phase:1,phase:10,phase:11,phase:12,phase:13,phase:2,phase:3,phase:4,phase:5,phase:6,phase:7,phase:8,phase:9,ready,size:L,size:M,size:S,type:gate,type:infra,type:new",
   "__labels:zig-utils/zig-starter": "area:build,area:capi,blocked,epic,guardian,needs-human,phase:1,ready,size:M,size:S,type:fix,type:gate,type:infra,type:new,type:test",
   "__labels:zig-utils/zig-benchmarks": "area:bench,blocked,epic,guardian,needs-human,phase:1,ready,size:M,size:S,type:new,type:port",
-  "__labels:zig-utils/zig-anti-virus": "area:bench,area:build,area:capi,area:cli,area:cve,area:daemon,area:db,area:docs,area:engine,area:formats,area:hash,area:host,area:match,area:runtime,area:update,area:watch,blocked,epic,guardian,needs-human,phase:1,phase:3,phase:4,phase:5,phase:6,phase:7,ready,size:L,size:M,size:S,type:experiment,type:gate,type:infra,type:new,type:perf,type:test",
+  "__labels:zig-utils/zig-anti-virus": "area:bench,area:build,area:capi,area:cli,area:cve,area:daemon,area:db,area:docs,area:engine,area:formats,area:hash,area:host,area:match,area:runtime,area:update,area:watch,blocked,epic,guardian,needs-human,phase:1,phase:3,phase:4,phase:5,phase:6,phase:7,ready,size:L,size:M,size:S,type:experiment,type:fix,type:gate,type:infra,type:new,type:perf,type:test",
   "__labels:zig-utils/zig-mime": "area:build,area:formats,blocked,epic,guardian,needs-human,phase:1,phase:2,ready,size:M,size:S,type:fix,type:gate,type:infra,type:new,type:port,type:test",
   "__labels:zig-utils/zig-regex": "area:bench,area:lib,blocked,epic,guardian,needs-human,phase:2,ready,size:M,size:S,type:fix,type:gate,type:new,type:perf",
   "__labels:zig-utils/zig-xml": "area:lib,blocked,epic,guardian,needs-human,phase:2,ready,size:M,type:new",
@@ -390,5 +390,11 @@
   "P2.25": "zig-utils/zig-regex#61",
   "P2.26": "zig-utils/zig-regex#62",
   "P2.27": "zig-utils/zig-regex#63",
-  "P6.24": "zig-utils/zig-anti-virus#111"
+  "P6.24": "zig-utils/zig-anti-virus#111",
+  "P6.25": "zig-utils/zig-anti-virus#112",
+  "P6.26": "zig-utils/zig-anti-virus#113",
+  "P6.27": "zig-utils/zig-anti-virus#114",
+  "P6.28": "zig-utils/zig-anti-virus#115",
+  "P6.29": "zig-utils/zig-anti-virus#116",
+  "P6.30": "zig-utils/zig-anti-virus#117"
 }
