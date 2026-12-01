@@ -455,15 +455,18 @@
     "scope": [
       "Run M1 through zavd and through clamd with bytecode on and off; diff detection sets",
       "Run B1 through zavd; any detection is a false positive to explain",
-      "Group misses by cause: unsupported format, normaliser difference, signature semantics, bytecode-only"
+      "Group misses by cause: unsupported format, normaliser difference, signature semantics, bytecode-only",
+      "Run `prefilter deferral-diff` on M1 with the deferred build and the `--no-defer` build of the same CVDs (carried over from P4.10, zig-utils/zig-anti-virus#27)"
     ],
     "notes": [
       "Pass line: at least 99.5% parity with clamd --bytecode=no on supported types and zero new false positives",
-      "The coverage report from the compiler explains signature-level gaps"
+      "The coverage report from the compiler explains signature-level gaps",
+      "P4.10 closed on its stand-ins: `prefilter -- planted` with no mismatch, and deferral-diff on B1, B2 and S1 (docs/experiments/E3-atoms.md); only the run on M1 was left"
     ],
     "accept": [
       "Parity report committed with counts and the top missing families",
-      "An issue opened for each miss cluster larger than 0.05% of detections"
+      "An issue opened for each miss cluster larger than 0.05% of detections",
+      "deferral-diff on M1 reports no conclusive verdict that differs between the deferred and non-deferred builds, and the run is recorded in E3"
     ]
   },
   {
