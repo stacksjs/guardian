@@ -428,5 +428,204 @@
   "accept": [
    "The cases pass in `zig build diff`, and the realdb refusal check still lists no .cdb line"
   ]
+ },
+ {
+  "key": "P6.31",
+  "goal": "The scan pipeline types an object's body magics in one pass over its bytes, so `.ftm` typing stops being the largest cost of a scan.",
+  "refs": [
+   "src/fmt/ftm.zig",
+   "src/match/verify_vm.zig",
+   "src/engine/scan.zig",
+   "bench/results/pipeline-apple-m2-pro-2026-12-04.md"
+  ],
+  "scope": [
+   "Replace `ftm.classify`'s per-entry `bodyMatches` (a `verify_vm.Scanner` literal search for every body magic over the whole object) with one pass that finds every body magic at once, for example from stage one's candidates or a small multi-literal matcher built at compile time",
+   "Keep libclamav's typing order and results: the same type for every object, the same match offsets for the `.ftm` entries that report them",
+   "Record pipeline-bench on B1 and B2 before and after"
+  ],
+  "out_of_scope": [
+   "Changing which magics re-type an object (P6.25)",
+   "Header (offset) magics, which are already checked in place"
+  ],
+  "notes": [
+   "P6.03's first recorded run (zig-utils/zig-anti-virus#61): `ftm.classify` is 47.8% of the pipeline's time on B1, almost all in `bodyMatches`. Its cost grows with the number of body magics times the object's bytes",
+   "The full pipeline runs at 22.6 MB/s on B1 against 939.6 MB/s for stages one and two on an Apple M2 Pro; the layer scan has the same cost"
+  ],
+  "accept": [
+   "Typing is under 10% of the pipeline's time on B1 in a profile on the same machine",
+   "pipeline-bench's full-pipeline rate on B1 at least doubles against the 2026-12-04 result",
+   "`zig build diff`, the raw-file gate and the real-database cases agree as before, with no known.txt change"
+  ]
+ },
+ {
+  "key": "P6.32",
+  "goal": "Setting up a scan of one object costs time in proportion to what the previous scan used, not the size of every per-worker table, so small objects meet the 15 us line.",
+  "refs": [
+   "src/engine/bodyscan.zig",
+   "src/engine/scan.zig",
+   "bench/main.zig",
+   "bench/results/pipeline-apple-m2-pro-2026-12-04.md"
+  ],
+  "scope": [
+   "Find what `bodyscan.Session.beginWith` clears per object (mostly memset of per-worker state) and clear only what the last scan touched, with generation counters or dirty lists",
+   "Keep results byte-identical: the scan-mix byte-identity and fused-equals-seal tests in `engine/scan_test.zig` must still pass",
+   "Record the 4 KiB per-object case of `zig build bench` on the full database before and after"
+  ],
+  "out_of_scope": [
+   "`.ftm` typing (P6.31) and the `.cdb` regex reload (P6.33), which are the other per-object costs"
+  ],
+  "notes": [
+   "P6.03's first recorded run: `beginWith` is 12.6% of the pipeline's time on B1, and one 4 KiB object takes 142.9 us at the median (p99 166.8 us) on the full database, against a 15 us line"
+  ],
+  "accept": [
+   "`beginWith` is under 2% of a B1 profile",
+   "The 4 KiB case improves by at least the share `beginWith` had, on the same machine",
+   "`zig build test` passes, including the zero-heap and byte-identity tests"
+  ]
+ },
+ {
+  "key": "P6.33",
+  "goal": "A container signature's regexes are loaded and checked once per scan, not once per container member.",
+  "refs": [
+   "src/match/regex_pool.zig",
+   "src/engine/container.zig",
+   "src/match/program.zig",
+   "bench/results/pipeline-apple-m2-pro-2026-12-04.md"
+  ],
+  "scope": [
+   "Find why `RegexPool.get` from `CdbHook.check` reloads programs (`Program.load` and `checksumOf`) for every zip member, and keep loaded programs for the life of a pipeline or engine",
+   "Bound the kept programs by the existing regex cache cap",
+   "A test that scanning a zip of many members loads each `.cdb` regex once"
+  ],
+  "out_of_scope": [
+   "Regex matching speed itself"
+  ],
+  "notes": [
+   "P6.03's first recorded run: `RegexPool.get` under the `.cdb` hook is 7.2% of the pipeline's time on B1, mostly `Program.load` and its checksum"
+  ],
+  "accept": [
+   "`Program.load` no longer appears under `CdbHook.check` in a B1 profile beyond the first member",
+   "`zig build diff` and the real-database cases agree as before"
+  ]
+ },
+ {
+  "key": "P6.34",
+  "goal": "zav-diff, `zav scan` and the daemon scan with the pipeline by default, and the layer scan stays only where it earns its keep.",
+  "refs": [
+   "tools/diff/zav_diff.zig",
+   "src/cli/zav.zig",
+   "src/engine/layerscan.zig",
+   "src/engine/scan.zig"
+  ],
+  "scope": [
+   "Default zav-diff and the gate to `--engine pipeline`, keeping `--engine layer` while it is useful as an oracle",
+   "Move `zav scan` onto the pipeline: today it is hash-only, so its verdicts change, and the change is written down",
+   "Decide whether to retire layerscan or keep it as a test oracle, and record the reason"
+  ],
+  "out_of_scope": [
+   "Throughput work (P6.31, P6.32, P6.33), which should land first so the default is not slower than it needs to be"
+  ],
+  "notes": [
+   "P6.03 left the pipeline opt-in: every differential check agrees with the layer scan, and the pipeline is 12% to 18% faster on B1 and B2"
+  ],
+  "accept": [
+   "zav-diff, `zav scan` and the gate use the pipeline unless told otherwise",
+   "The raw-file gate, the real-database cases and `zig build diff` agree as before"
+  ]
+ },
+ {
+  "key": "P6.35",
+  "goal": "Nested containers are followed to libclamav's default depth of 17, with differential evidence that verdicts agree.",
+  "refs": [
+   "src/engine/layerscan.zig",
+   "src/engine/scan.zig",
+   "tests/differential"
+  ],
+  "scope": [
+   "Raise `max_depth` from 8 to 17 in one commit",
+   "Differential cases for nests of 9 to 18 levels across zip, gzip, tar and mail, against recorded libclamav verdicts",
+   "Rerun the 256 KiB-stack test and adversarial-mem at the new depth"
+  ],
+  "out_of_scope": [
+   "Per-level limit scopes: P6.03 kept one Tracker per root"
+  ],
+  "notes": [
+   "Maintainer decision on P6.03: one Tracker per root and max_depth 8 for now; 17 lands in its own commit with evidence. Any known.txt change is reviewed and explained"
+  ],
+  "accept": [
+   "The new nest cases agree with libclamav",
+   "The 256 KiB-stack test and adversarial-mem pass at depth 17",
+   "`zig build diff` passes, and any known.txt change is explained in the commit"
+  ]
+ },
+ {
+  "key": "P6.36",
+  "goal": "A false-positive allowlist entry suppresses any detection of a file it names, not only whole-file hash detections.",
+  "refs": [
+   "src/engine/scan.zig",
+   "src/match/hashidx.zig"
+  ],
+  "scope": [
+   "On a detection that is not a whole-file hash, compute the allowlist digests lazily from the resident view or mapping and check them",
+   "Off by default until clamscan-recorded cases exist; then on",
+   "Differential cases with `.fp` and `.sfp` entries against recorded clamscan verdicts"
+  ],
+  "out_of_scope": [
+   "Hash and report order (P6.26)"
+  ],
+  "notes": [
+   "Listed as a P6.03 follow-up: the pipeline only consults the allowlist for hash detections today"
+  ],
+  "accept": [
+   "An allowlisted file with a body detection reports clean, as clamscan does",
+   "No cost on clean files: digests are computed only after a detection"
+  ]
+ },
+ {
+  "key": "P6.37",
+  "goal": "A large tar.gz child is scanned through its decompressed stream when its size is known, instead of being decoded to a spill and mapped.",
+  "refs": [
+   "src/engine/container.zig",
+   "src/engine/scan.zig",
+   "src/fmt/decode.zig"
+  ],
+  "scope": [
+   "Carry a known size into stream cursors so a container that needs the size does not force materialisation",
+   "Keep the `.cdb` container-size pins working, which is why tee-streaming was excluded in P6.03",
+   "Measure spill bytes and time on a large tar.gz before and after"
+  ],
+  "out_of_scope": [
+   "Containers that need random access"
+  ],
+  "notes": [
+   "P6.03 materialises large tar.gz children: decoded to an unlinked spill and then mapped"
+  ],
+  "accept": [
+   "A large tar.gz is scanned without a spill when its size is known",
+   "`zig build diff` and the real-database cases agree as before"
+  ]
+ },
+ {
+  "key": "P6.38",
+  "goal": "The Windows paths of P6.03's guarded mapping run in CI, not only compile.",
+  "refs": [
+   "src/rt/vm.zig",
+   "src/rt/fault.zig",
+   "src/engine/scan.zig"
+  ],
+  "scope": [
+   "Run the `rt/vm.zig` and `engine/scan.zig` tests on a Windows runner",
+   "Test that a file on a local fixed volume is mapped, and that one that is not (or a seam that says so) is read into scratch or gets a hash-only pass",
+   "Test the scan-cache device id from the volume serial"
+  ],
+  "out_of_scope": [
+   "Truncation tests: a mapped file cannot be truncated on Windows"
+  ],
+  "notes": [
+   "P6.03 compiled `mapGuarded`'s local-fixed-volume check and the scan cache's Windows device id for x86_64 Windows but never ran them"
+  ],
+  "accept": [
+   "A Windows CI job runs these tests and passes"
+  ]
  }
 ]

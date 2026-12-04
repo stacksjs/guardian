@@ -151,6 +151,14 @@ P6.27 | zav | Layer scan: scan the members of archives appended to images, text 
 P6.28 | zav | HandlerType differentials, the GIF and HTML handlers included | match | test | S | P4.21
 P6.29 | zav | Signature differentials for the OLE2, HTML, text, Mach-O, PDF, SWF, Java and graphics targets | match | test | M | P4.21
 P6.30 | zav | .cdb filename regexes: an unmatched closing parenthesis is a literal, as libclamav loads it | match | fix | S | P4.21
+P6.31 | zav | Pipeline: type an object's body magics in one pass, not one search per magic | engine | perf | M | P6.03
+P6.32 | zav | Pipeline: per-object setup that clears only the state the last scan touched | engine | perf | S | P6.03
+P6.33 | zav | .cdb hook: keep loaded regex programs across container members | match | perf | S | P6.03
+P6.34 | zav | Make the scan pipeline the default for zav-diff, zav scan and the daemon | engine | new | M | P6.03 P6.31 P6.32 P6.33
+P6.35 | zav | Raise max_depth from 8 to 17 with differential evidence | engine | fix | S | P6.03
+P6.36 | zav | False-positive allowlist for detections that are not whole-file hashes | engine | new | M | P6.03 P6.26
+P6.37 | zav | Large tar.gz children: scan through a known-size stream instead of a spill | engine | perf | M | P6.03
+P6.38 | zav | Windows: exercise guarded mappings and the local-fixed-volume rule at runtime | runtime | test | S | P6.03
 
 ## P7 | P7 Host protection, CVE automation and real-time watching | linux-guardian's checks done properly, CVE matching from KEV, NVD and OSV, and on-access scanning.
 P7.01 | zav | Findings model, scoring, server context and suppression config | host | new | S | P3.13
