@@ -627,5 +627,36 @@
   "accept": [
    "A Windows CI job runs these tests and passes"
   ]
+ },
+ {
+  "key": "P6.39",
+  "goal": "Each zav and zavd thread carries only the signal stack it needs, so worker threads stop paying 256 KiB of thread-local storage apiece on Linux.",
+  "refs": [
+   "src/cli/zav.zig",
+   "src/cli/zavd.zig",
+   "src/rt/pool.zig",
+   "src/rt/fault.zig",
+   "docs/DESIGN.md"
+  ],
+  "scope": [
+   "Measure private dirty memory per worker thread on Linux with glibc, idle and after a scan, with the default `std.options.signal_stack_size` (256 KiB) and with smaller values",
+   "Set `pub const std_options` in the zav and zavd roots to the smallest signal stack that still prints a usable stack trace on a crash, or none in release builds if that is the better trade, and write the reason down",
+   "Check that `rt/fault.zig`'s SIGBUS handler still runs correctly with the new signal stack (it runs on whatever stack the signal arrives on)",
+   "Update DESIGN section 8's per-worker row with the measured figure"
+  ],
+  "out_of_scope": [
+   "Test binaries, whose root is Zig's test runner and cannot set `std_options`",
+   "The idle and nominal memory gates themselves (P6.16)"
+  ],
+  "notes": [
+   "Found while fixing P6.03's 256 KiB-stack test on Linux (zig-utils/zig-anti-virus 714f868): Zig's standard library keeps a `signal_stack_size` (default 1 << 18) signal stack as a threadlocal, attached on every thread it starts",
+   "On glibc a thread's static TLS is carved from its stack, and glibc zeroes the TLS block when the thread starts. zav and zavd built for x86_64-linux-gnu have a 262,165-byte PT_TLS segment, almost all of it this signal stack, so each worker likely holds about 256 KiB of private memory for it: about 4 MiB with 16 workers against the 24 MB idle target. This is an estimate, not yet measured",
+   "It also sets a floor on worker stack size: a glibc thread cannot be given a stack smaller than its static TLS"
+  ],
+  "accept": [
+   "The per-worker private dirty figure is measured on Linux before and after, with the numbers in the commit or DESIGN section 8",
+   "zav and zavd's PT_TLS segment shrinks to match the chosen signal stack",
+   "A crash in a worker thread still prints a stack trace in Debug and ReleaseSafe builds, and the SIGBUS guard tests in rt/fault.zig and engine/scan.zig pass"
+  ]
  }
 ]

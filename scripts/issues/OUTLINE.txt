@@ -159,6 +159,7 @@ P6.35 | zav | Raise max_depth from 8 to 17 with differential evidence | engine |
 P6.36 | zav | False-positive allowlist for detections that are not whole-file hashes | engine | new | M | P6.03 P6.26
 P6.37 | zav | Large tar.gz children: scan through a known-size stream instead of a spill | engine | perf | M | P6.03
 P6.38 | zav | Windows: exercise guarded mappings and the local-fixed-volume rule at runtime | runtime | test | S | P6.03
+P6.39 | zav | Worker threads: size or drop std's 256 KiB per-thread signal stack in zav and zavd | runtime | perf | S | P6.01
 
 ## P7 | P7 Host protection, CVE automation and real-time watching | linux-guardian's checks done properly, CVE matching from KEV, NVD and OSV, and on-access scanning.
 P7.01 | zav | Findings model, scoring, server context and suppression config | host | new | S | P3.13
