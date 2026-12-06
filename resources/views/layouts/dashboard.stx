@@ -22,6 +22,29 @@ const mobileNavOpen = state(false)
 const colorMode = useColorMode()
 const consoleRole = state('Operator console')
 const isReadOnly = state(false)
+const quickQuery = state('')
+const quickResults = state<Record<string, any> | null>(null)
+const quickSearching = state(false)
+
+async function runQuickSearch(): Promise<void> {
+  const q = quickQuery().trim()
+  if (q.length < 2) {
+    quickResults.set(null)
+    return
+  }
+  quickSearching.set(true)
+  try {
+    const res = await fetch(`/api/operator/search?q=${encodeURIComponent(q)}&limit=5`)
+    if (res.ok)
+      quickResults.set(await res.json())
+  }
+  catch {
+    quickResults.set(null)
+  }
+  finally {
+    quickSearching.set(false)
+  }
+}
 
 onMount(() => {
   void fetch('/api/operator/me', { headers: { Accept: 'application/json' } })
@@ -81,6 +104,34 @@ function toggleTheme(): void {
           <button type="button" class="inline-flex items-center justify-center h-8 w-8 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Toggle color theme" title="Toggle theme">
             <i aria-hidden="true" class="h-4 w-4 i-hugeicons-moon-02"></i>
           </button>
+        </div>
+        <div class="pt-3 px-3">
+          <div class="flex gap-1.5">
+            <input type="search" class="text-xs gd-input" placeholder="Search IP, CVE, hash..." :value="quickQuery()" @input="quickQuery.set($event.target.value)" @keydown.enter="runQuickSearch()" aria-label="Search fleet telemetry">
+            <button type="button" class="px-2.5 text-xs gd-btn gd-btn-secondary" @click="runQuickSearch()" :disabled="quickSearching()">Go</button>
+          </div>
+          <div :if="quickResults()" class="mt-2 p-2.5 space-y-1.5 text-xs border rounded-lg gd-border gd-panel">
+            <div class="flex items-center justify-between">
+              <span class="font-semibold" x-text="(quickResults()?.totalHits || 0) + ' hit(s)'"></span>
+              <button type="button" class="gd-link" @click="quickResults.set(null)">Close</button>
+            </div>
+            <div :if="(quickResults()?.hosts || []).length > 0">
+              <span class="gd-muted">Hosts:</span>
+              <span class="ml-1" x-text="(quickResults()?.hosts || []).map((h: any) => h.name).join(', ')"></span>
+            </div>
+            <div :if="(quickResults()?.detections || []).length > 0">
+              <span class="gd-muted">Detections:</span>
+              <span class="ml-1" x-text="(quickResults()?.detections || []).map((d: any) => d.signature).join(', ')"></span>
+            </div>
+            <div :if="(quickResults()?.cves || []).length > 0">
+              <span class="gd-muted">CVEs:</span>
+              <span class="ml-1 font-mono" x-text="(quickResults()?.cves || []).map((c: any) => c.cveId).join(', ')"></span>
+            </div>
+            <div :if="(quickResults()?.wafEvents || []).length > 0">
+              <span class="gd-muted">WAF:</span>
+              <span class="ml-1" x-text="(quickResults()?.wafEvents || []).length + ' event(s)'"></span>
+            </div>
+          </div>
         </div>
         <nav aria-label="Guardian navigation" class="flex-1 p-3 space-y-1">
           @foreach(navItems as item)
