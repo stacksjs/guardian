@@ -1,0 +1,243 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { listAuditLogs } from '../../app/Guardian/audit'
+import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestWafEvents } from '../../app/Guardian/ingest'
+import { approveVirtualPatch, proposeVirtualPatchesForHost, rollbackVirtualPatch } from '../../app/Guardian/virtual-patch'
+import {
+  addSiteExclusion,
+  escapeSecLang,
+  evaluateGraduationChecklist,
+  getOrCreateSiteGraduation,
+  graduateSiteToBlocking,
+  isEventExcluded,
+  isSafePattern,
+  renderWafConfig,
+  rollbackSiteToDetection,
+  updateSiteGraduationChecks,
+  validateExclusion,
+} from '../../app/Guardian/waf-enforcement'
+import {
+  listControllerCertificatesRotationDue,
+  listControllerDrift,
+  listControllerPolicies,
+  listFederatedNodes,
+} from '../../app/Guardian/waf-federation'
+import { type OpenApiSpec, generateClientSource, validateContract } from '../../scripts/generate-waf-client'
+import { freshDatabase } from '../support/database'
+
+describe('federated zig-waf client contract and E2E (P10.15)', () => {
+  let spec: OpenApiSpec
+  let server: ReturnType<typeof Bun.serve>
+  let controllerUrl: string
+  let hostNodeId: string
+  const publishedPolicies: Array<{ name: string, version: string, body: unknown }> = []
+  const rolloutsAdvanced: Array<{ name: string, body: unknown }> = []
+
+  beforeAll(async () => {
+    await freshDatabase()
+    spec = JSON.parse(fs.readFileSync(path.resolve(import.meta.dir, '../../app/Guardian/waf-api-v1.json'), 'utf8')) as OpenApiSpec
+
+    const token = createEnrolmentToken('waf-fed-test', 1)
+    const enrolled = enrolHost({
+      token,
+      name: 'waf-fed-edge-1',
+      platform: 'linux',
+      role: 'server',
+      nodeId: 'node-waf-fed-001',
+    })
+    hostNodeId = enrolled.nodeId
+
+    server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === '/api/v1/health')
+          return Response.json({ status: 'ok' })
+        if (url.pathname === '/api/v1/nodes') {
+          return Response.json({
+            nodes: [
+              { node_id: hostNodeId, hostname: 'waf-fed-edge-1', status: 'healthy', version: '0.2.0', last_seen_at: '2026-12-06T08:00:00Z' },
+              { node_id: 'node-unlinked-99', hostname: 'orphan-edge', status: 'degraded', version: '0.2.0', last_seen_at: '2026-12-06T07:55:00Z' },
+            ],
+          })
+        }
+        if (url.pathname === '/api/v1/policies' && req.method === 'GET') {
+          return Response.json({
+            policies: [{ name: 'site-shop-example', latest_version: '3' }],
+          })
+        }
+        if (url.pathname === '/api/v1/policies' && req.method === 'POST') {
+          const body = await req.json() as { name?: string }
+          const version = String(publishedPolicies.length + 1)
+          publishedPolicies.push({ name: body.name ?? 'unknown', version, body })
+          return Response.json({ name: body.name ?? 'unknown', version })
+        }
+        if (url.pathname.startsWith('/api/v1/rollouts/') && url.pathname.endsWith('/advance')) {
+          const name = decodeURIComponent(url.pathname.split('/')[4] ?? '')
+          const body = await req.json()
+          rolloutsAdvanced.push({ name, body })
+          return Response.json({ name, version: '1', assigned: 1, healthy: 1, unconfirmed: 0, unresponsive: 0 })
+        }
+        if (url.pathname.startsWith('/api/v1/rollouts/') && url.pathname.endsWith('/drift'))
+          return Response.json({ count: 0, drifted: [] })
+        if (url.pathname === '/api/v1/certificates/rotation-due')
+          return Response.json({ node_ids: [hostNodeId], within_seconds: 86400 })
+        return Response.json({ error: 'Not found' }, { status: 404 })
+      },
+    })
+    controllerUrl = `http://127.0.0.1:${server.port}`
+  })
+
+  afterAll(() => {
+    server.stop(true)
+  })
+
+  it('validates the pinned OpenAPI contract and fails when a used field is removed', () => {
+    expect(validateContract(spec)).toEqual([])
+
+    const broken: OpenApiSpec = structuredClone(spec)
+    delete broken.components!.schemas!.Node!.properties!.node_id
+    const errors = validateContract(broken)
+    expect(errors.some(e => e.includes('node_id'))).toBe(true)
+    expect(() => generateClientSource(broken)).toThrow(/OpenAPI contract check failed/)
+  })
+
+  it('maps zig-waf nodes onto enrolled Guardian hosts and queries controller endpoints end to end', async () => {
+    const res = await listFederatedNodes({ baseUrl: controllerUrl, token: 'ops-token' })
+    expect(res.configured).toBe(true)
+    expect(res.nodes.length).toBe(2)
+
+    const linked = res.nodes.find(n => n.nodeId === hostNodeId)!
+    expect(linked.guardianHost?.name).toBe('waf-fed-edge-1')
+    expect(res.nodes.find(n => n.nodeId === 'node-unlinked-99')?.guardianHost).toBeNull()
+
+    const policies = await listControllerPolicies({ baseUrl: controllerUrl, token: 'ops-token' })
+    expect(policies.policies?.[0]?.name).toBe('site-shop-example')
+
+    const drift = await listControllerDrift('site-shop-example', { baseUrl: controllerUrl, token: 'ops-token' })
+    expect(drift.count).toBe(0)
+
+    const rotation = await listControllerCertificatesRotationDue({ baseUrl: controllerUrl, token: 'ops-token' })
+    expect(rotation.node_ids).toContain(hostNodeId)
+  })
+
+  it('proposes, rolls out, and rolls back a CVE virtual patch against the local zig-waf controller (P10.09)', async () => {
+    const host = Host.where('node_id', hostNodeId).first()!
+    ingestWafEvents(host, [{
+      eventId: 'vpatch-seed-evt-1',
+      occurredAt: '2026-12-06T08:00:00Z',
+      site: 'shop.example',
+      ruleId: 942100,
+      anomalyScore: 5,
+      action: 'logged',
+      clientIp: '198.51.100.20',
+      method: 'GET',
+      path: '/checkout',
+      messages: ['SQLi probe'],
+    }])
+    ingestCveExposure(host, {
+      inventoryRun: 'run-vpatch-1',
+      exposures: [{
+        package: 'nginx',
+        ecosystem: 'dpkg',
+        installedVersion: '1.24.0-1',
+        fixedVersion: '1.24.0-2',
+        cveId: 'CVE-2026-12345',
+        cvss: 9.8,
+        severity: 'critical',
+        kev: true,
+        kevDueDate: '2026-12-20',
+      }],
+    })
+
+    const proposals = proposeVirtualPatchesForHost(host.id as number)
+    expect(proposals.length).toBe(1)
+    expect(proposals[0]!.status).toBe('proposed')
+    expect(proposals[0]!.mode).toBe('detection')
+    expect(proposals[0]!.secRule).toContain('CVE-2026-12345')
+
+    const rolled = await approveVirtualPatch(proposals[0]!.id, 'ops@example.com', 'Mitigate KEV until upgrade', {
+      baseUrl: controllerUrl,
+      token: 'ops-token',
+    })
+    expect(rolled.status).toBe('rolled_out')
+    expect(rolled.approvedBy).toBe('ops@example.com')
+    expect(publishedPolicies.some(p => p.name === rolled.policyName)).toBe(true)
+
+    const reverted = await rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Package upgraded to 1.24.0-2', {
+      baseUrl: controllerUrl,
+      token: 'ops-token',
+    })
+    expect(reverted.status).toBe('rolled_back')
+    expect(reverted.rolledBackBy).toBe('ops@example.com')
+    expect(rolloutsAdvanced.length).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('WAF detection-to-enforcement workflow (P10.11)', () => {
+  beforeAll(async () => {
+    await freshDatabase()
+  })
+
+  it('rejects unsafe regexes and escapes SecLang injection attempts', () => {
+    expect(isSafePattern('^/api/webhook$')).toBe(true)
+    expect(isSafePattern('(a+)+$')).toBe(false)
+    expect(isSafePattern('[unclosed')).toBe(false)
+    expect(escapeSecLang('bad "quote"\nSecRuleEngine Off')).toBe('bad \\"quote\\" SecRuleEngine Off')
+
+    const bad = validateExclusion({ ruleId: 942100, pathPattern: '(a+)+$', reason: 'ReDoS test' })
+    expect(bad.valid).toBe(false)
+    const noReason = validateExclusion({ ruleId: 942100, reason: '' })
+    expect(noReason.valid).toBe(false)
+  })
+
+  it('generates reviewed exclusion configs, eliminates false-positive matches, and gates blocking graduation', () => {
+    const site = 'checkout.example'
+    const initial = getOrCreateSiteGraduation(site)
+    expect(initial.mode).toBe('detection')
+
+    // False positive on /api/editor triggered rule 941100
+    expect(isEventExcluded(941100, '/api/editor/save', initial.exclusions)).toBe(false)
+
+    const { record, patch } = addSiteExclusion(site, {
+      ruleId: 941100,
+      pathPattern: '^/api/editor/',
+      reason: 'Rich HTML editor posts legitimate markup',
+    }, 'ops@example.com')
+
+    expect(patch.securityTsSnippet).toContain('ruleId: 941100')
+    expect(patch.seclangPreview).toContain('ctl:ruleRemoveById=941100')
+    expect(isEventExcluded(941100, '/api/editor/save', record.exclusions)).toBe(true)
+    expect(isEventExcluded(941100, '/api/other', record.exclusions)).toBe(false)
+
+    const rendered = renderWafConfig({ mode: 'detection', exclusions: record.exclusions })
+    expect(rendered.config).toContain('SecRuleEngine DetectionOnly')
+    expect(rendered.config).toContain('ctl:ruleRemoveById=941100')
+
+    // Graduation is refused until ALL 4 checklist gates pass
+    expect(() => graduateSiteToBlocking(site, 'ops@example.com', 'Trying early')).toThrow(/not eligible/)
+
+    const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000).toISOString()
+    const ready = updateSiteGraduationChecks(site, {
+      crsGatesPassed: true,
+      detectionStartedAt: tenDaysAgo,
+      fpRate: 0.002,
+      exclusionsReviewed: true,
+    }, 'ops@example.com')
+    const check = evaluateGraduationChecklist(ready)
+    expect(check.eligible).toBe(true)
+
+    const blocking = graduateSiteToBlocking(site, 'ops@example.com', '10 clean days in detection')
+    expect(blocking.mode).toBe('blocking')
+    expect(blocking.graduatedBy).toBe('ops@example.com')
+
+    const rolledBack = rollbackSiteToDetection(site, 'ops@example.com', 'Investigating checkout spike')
+    expect(rolledBack.mode).toBe('detection')
+    expect(rolledBack.rollbackReason).toBe('Investigating checkout spike')
+
+    const audits = listAuditLogs({ targetType: 'waf_site', limit: 20 })
+    expect(audits.some(a => a.action === 'waf.graduated_to_blocking')).toBe(true)
+    expect(audits.some(a => a.action === 'waf.rolled_back_to_detection')).toBe(true)
+  })
+})

@@ -1,0 +1,188 @@
+/**
+ * Federated zig-waf fleet service (P10.15).
+ *
+ * zig-waf's controller stays the authority for WAF nodes, policies, and rollouts. Guardian maps
+ * `WafNode.node_id` to `Host.nodeId` (the shared machine identity from WAF-49), reads live state
+ * through the OpenAPI-generated client, and performs rollouts/rollbacks only on operator approval.
+ */
+import { HttpError } from '@stacksjs/error-handling'
+import { recordAudit } from './audit'
+import { getSetting } from './settings'
+import {
+  type WafDriftList,
+  type WafEventPage,
+  type WafExclusion,
+  type WafExclusionRequest,
+  type WafNode,
+  type WafPolicyList,
+  type WafPolicyPublication,
+  type WafPolicyVersion,
+  type WafRolloutState,
+  type WafRotationDueList,
+  ZigWafFleetClient,
+} from './waf-client.generated'
+
+export interface FederatedNodeView {
+  nodeId: string
+  hostname: string
+  wafStatus: string
+  wafVersion: string | null
+  lastSeenAt: string | null
+  guardianHost: {
+    id: number
+    name: string
+    platform: string
+    role: string
+    enrolmentState: string
+  } | null
+}
+
+export interface ControllerOverride {
+  baseUrl?: string
+  token?: string
+  fetchImpl?: typeof fetch
+}
+
+/** Build a federated zig-waf client from Guardian settings or an explicit test override. */
+export function createFederatedWafClient(override: ControllerOverride = {}): ZigWafFleetClient | null {
+  const baseUrl = (override.baseUrl ?? getSetting('waf_controller_url')).trim()
+  if (!baseUrl)
+    return null
+  const token = (override.token ?? getSetting('waf_controller_token')).trim() || undefined
+  return new ZigWafFleetClient({
+    baseUrl,
+    token,
+    fetchImpl: override.fetchImpl,
+  })
+}
+
+function requireClient(override: ControllerOverride = {}): ZigWafFleetClient {
+  const client = createFederatedWafClient(override)
+  if (!client)
+    throw new HttpError(503, 'zig-waf controller URL is not configured in Guardian settings.')
+  return client
+}
+
+/** Map zig-waf fleet nodes onto Guardian enrolled hosts using the shared `node_id`. */
+export function mapNodesToGuardianHosts(wafNodes: readonly WafNode[]): FederatedNodeView[] {
+  const hosts = db.selectFrom('hosts').selectAll().get() as Array<Record<string, unknown>>
+  const byNodeId = new Map<string, Record<string, unknown>>()
+  for (const h of hosts)
+    byNodeId.set(String(h.node_id), h)
+
+  return wafNodes.map((node) => {
+    const match = byNodeId.get(node.node_id)
+    return {
+      nodeId: node.node_id,
+      hostname: node.hostname ?? node.node_id,
+      wafStatus: node.status ?? 'unknown',
+      wafVersion: node.version ?? null,
+      lastSeenAt: node.last_seen_at ?? null,
+      guardianHost: match
+        ? {
+            id: Number(match.id),
+            name: String(match.name),
+            platform: String(match.platform),
+            role: String(match.role),
+            enrolmentState: String(match.enrolment_state),
+          }
+        : null,
+    }
+  })
+}
+
+export async function listFederatedNodes(override: ControllerOverride = {}): Promise<{
+  configured: boolean
+  nodes: FederatedNodeView[]
+  error?: string
+}> {
+  const client = createFederatedWafClient(override)
+  if (!client)
+    return { configured: false, nodes: [] }
+  try {
+    const list = await client.listNodes()
+    return { configured: true, nodes: mapNodesToGuardianHosts(list.nodes ?? []) }
+  }
+  catch (err) {
+    return { configured: true, nodes: [], error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export async function listControllerPolicies(override: ControllerOverride = {}): Promise<WafPolicyList> {
+  return requireClient(override).listPolicies()
+}
+
+export async function publishControllerPolicy(
+  body: WafPolicyPublication,
+  actor: string,
+  reason: string,
+  override: ControllerOverride = {},
+): Promise<WafPolicyVersion> {
+  const result = await requireClient(override).publishPolicy(body)
+  recordAudit({
+    actor,
+    action: 'waf.policy_published',
+    targetType: 'waf_policy',
+    targetId: body.name,
+    reason,
+    metadata: { version: result.version },
+  })
+  return result
+}
+
+export async function createControllerExclusion(
+  policyName: string,
+  body: WafExclusionRequest,
+  actor: string,
+  reason: string,
+  override: ControllerOverride = {},
+): Promise<WafExclusion> {
+  const result = await requireClient(override).addExclusion(policyName, body)
+  recordAudit({
+    actor,
+    action: 'waf.exclusion_created',
+    targetType: 'waf_policy',
+    targetId: policyName,
+    reason,
+    metadata: { ruleId: body.rule_id },
+  })
+  return result
+}
+
+export async function getControllerRollout(policyName: string, override: ControllerOverride = {}): Promise<WafRolloutState> {
+  return requireClient(override).getRollout(policyName)
+}
+
+export async function advanceControllerRollout(
+  policyName: string,
+  actor: string,
+  reason: string,
+  payload: Record<string, unknown> = {},
+  override: ControllerOverride = {},
+): Promise<WafRolloutState> {
+  const state = await requireClient(override).advanceRollout(policyName, payload)
+  recordAudit({
+    actor,
+    action: 'waf.rollout_advanced',
+    targetType: 'waf_rollout',
+    targetId: policyName,
+    reason,
+    metadata: { version: state.version, assigned: state.assigned, healthy: state.healthy },
+  })
+  return state
+}
+
+export async function listControllerDrift(policyName: string, override: ControllerOverride = {}): Promise<WafDriftList> {
+  return requireClient(override).listRolloutDrift(policyName)
+}
+
+export async function listControllerEvents(
+  query: { limit?: number, cursor?: string, site?: string, action?: string } = {},
+  override: ControllerOverride = {},
+): Promise<WafEventPage> {
+  return requireClient(override).listEvents(query)
+}
+
+export async function listControllerCertificatesRotationDue(override: ControllerOverride = {}): Promise<WafRotationDueList> {
+  return requireClient(override).listCertificatesRotationDue()
+}
