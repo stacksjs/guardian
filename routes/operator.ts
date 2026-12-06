@@ -18,6 +18,8 @@ import { generateCompliancePostureReport, postureReportToMarkdown, simulatePolic
 import { renderPrometheusMetrics } from '../app/Guardian/observability'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
 import { buildPostgresMonthlyPartitionSql, exportAuditLogsArchive, getRetentionPolicy, pruneExpiredTelemetry } from '../app/Guardian/retention'
+import { searchFleet } from '../app/Guardian/search'
+import { applySecurityHeaders, computeAuditLogIntegrity, sha256Text } from '../app/Guardian/security-headers'
 import {
   type ParanoiaLevel,
   addSiteExclusion,
@@ -97,6 +99,12 @@ route.get('/metrics', () => {
 
 route.get('/overview', () => {
   return response.json(getOverviewData())
+}).middleware('auth').middleware('viewer')
+
+route.get('/search', (request: any) => {
+  const q = queryParam(request, 'q') ?? ''
+  const limit = queryParam(request, 'limit')
+  return response.json(searchFleet(q, limit ? Number(limit) : 10))
 }).middleware('auth').middleware('viewer')
 
 route.get('/detections', (request: any) => {
@@ -464,14 +472,21 @@ route.get('/audit-logs', (request: any) => {
 
 route.get('/audit-logs/archive', (request: any) => {
   const archive = exportAuditLogsArchive({ before: queryParam(request, 'before') })
+  const digest = sha256Text(archive.ndjson)
   return new Response(archive.ndjson, {
     status: 200,
-    headers: {
+    headers: applySecurityHeaders({
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Content-Disposition': 'attachment; filename="guardian-audit-logs.ndjson"',
+      'Cache-Control': 'no-store',
       'X-Guardian-Record-Count': String(archive.count),
-    },
+      'X-Guardian-Archive-SHA256': digest,
+    }),
   })
+}).middleware('auth').middleware('viewer')
+
+route.get('/audit-logs/integrity', () => {
+  return response.json(computeAuditLogIntegrity())
 }).middleware('auth').middleware('viewer')
 
 route.get('/retention', () => {

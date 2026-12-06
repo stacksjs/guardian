@@ -172,6 +172,14 @@ export function buildGuardianOpenApiSpec() {
       '/api/operator/overview': {
         get: op('Fleet posture score, host states, trends, feeds, and top incidents', 'Operator Control Plane', VIEWER_AUTH),
       },
+      '/api/operator/search': {
+        get: op('Search across hosts, detections, CVEs, findings, WAF events, and audit logs', 'Operator Control Plane', VIEWER_AUTH, {
+          parameters: [
+            { name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 2 } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50 } },
+          ],
+        }),
+      },
       '/api/operator/detections': {
         get: op('Filter malware detections across fleet or export as CSV / SARIF 2.1.0', 'Operator Control Plane', VIEWER_AUTH, {
           parameters: [
@@ -294,7 +302,10 @@ export function buildGuardianOpenApiSpec() {
         get: op('Query immutable operator audit trail', 'Operator Control Plane', VIEWER_AUTH),
       },
       '/api/operator/audit-logs/archive': {
-        get: op('Download NDJSON archival snapshot of immutable audit logs', 'Operator Control Plane', VIEWER_AUTH),
+        get: op('Download NDJSON archival snapshot of immutable audit logs with SHA-256 digest header', 'Operator Control Plane', VIEWER_AUTH),
+      },
+      '/api/operator/audit-logs/integrity': {
+        get: op('Compute SHA-256 hash chain digest and monotonicity check over immutable audit logs', 'Operator Control Plane', VIEWER_AUTH),
       },
       '/api/operator/retention': {
         get: op('Inspect telemetry retention windows and Postgres monthly partition DDL', 'Operator Control Plane', VIEWER_AUTH),
