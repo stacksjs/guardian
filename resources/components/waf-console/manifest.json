@@ -1,0 +1,56 @@
+{
+  "package": "@zig-utils/waf-console",
+  "upstreamDir": "zig-utils/zig-waf/console",
+  "files": {
+    "tokensCss": {
+      "upstream": "src/styles/tokens.css",
+      "local": "tokens.css",
+      "sha256": "7dbd5b06f80d79651730d3f594e0dba5ea11ce2f13403460c7ae601dd16e1647"
+    },
+    "liveEventStream": {
+      "upstream": "src/components/events/LiveEventStream.stx",
+      "local": "LiveEventStream.stx",
+      "sha256": "3ddc822134020d8bb9e62e2c47b250c60cae8fc056c4390366b1f7b78f64ac5a"
+    },
+    "transactionDetail": {
+      "upstream": "src/components/events/TransactionDetail.stx",
+      "local": "TransactionDetail.stx",
+      "sha256": "df1741bd4b5d297e05e508d382a3141991855f922415978694b691d1d9cd8242"
+    },
+    "exclusionWizard": {
+      "upstream": "src/components/exclusions/ExclusionWizard.stx",
+      "local": "ExclusionWizard.stx",
+      "sha256": "ae8bc619875351ac92bc7ec18f8037d6541e3b72166fcc9cab90ed39547f8ed0"
+    },
+    "blastRadiusPreview": {
+      "upstream": "src/components/exclusions/BlastRadiusPreview.stx",
+      "local": "BlastRadiusPreview.stx",
+      "sha256": "e14a7763ca1bd051e9407a15683a2404dfadc22e96857a159bcaeeb3d9f77fab"
+    },
+    "replayValidation": {
+      "upstream": "src/components/exclusions/ReplayValidation.stx",
+      "local": "ReplayValidation.stx",
+      "sha256": "24df7e0b8c217b16c6f4aa183ac3165c8abb4c2e073483a29481138f18c03879"
+    },
+    "rulesetEditor": {
+      "upstream": "src/components/rulesets/RulesetEditor.stx",
+      "local": "RulesetEditor.stx",
+      "sha256": "1998b7e1fe0b01965647b5f3f4238910e87a60a8d4b6c71d788a28a7bf50aa51"
+    },
+    "versionDiff": {
+      "upstream": "src/components/rulesets/VersionDiff.stx",
+      "local": "VersionDiff.stx",
+      "sha256": "108815f614f9919efb5aab4078e2ed717b05c2a6a3378d2217a159ffc74dd4d7"
+    },
+    "rolloutProgress": {
+      "upstream": "src/components/rulesets/RolloutProgress.stx",
+      "local": "RolloutProgress.stx",
+      "sha256": "b90f3fbdb59c28d41129f6484b8d01fd8a296450c9e9dd0f39e50873ff6164ef"
+    },
+    "fleetOverview": {
+      "upstream": "src/components/fleet/FleetOverview.stx",
+      "local": "FleetOverview.stx",
+      "sha256": "248fa508dba94e0c94e40c0b9cd37aa9531c02b569c2157da0878ec5714b9fb5"
+    }
+  }
+}

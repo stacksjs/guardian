@@ -49,6 +49,8 @@
     "typecheck:views": "bun x --bun stx typecheck --lib storage/framework/types/request-context.d.ts --lib storage/framework/types/browser-composables.d.ts 'resources/**/*.stx'",
     "check:copy": "bun scripts/check-copy.ts",
     "check:waf-contract": "bun scripts/generate-waf-client.ts --check",
+    "check:waf-console": "bun scripts/sync-waf-console.ts --check",
+    "sync:waf-console": "bun scripts/sync-waf-console.ts",
     "typecheck:clean": "bunx --bun rimraf storage/framework/.cache/typescript",
     "types:check": "bun run typecheck",
     "types:fix": "./buddy types:fix",

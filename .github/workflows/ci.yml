@@ -55,6 +55,9 @@ jobs:
       - name: zig-waf OpenAPI contract check
         run: bun run check:waf-contract
 
+      - name: zig-waf console component parity check
+        run: bun run check:waf-console
+
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest
