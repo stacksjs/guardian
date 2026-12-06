@@ -7,4 +7,5 @@ import type { RouteRegistry } from '@stacksjs/router'
 export default {
   'api': 'api',
   'guardian': { path: 'guardian', prefix: 'api' },
+  'operator': { path: 'operator', prefix: 'api/operator' },
 } satisfies RouteRegistry

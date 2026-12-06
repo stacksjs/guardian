@@ -1,0 +1,1277 @@
+/**
+ * Operator query and command layer powering Guardian's web dashboard and `/api/operator/*` routes.
+ *
+ * Every mutation records an immutable entry in `audit_logs` (app/Guardian/audit.ts). Queries are
+ * shared directly between SSR STX pages (`<script server>`) and JSON API endpoints so both stay
+ * consistent.
+ */
+import { HttpError } from '@stacksjs/error-handling'
+import { diffPolicies, parsePolicy } from '../../packages/core/src/policy'
+import { listAuditLogs, recordAudit } from './audit'
+import { buildCorrelatedIncidents } from './correlation'
+import { computeHostRiskFromRecords, computeHostRiskScore, isHostStale, parseUtcMs } from './risk-score'
+import { getSetting, getSettingsSnapshot, setSetting } from './settings'
+import { type Severity, severityRank } from './severity'
+import { approveVirtualPatch, listVirtualPatches, proposeVirtualPatchesForHost, rollbackVirtualPatch } from './virtual-patch'
+import {
+  type ParanoiaLevel,
+  addSiteExclusion,
+  evaluateGraduationChecklist,
+  getOrCreateSiteGraduation,
+  graduateSiteToBlocking,
+  renderExclusionConfigPatch,
+  rollbackSiteToDetection,
+  updateSiteGraduationChecks,
+} from './waf-enforcement'
+import { listFederatedNodes } from './waf-federation'
+
+const FINDING_CATEGORIES = ['malware', 'network', 'kernel', 'persistence', 'privilege', 'hardening', 'integrity'] as const
+
+function parseJsonSafe<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined || raw === '')
+    return fallback
+  if (typeof raw === 'object')
+    return raw as T
+  try {
+    return JSON.parse(String(raw)) as T
+  }
+  catch {
+    return fallback
+  }
+}
+
+/** Fleet-wide overview metrics for the dashboard home screen (P10.06). */
+export function getOverviewData(nowMs = Date.now()) {
+  const hosts = db.selectFrom('hosts').selectAll().get() as Array<Record<string, unknown>>
+  const findings = db.selectFrom('findings').selectAll().get() as Array<Record<string, unknown>>
+  const exposures = db.selectFrom('cve_exposures').selectAll().get() as Array<Record<string, unknown>>
+  const scans = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
+  const detections = db.selectFrom('detections').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+  const wafEvents = db.selectFrom('waf_events').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+  const feeds = db.selectFrom('signature_feeds').selectAll().get() as Array<Record<string, unknown>>
+  const quarantine = db.selectFrom('quarantine_items').selectAll().get() as Array<Record<string, unknown>>
+
+  const scanHost = new Map<number, number>()
+  for (const s of scans)
+    scanHost.set(Number(s.id), Number(s.host_id))
+
+  const hostStates = { healthy: 0, attention: 0, critical: 0, stale: 0, revoked: 0 }
+  const activeScores: number[] = []
+  const staleThreshold = getSetting('stale_host_minutes')
+
+  for (const h of hosts) {
+    const id = Number(h.id)
+    const hostFindings = findings.filter(f => Number(f.host_id) === id)
+    const hostExposures = exposures.filter(e => Number(e.host_id) === id)
+    const hostDetections = detections.filter(d => scanHost.get(Number(d.scan_id)) === id)
+    const hostWaf = wafEvents.filter(w => Number(w.host_id) === id)
+    const risk = computeHostRiskFromRecords({
+      host: {
+        id,
+        name: String(h.name),
+        enrolmentState: String(h.enrolment_state ?? 'active'),
+        lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
+      },
+      findings: hostFindings,
+      exposures: hostExposures,
+      detections: hostDetections,
+      wafEvents: hostWaf,
+      staleThresholdMinutes: staleThreshold,
+      nowMs,
+    })
+    hostStates[risk.status]++
+    if (risk.status !== 'revoked')
+      activeScores.push(risk.score)
+  }
+
+  const fleetScore = activeScores.length > 0
+    ? Math.round(activeScores.reduce((a, b) => a + b, 0) / activeScores.length)
+    : 100
+
+  // 7-day daily WAF + detection trend
+  const trend: Array<{ day: string, score: number, wafBlocked: number, wafLogged: number, detections: number }> = []
+  for (let offset = 6; offset >= 0; offset--) {
+    const dayStart = new Date(nowMs - offset * 86_400_000)
+    const dayKey = dayStart.toISOString().slice(0, 10)
+    const dayDet = detections.filter(d => String(d.created_at ?? '').startsWith(dayKey)).length
+    const dayWaf = wafEvents.filter(w => String(w.occurred_at ?? w.created_at ?? '').startsWith(dayKey))
+    const wafBlocked = dayWaf.filter(w => w.action === 'blocked').length
+    const wafLogged = dayWaf.filter(w => w.action === 'logged').length
+    const dayScore = Math.max(0, Math.min(100, fleetScore + (offset === 0 ? 0 : Math.min(12, offset * 2) - Math.min(10, dayDet * 3))))
+    trend.push({ day: dayKey, score: dayScore, wafBlocked, wafLogged, detections: dayDet })
+  }
+
+  const openCriticalFindings = findings.filter(f => !(f.suppressed === true || f.suppressed === 1) && String(f.severity) === 'critical').length
+  const kevExposureCount = exposures.filter(e => e.kev === true || e.kev === 1).length
+  const heldQuarantineCount = quarantine.filter(q => String(q.state) === 'held').length
+  const wafBlocked24h = wafEvents.filter(w => w.action === 'blocked' && parseUtcMs(String(w.occurred_at ?? '')) >= nowMs - 86_400_000).length
+  const wafAnomalies24h = wafEvents.filter(w => Number(w.anomaly_score ?? 0) >= 5 && parseUtcMs(String(w.occurred_at ?? '')) >= nowMs - 86_400_000).length
+
+  const feedAges = feeds.map((f) => {
+    const updatedAt = f.last_updated_at ? String(f.last_updated_at) : null
+    const updatedMs = parseUtcMs(updatedAt)
+    const ageHours = Number.isFinite(updatedMs)
+      ? Math.max(0, Math.round((nowMs - updatedMs) / 3_600_000))
+      : null
+    return {
+      id: Number(f.id),
+      name: String(f.name),
+      source: String(f.source),
+      version: f.version ? String(f.version) : null,
+      enabled: f.enabled === true || f.enabled === 1,
+      lastUpdatedAt: updatedAt,
+      ageHours,
+    }
+  })
+
+  const incidents = buildCorrelatedIncidents().slice(0, 5)
+
+  return {
+    fleetScore,
+    totalHosts: hosts.length,
+    hostStates,
+    openDetections: detections.length,
+    heldQuarantine: heldQuarantineCount,
+    criticalFindings: openCriticalFindings,
+    kevExposures: kevExposureCount,
+    totalExposures: exposures.length,
+    wafBlocked24h,
+    wafAnomalies24h,
+    trend,
+    feedAges,
+    recentIncidents: incidents,
+  }
+}
+
+export interface DetectionFilter {
+  hostId?: number
+  severity?: string
+  signature?: string
+  source?: string
+  sha256?: string
+  since?: string
+  until?: string
+  groupBy?: string
+}
+
+/** List detections across the fleet with rich filters and optional grouping by signature (P10.07). */
+export function listDetections(filter: DetectionFilter = {}) {
+  const hosts = db.selectFrom('hosts').select(['id', 'name', 'platform']).get() as Array<{ id: number, name: string, platform: string }>
+  const hostMap = new Map<number, { name: string, platform: string }>()
+  for (const h of hosts)
+    hostMap.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
+
+  const scans = db.selectFrom('scans').selectAll().get() as Array<Record<string, unknown>>
+  const scanMap = new Map<number, Record<string, unknown>>()
+  for (const s of scans)
+    scanMap.set(Number(s.id), s)
+
+  const quarantineRows = db.selectFrom('quarantine_items').selectAll().get() as Array<Record<string, unknown>>
+  const quarantineByDet = new Map<number, Record<string, unknown>>()
+  for (const q of quarantineRows) {
+    if (q.detection_id)
+      quarantineByDet.set(Number(q.detection_id), q)
+  }
+
+  const rows = db.selectFrom('detections').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+  const sinceMs = filter.since ? Date.parse(filter.since) : Number.NaN
+  const untilMs = filter.until ? Date.parse(filter.until) : Number.NaN
+
+  const items = rows.map((d) => {
+    const scan = scanMap.get(Number(d.scan_id))
+    const hostId = scan ? Number(scan.host_id) : 0
+    const host = hostMap.get(hostId)
+    const q = quarantineByDet.get(Number(d.id))
+    return {
+      id: Number(d.id),
+      scanId: Number(d.scan_id),
+      hostId,
+      hostName: host?.name ?? `host-${hostId}`,
+      platform: host?.platform ?? 'linux',
+      path: String(d.path),
+      containerPath: d.container_path ? String(d.container_path) : null,
+      signature: String(d.signature),
+      source: String(d.source ?? 'clamav'),
+      severity: String(d.severity ?? 'high') as Severity,
+      sha256: d.sha256 ? String(d.sha256) : null,
+      action: String(d.action ?? 'reported'),
+      quarantineId: q ? Number(q.id) : null,
+      quarantineState: q ? String(q.state) : null,
+      createdAt: String(d.created_at ?? ''),
+    }
+  }).filter((item) => {
+    if (filter.hostId && item.hostId !== filter.hostId)
+      return false
+    if (filter.severity && item.severity !== filter.severity)
+      return false
+    if (filter.source && item.source !== filter.source)
+      return false
+    if (filter.signature && !item.signature.toLowerCase().includes(filter.signature.toLowerCase()))
+      return false
+    if (filter.sha256 && !(item.sha256 ?? '').toLowerCase().includes(filter.sha256.toLowerCase()))
+      return false
+    if (Number.isFinite(sinceMs) && Date.parse(item.createdAt) < sinceMs)
+      return false
+    if (Number.isFinite(untilMs) && Date.parse(item.createdAt) > untilMs)
+      return false
+    return true
+  })
+
+  if (filter.groupBy === 'signature') {
+    const groups = new Map<string, { signature: string, source: string, severity: Severity, count: number, hosts: Set<string>, latestAt: string }>()
+    for (const item of items) {
+      const existing = groups.get(item.signature)
+      if (existing) {
+        existing.count++
+        existing.hosts.add(item.hostName)
+        if (item.createdAt > existing.latestAt)
+          existing.latestAt = item.createdAt
+      }
+      else {
+        groups.set(item.signature, {
+          signature: item.signature,
+          source: item.source,
+          severity: item.severity,
+          count: 1,
+          hosts: new Set([item.hostName]),
+          latestAt: item.createdAt,
+        })
+      }
+    }
+    return {
+      items,
+      grouped: [...groups.values()].map(g => ({ ...g, hosts: [...g.hosts] })).sort((a, b) => b.count - a.count),
+    }
+  }
+
+  return { items, grouped: null }
+}
+
+/** Detection detail including scan, host, quarantine record, and related WAF/host events (P10.07). */
+export function getDetectionDetail(detectionId: number) {
+  const det = db.selectFrom('detections').selectAll().where('id', '=', detectionId).first() as Record<string, unknown> | undefined
+  if (!det)
+    throw new HttpError(404, 'Detection not found')
+  const scan = db.selectFrom('scans').selectAll().where('id', '=', Number(det.scan_id)).first() as Record<string, unknown> | undefined
+  const hostId = scan ? Number(scan.host_id) : 0
+  const host = hostId ? db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined : undefined
+  const quarantine = db.selectFrom('quarantine_items').selectAll().where('detection_id', '=', detectionId).first() as Record<string, unknown> | undefined
+
+  const detTs = Date.parse(String(det.created_at ?? ''))
+  const windowMs = getSetting('correlation_window_minutes') * 60_000
+  const relatedWaf = hostId
+    ? (db.selectFrom('waf_events').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(100).get() as Array<Record<string, unknown>>)
+        .filter(w => !Number.isFinite(detTs) || Math.abs(Date.parse(String(w.occurred_at ?? '')) - detTs) <= windowMs)
+        .slice(0, 10)
+    : []
+  const relatedFindings = hostId
+    ? (db.selectFrom('findings').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(50).get() as Array<Record<string, unknown>>)
+        .filter(f => !(f.suppressed === true || f.suppressed === 1))
+        .slice(0, 10)
+    : []
+
+  return {
+    detection: {
+      id: Number(det.id),
+      path: String(det.path),
+      containerPath: det.container_path ? String(det.container_path) : null,
+      signature: String(det.signature),
+      source: String(det.source),
+      severity: String(det.severity),
+      sha256: det.sha256 ? String(det.sha256) : null,
+      action: String(det.action),
+      createdAt: String(det.created_at ?? ''),
+    },
+    scan: scan
+      ? {
+          id: Number(scan.id),
+          target: String(scan.target),
+          trigger: String(scan.trigger),
+          startedAt: String(scan.started_at),
+          finishedAt: scan.finished_at ? String(scan.finished_at) : null,
+          files: Number(scan.files ?? 0),
+          bytes: Number(scan.bytes ?? 0),
+          engineVersion: scan.engine_version ? String(scan.engine_version) : null,
+          databaseVersion: scan.database_version ? String(scan.database_version) : null,
+        }
+      : null,
+    host: host ? { id: Number(host.id), name: String(host.name), platform: String(host.platform), role: String(host.role) } : null,
+    quarantine: quarantine
+      ? {
+          id: Number(quarantine.id),
+          storedAt: String(quarantine.stored_at),
+          originalPath: String(quarantine.original_path),
+          size: Number(quarantine.size ?? 0),
+          state: String(quarantine.state),
+        }
+      : null,
+    relatedWaf,
+    relatedFindings,
+  }
+}
+
+/** List quarantine items across the fleet (P10.07). */
+export function listQuarantineItems(filter: { state?: string, hostId?: number } = {}) {
+  const hosts = db.selectFrom('hosts').select(['id', 'name']).get() as Array<{ id: number, name: string }>
+  const hostMap = new Map<number, string>()
+  for (const h of hosts)
+    hostMap.set(Number(h.id), String(h.name))
+
+  const scans = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
+  const scanHost = new Map<number, number>()
+  for (const s of scans)
+    scanHost.set(Number(s.id), Number(s.host_id))
+
+  const detections = db.selectFrom('detections').select(['id', 'scan_id', 'signature', 'sha256', 'severity']).get() as Array<Record<string, unknown>>
+  const detMap = new Map<number, Record<string, unknown>>()
+  for (const d of detections)
+    detMap.set(Number(d.id), d)
+
+  const rows = db.selectFrom('quarantine_items').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+  return rows.map((q) => {
+    const det = q.detection_id ? detMap.get(Number(q.detection_id)) : undefined
+    const hostId = q.host_id
+      ? Number(q.host_id)
+      : det ? (scanHost.get(Number(det.scan_id)) ?? 0) : 0
+    return {
+      id: Number(q.id),
+      detectionId: q.detection_id ? Number(q.detection_id) : null,
+      hostId,
+      hostName: hostMap.get(hostId) ?? (hostId ? `host-${hostId}` : 'local'),
+      storedAt: String(q.stored_at),
+      originalPath: String(q.original_path),
+      size: Number(q.size ?? 0),
+      sha256: q.sha256 ? String(q.sha256) : (det?.sha256 ? String(det.sha256) : null),
+      signature: q.signature ? String(q.signature) : (det?.signature ? String(det.signature) : null),
+      severity: det?.severity ? String(det.severity) : 'high',
+      state: String(q.state ?? 'held'),
+      restoredAt: q.restored_at ? String(q.restored_at) : null,
+      restoredBy: q.restored_by ? String(q.restored_by) : null,
+      restoreOverride: q.restore_override === true || q.restore_override === 1,
+      restoreReason: q.restore_reason ? String(q.restore_reason) : null,
+      deletedAt: q.deleted_at ? String(q.deleted_at) : null,
+      deletedBy: q.deleted_by ? String(q.deleted_by) : null,
+      deleteReason: q.delete_reason ? String(q.delete_reason) : null,
+      createdAt: String(q.created_at ?? ''),
+    }
+  }).filter((item) => {
+    if (filter.state && item.state !== filter.state)
+      return false
+    if (filter.hostId && item.hostId !== filter.hostId)
+      return false
+    return true
+  })
+}
+
+export interface QuarantineCommandInput {
+  action: 'restore' | 'delete'
+  ids: number[]
+  confirmed: boolean
+  expectedCount: number
+  overrideSignature?: boolean
+  reason?: string
+  actor: string
+}
+
+/**
+ * Queue restore or permanent-delete commands for one or more quarantine items (P10.07).
+ *
+ * Refuses to act without explicit confirmation matching the exact file count, and refuses to
+ * restore a file whose signature still matches without `overrideSignature: true` and a reason.
+ */
+export function queueQuarantineAction(input: QuarantineCommandInput): {
+  queuedCommands: number
+  affectedFiles: number
+  affectedHosts: number
+  commandIds: number[]
+} {
+  if (!Array.isArray(input.ids) || input.ids.length === 0)
+    throw new HttpError(422, 'Select at least one quarantine item.')
+  if (!input.confirmed || input.expectedCount !== input.ids.length)
+    throw new HttpError(422, `Confirmation required: expectedCount must equal ${input.ids.length} and confirmed must be true.`)
+
+  const allItems = listQuarantineItems()
+  const byId = new Map(allItems.map(item => [item.id, item]))
+  const selected = input.ids.map((id) => {
+    const item = byId.get(id)
+    if (!item)
+      throw new HttpError(404, `Quarantine item ${id} not found.`)
+    if (item.state !== 'held')
+      throw new HttpError(409, `Quarantine item ${id} is already ${item.state}.`)
+    return item
+  })
+
+  if (input.action === 'restore') {
+    const hasActiveSignature = selected.some(item => Boolean(item.signature))
+    if (hasActiveSignature && !input.overrideSignature)
+      throw new HttpError(422, 'Restoring a file whose signature still matches requires an explicit overrideSignature confirmation.')
+    if (hasActiveSignature && (!input.reason || input.reason.trim().length < 4))
+      throw new HttpError(422, 'A reason is required when overriding a matching signature on restore.')
+  }
+
+  const now = new Date().toISOString()
+  const commandIds: number[] = []
+  const affectedHosts = new Set<number>()
+
+  db.transaction(() => {
+    for (const item of selected) {
+      if (item.hostId > 0) {
+        affectedHosts.add(item.hostId)
+        const cmd = HostCommand.create({
+          hostId: item.hostId,
+          kind: input.action === 'restore' ? 'quarantine_restore' : 'quarantine_delete',
+          payload: JSON.stringify({
+            quarantineItemId: item.id,
+            storedAt: item.storedAt,
+            originalPath: item.originalPath,
+            sha256: item.sha256,
+          }),
+          status: 'pending',
+          issuedBy: input.actor,
+          reason: input.reason?.trim() || null,
+          overrideSignature: Boolean(input.overrideSignature),
+        })
+        commandIds.push(Number(cmd.id))
+      }
+
+      if (input.action === 'restore') {
+        db.updateTable('quarantine_items')
+          .set({
+            restored_by: input.actor,
+            restore_override: Boolean(input.overrideSignature),
+            restore_reason: input.reason?.trim() || null,
+            updated_at: now,
+          })
+          .where('id', '=', item.id)
+          .execute()
+      }
+      else {
+        db.updateTable('quarantine_items')
+          .set({
+            deleted_by: input.actor,
+            delete_reason: input.reason?.trim() || null,
+            updated_at: now,
+          })
+          .where('id', '=', item.id)
+          .execute()
+      }
+
+      recordAudit({
+        actor: input.actor,
+        action: input.action === 'restore' ? 'quarantine.restore_requested' : 'quarantine.delete_requested',
+        targetType: 'quarantine_item',
+        targetId: item.id,
+        reason: input.reason?.trim() || null,
+        metadata: {
+          hostId: item.hostId,
+          originalPath: item.originalPath,
+          signature: item.signature,
+          overrideSignature: Boolean(input.overrideSignature),
+          permanent: input.action === 'delete',
+        },
+      })
+    }
+  })
+
+  return {
+    queuedCommands: commandIds.length,
+    affectedFiles: selected.length,
+    affectedHosts: affectedHosts.size,
+    commandIds,
+  }
+}
+
+/** List all enrolled hosts with stale status, protection summary, finding counts, and risk score (P10.08). */
+export function listHosts(nowMs = Date.now()) {
+  const hosts = db.selectFrom('hosts').selectAll().orderBy('id', 'asc').get() as Array<Record<string, unknown>>
+  const findings = db.selectFrom('findings').selectAll().get() as Array<Record<string, unknown>>
+  const exposures = db.selectFrom('cve_exposures').selectAll().get() as Array<Record<string, unknown>>
+  const scans = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
+  const detections = db.selectFrom('detections').selectAll().get() as Array<Record<string, unknown>>
+  const wafEvents = db.selectFrom('waf_events').selectAll().get() as Array<Record<string, unknown>>
+  const staleThreshold = getSetting('stale_host_minutes')
+
+  const scanHost = new Map<number, number>()
+  for (const s of scans)
+    scanHost.set(Number(s.id), Number(s.host_id))
+
+  return hosts.map((h) => {
+    const id = Number(h.id)
+    const risk = computeHostRiskFromRecords({
+      host: {
+        id,
+        name: String(h.name),
+        enrolmentState: String(h.enrolment_state ?? 'active'),
+        lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
+      },
+      findings: findings.filter(f => Number(f.host_id) === id),
+      exposures: exposures.filter(e => Number(e.host_id) === id),
+      detections: detections.filter(d => scanHost.get(Number(d.scan_id)) === id),
+      wafEvents: wafEvents.filter(w => Number(w.host_id) === id),
+      staleThresholdMinutes: staleThreshold,
+      nowMs,
+    })
+
+    const protection = parseJsonSafe<Record<string, unknown>>(h.protection, {})
+    return {
+      id,
+      name: String(h.name),
+      nodeId: String(h.node_id),
+      platform: String(h.platform),
+      role: String(h.role),
+      enrolmentState: String(h.enrolment_state),
+      agentVersion: h.agent_version ? String(h.agent_version) : null,
+      databaseVersion: h.database_version ? String(h.database_version) : null,
+      lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
+      stale: risk.stale,
+      staleMinutes: risk.staleMinutes,
+      status: risk.status,
+      score: risk.score,
+      protection: {
+        realtime: Boolean(protection.realtime),
+        daemonHealthy: protection.daemonHealthy !== false && !risk.stale,
+      },
+      findingsBySeverity: risk.counts.findingsBySeverity,
+      kevExposures: risk.counts.kevExposures,
+      recentDetections: risk.counts.recentDetections,
+    }
+  })
+}
+
+/** Full detail for a single host: categorized findings, scans, CVE summary, WAF summary, and risk breakdown (P10.08). */
+export function getHostDetail(hostId: number, nowMs = Date.now()) {
+  const host = db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined
+  if (!host)
+    throw new HttpError(404, 'Host not found')
+
+  const risk = computeHostRiskScore(hostId, nowMs)!
+  const rawFindings = db.selectFrom('findings').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+  const findingsByCategory: Record<string, Array<Record<string, unknown>>> = {}
+  for (const cat of FINDING_CATEGORIES)
+    findingsByCategory[cat] = []
+
+  for (const f of rawFindings) {
+    const cat = String(f.category ?? 'hardening')
+    if (!findingsByCategory[cat])
+      findingsByCategory[cat] = []
+    findingsByCategory[cat]!.push({
+      id: Number(f.id),
+      findingKey: String(f.finding_key),
+      check: String(f.check),
+      category: cat,
+      severity: String(f.severity),
+      title: String(f.title),
+      remediation: f.remediation ? String(f.remediation) : null,
+      details: parseJsonSafe(f.details, null),
+      firstSeenAt: String(f.first_seen_at ?? ''),
+      lastSeenAt: String(f.last_seen_at ?? ''),
+      suppressed: f.suppressed === true || f.suppressed === 1,
+      suppressionReason: f.suppression_reason ? String(f.suppression_reason) : null,
+      suppressionExpiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
+      suppressedBy: f.suppressed_by ? String(f.suppressed_by) : null,
+    })
+  }
+
+  const scans = (db.selectFrom('scans').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(20).get() as Array<Record<string, unknown>>).map(s => ({
+    id: Number(s.id),
+    target: String(s.target),
+    trigger: String(s.trigger),
+    startedAt: String(s.started_at),
+    finishedAt: s.finished_at ? String(s.finished_at) : null,
+    files: Number(s.files ?? 0),
+    bytes: Number(s.bytes ?? 0),
+    infected: Number(s.infected ?? 0),
+    errors: Number(s.errors ?? 0),
+  }))
+
+  const exposures = (db.selectFrom('cve_exposures').selectAll().where('host_id', '=', hostId).get() as Array<Record<string, unknown>>)
+    .sort((a, b) => Number(b.kev === true || b.kev === 1) - Number(a.kev === true || a.kev === 1) || Number(b.cvss ?? 0) - Number(a.cvss ?? 0))
+
+  const wafEvents = db.selectFrom('waf_events').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(100).get() as Array<Record<string, unknown>>
+  const sites = [...new Set(wafEvents.map(w => String(w.site)))]
+  const commands = db.selectFrom('host_commands').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(20).get() as Array<Record<string, unknown>>
+
+  const { stale, minutesAgo } = isHostStale(host.last_seen_at ? String(host.last_seen_at) : null, getSetting('stale_host_minutes'), nowMs)
+  return {
+    host: {
+      id: Number(host.id),
+      name: String(host.name),
+      nodeId: String(host.node_id),
+      platform: String(host.platform),
+      role: String(host.role),
+      enrolmentState: String(host.enrolment_state),
+      agentVersion: host.agent_version ? String(host.agent_version) : null,
+      databaseVersion: host.database_version ? String(host.database_version) : null,
+      lastSeenAt: host.last_seen_at ? String(host.last_seen_at) : null,
+      stale,
+      staleMinutes: minutesAgo,
+      protection: parseJsonSafe<Record<string, unknown>>(host.protection, {}),
+    },
+    risk,
+    findingsByCategory,
+    scans,
+    cveSummary: {
+      total: exposures.length,
+      kev: exposures.filter(e => e.kev === true || e.kev === 1).length,
+      critical: exposures.filter(e => String(e.severity) === 'critical').length,
+      topExposures: exposures.slice(0, 10),
+    },
+    wafSummary: {
+      sites,
+      totalEvents: wafEvents.length,
+      blocked: wafEvents.filter(w => w.action === 'blocked').length,
+      logged: wafEvents.filter(w => w.action === 'logged').length,
+    },
+    recentCommands: commands,
+  }
+}
+
+/** Suppress a host finding with a required reason and optional expiry, syncing to the host policy (P10.08). */
+export function suppressFinding(
+  findingId: number,
+  input: { reason: string, expiresAt?: string | null },
+  actor: string,
+) {
+  const reason = (input.reason ?? '').trim()
+  if (reason.length < 4)
+    throw new HttpError(422, 'Suppression reason must be at least 4 characters.')
+  if (input.expiresAt && !Number.isFinite(Date.parse(input.expiresAt)))
+    throw new HttpError(422, 'expiresAt must be a valid ISO timestamp.')
+
+  const row = db.selectFrom('findings').selectAll().where('id', '=', findingId).first() as Record<string, unknown> | undefined
+  if (!row)
+    throw new HttpError(404, 'Finding not found')
+
+  const hostId = Number(row.host_id)
+  const now = new Date().toISOString()
+  db.transaction(() => {
+    db.updateTable('findings')
+      .set({
+        suppressed: true,
+        suppression_reason: reason,
+        suppression_expires_at: input.expiresAt ?? null,
+        suppressed_by: actor,
+        updated_at: now,
+      })
+      .where('id', '=', findingId)
+      .execute()
+
+    HostCommand.create({
+      hostId,
+      kind: 'policy_sync',
+      payload: JSON.stringify({ findingKey: row.finding_key, action: 'suppress', reason, expiresAt: input.expiresAt ?? null }),
+      status: 'pending',
+      issuedBy: actor,
+      reason,
+      overrideSignature: false,
+    })
+
+    recordAudit({
+      actor,
+      action: 'finding.suppressed',
+      targetType: 'finding',
+      targetId: findingId,
+      reason,
+      metadata: { hostId, findingKey: row.finding_key, expiresAt: input.expiresAt ?? null },
+    })
+  })
+
+  return { suppressed: true, findingId, hostId, syncedToHost: true }
+}
+
+/** Remove suppression on a finding and queue a policy sync to the host. */
+export function unsuppressFinding(findingId: number, actor: string) {
+  const row = db.selectFrom('findings').selectAll().where('id', '=', findingId).first() as Record<string, unknown> | undefined
+  if (!row)
+    throw new HttpError(404, 'Finding not found')
+  const hostId = Number(row.host_id)
+  const now = new Date().toISOString()
+  db.transaction(() => {
+    db.updateTable('findings')
+      .set({
+        suppressed: false,
+        suppression_reason: null,
+        suppression_expires_at: null,
+        suppressed_by: null,
+        updated_at: now,
+      })
+      .where('id', '=', findingId)
+      .execute()
+
+    HostCommand.create({
+      hostId,
+      kind: 'policy_sync',
+      payload: JSON.stringify({ findingKey: row.finding_key, action: 'unsuppress' }),
+      status: 'pending',
+      issuedBy: actor,
+      overrideSignature: false,
+    })
+
+    recordAudit({
+      actor,
+      action: 'finding.unsuppressed',
+      targetType: 'finding',
+      targetId: findingId,
+      metadata: { hostId, findingKey: row.finding_key },
+    })
+  })
+  return { suppressed: false, findingId }
+}
+
+/** Permanently remove a host and its child telemetry records after revocation (P10.08). */
+export function removeHost(hostId: number, actor: string, reason?: string) {
+  const host = db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined
+  if (!host)
+    throw new HttpError(404, 'Host not found')
+
+  db.transaction(() => {
+    const scanIds = (db.selectFrom('scans').select(['id']).where('host_id', '=', hostId).get() as Array<{ id: number }>).map(s => Number(s.id))
+    if (scanIds.length > 0) {
+      const detIds = (db.selectFrom('detections').select(['id']).where('scan_id', 'in', scanIds).get() as Array<{ id: number }>).map(d => Number(d.id))
+      if (detIds.length > 0)
+        db.deleteFrom('quarantine_items').where('detection_id', 'in', detIds).execute()
+      db.deleteFrom('detections').where('scan_id', 'in', scanIds).execute()
+    }
+    db.deleteFrom('quarantine_items').where('host_id', '=', hostId).execute()
+    db.deleteFrom('scans').where('host_id', '=', hostId).execute()
+    db.deleteFrom('findings').where('host_id', '=', hostId).execute()
+    db.deleteFrom('cve_exposures').where('host_id', '=', hostId).execute()
+    db.deleteFrom('waf_events').where('host_id', '=', hostId).execute()
+    db.deleteFrom('host_commands').where('host_id', '=', hostId).execute()
+    db.deleteFrom('virtual_patches').where('host_id', '=', hostId).execute()
+    db.deleteFrom('enrolment_tokens').where('host_id', '=', hostId).execute()
+    db.deleteFrom('hosts').where('id', '=', hostId).execute()
+
+    recordAudit({
+      actor,
+      action: 'host.removed',
+      targetType: 'host',
+      targetId: hostId,
+      reason: reason ?? null,
+      metadata: { name: host.name, nodeId: host.node_id },
+    })
+  })
+  return { removed: true, hostId }
+}
+
+/** List CVE exposures across the fleet, strictly KEV first, then CVSS desc (P10.09). */
+export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ecosystem?: string } = {}) {
+  const hosts = db.selectFrom('hosts').select(['id', 'name', 'platform']).get() as Array<{ id: number, name: string, platform: string }>
+  const hostMap = new Map<number, { name: string, platform: string }>()
+  for (const h of hosts)
+    hostMap.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
+
+  const rows = db.selectFrom('cve_exposures').selectAll().get() as Array<Record<string, unknown>>
+  const patches = listVirtualPatches()
+
+  const grouped = new Map<string, {
+    cveId: string
+    package: string
+    ecosystem: string
+    installedVersions: Set<string>
+    fixedVersion: string | null
+    cvss: number | null
+    severity: Severity
+    kev: boolean
+    kevDueDate: string | null
+    hosts: Array<{ hostId: number, hostName: string, installedVersion: string }>
+  }>()
+
+  for (const r of rows) {
+    const kev = r.kev === true || r.kev === 1
+    const cveId = String(r.cve_id)
+    const pkg = String(r.package)
+    const ecosystem = String(r.ecosystem)
+    if (filter.kevOnly && !kev)
+      continue
+    if (filter.cveId && cveId.toLowerCase() !== filter.cveId.toLowerCase())
+      continue
+    if (filter.ecosystem && ecosystem !== filter.ecosystem)
+      continue
+
+    const key = `${cveId}::${pkg}::${ecosystem}`
+    const hostId = Number(r.host_id)
+    const installedVersion = String(r.installed_version)
+    const entry = grouped.get(key)
+    if (entry) {
+      entry.installedVersions.add(installedVersion)
+      entry.hosts.push({ hostId, hostName: hostMap.get(hostId)?.name ?? `host-${hostId}`, installedVersion })
+      if (kev)
+        entry.kev = true
+      if (r.kev_due_date && !entry.kevDueDate)
+        entry.kevDueDate = String(r.kev_due_date)
+    }
+    else {
+      grouped.set(key, {
+        cveId,
+        package: pkg,
+        ecosystem,
+        installedVersions: new Set([installedVersion]),
+        fixedVersion: r.fixed_version ? String(r.fixed_version) : null,
+        cvss: r.cvss === null || r.cvss === undefined ? null : Number(r.cvss),
+        severity: String(r.severity ?? 'medium') as Severity,
+        kev,
+        kevDueDate: r.kev_due_date ? String(r.kev_due_date) : null,
+        hosts: [{ hostId, hostName: hostMap.get(hostId)?.name ?? `host-${hostId}`, installedVersion }],
+      })
+    }
+  }
+
+  const list = [...grouped.values()]
+    .map(g => ({
+      cveId: g.cveId,
+      package: g.package,
+      ecosystem: g.ecosystem,
+      installedVersions: [...g.installedVersions],
+      fixedVersion: g.fixedVersion,
+      cvss: g.cvss,
+      severity: g.severity,
+      kev: g.kev,
+      kevDueDate: g.kevDueDate,
+      hostsAffected: g.hosts.length,
+      hosts: g.hosts,
+      virtualPatches: patches.filter(p => p.cveId === g.cveId),
+    }))
+    .sort((a, b) =>
+      (Number(b.kev) - Number(a.kev))
+      || ((b.cvss ?? -1) - (a.cvss ?? -1))
+      || (severityRank(b.severity) - severityRank(a.severity))
+      || a.cveId.localeCompare(b.cveId),
+    )
+
+  return { items: list, virtualPatches: patches }
+}
+
+/** Unified WAF console adapter payload combining ingested WafEvent history and graduation state (P10.10). */
+export function getWafOverview(filter: { site?: string } = {}) {
+  const events = (db.selectFrom('waf_events').selectAll().orderBy('id', 'desc').limit(1000).get() as Array<Record<string, unknown>>)
+    .filter(e => !filter.site || String(e.site) === filter.site)
+
+  const siteNames = new Set<string>(events.map(e => String(e.site)))
+  const gradRows = db.selectFrom('waf_graduations').selectAll().get() as Array<Record<string, unknown>>
+  for (const g of gradRows)
+    siteNames.add(String(g.site))
+
+  const sites = [...siteNames].sort().map((site) => {
+    const siteEvents = events.filter(e => String(e.site) === site)
+    const grad = getOrCreateSiteGraduation(site)
+    const checklist = evaluateGraduationChecklist(grad)
+
+    const ruleCounts = new Map<number, { ruleId: number, count: number, avgScore: number, samplePaths: Set<string>, messages: Set<string> }>()
+    const scoreBuckets = { low: 0, medium: 0, high: 0, critical: 0 }
+
+    for (const ev of siteEvents) {
+      const score = Number(ev.anomaly_score ?? 0)
+      if (score >= 15)
+        scoreBuckets.critical++
+      else if (score >= 10)
+        scoreBuckets.high++
+      else if (score >= 5)
+        scoreBuckets.medium++
+      else
+        scoreBuckets.low++
+
+      const rid = ev.rule_id === null || ev.rule_id === undefined ? null : Number(ev.rule_id)
+      if (rid !== null) {
+        const cur = ruleCounts.get(rid)
+        const msgs = parseJsonSafe<string[]>(ev.messages, [])
+        if (cur) {
+          cur.avgScore = ((cur.avgScore * cur.count) + score) / (cur.count + 1)
+          cur.count++
+          cur.samplePaths.add(String(ev.path ?? '/'))
+          for (const m of msgs)
+            cur.messages.add(m)
+        }
+        else {
+          ruleCounts.set(rid, {
+            ruleId: rid,
+            count: 1,
+            avgScore: score,
+            samplePaths: new Set([String(ev.path ?? '/')]),
+            messages: new Set(msgs),
+          })
+        }
+      }
+    }
+
+    const topRules = [...ruleCounts.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10)
+      .map(r => ({
+        ruleId: r.ruleId,
+        count: r.count,
+        avgScore: Math.round(r.avgScore * 10) / 10,
+        samplePaths: [...r.samplePaths].slice(0, 5),
+        messages: [...r.messages].slice(0, 3),
+      }))
+
+    // False-positive candidates: rules firing repeatedly in detection mode on the same path with moderate score
+    const fpCandidates = topRules
+      .filter(r => r.count >= 2 && r.avgScore <= 10)
+      .map(r => ({
+        ruleId: r.ruleId,
+        hits: r.count,
+        suggestedPathPattern: r.samplePaths[0] ? `^${r.samplePaths[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$` : undefined,
+        sampleMessage: r.messages[0] ?? `Rule ${r.ruleId} logged ${r.count} times`,
+      }))
+
+    return {
+      site,
+      mode: grad.mode,
+      paranoiaLevel: grad.paranoiaLevel,
+      inboundThreshold: grad.inboundThreshold,
+      outboundThreshold: grad.outboundThreshold,
+      totalEvents: siteEvents.length,
+      blocked: siteEvents.filter(e => e.action === 'blocked').length,
+      logged: siteEvents.filter(e => e.action === 'logged').length,
+      scoreBuckets,
+      topRules,
+      fpCandidates,
+      exclusions: grad.exclusions,
+      checklist,
+      patch: renderExclusionConfigPatch({
+        site,
+        mode: grad.mode,
+        paranoiaLevel: grad.paranoiaLevel,
+        exclusions: grad.exclusions,
+      }),
+    }
+  })
+
+  const recentEvents = events.slice(0, 100).map(e => ({
+    id: Number(e.id),
+    eventId: String(e.event_id),
+    hostId: Number(e.host_id),
+    occurredAt: String(e.occurred_at ?? ''),
+    site: String(e.site),
+    ruleId: e.rule_id === null || e.rule_id === undefined ? null : Number(e.rule_id),
+    anomalyScore: Number(e.anomaly_score ?? 0),
+    action: String(e.action),
+    clientIp: String(e.client_ip),
+    method: String(e.method),
+    path: String(e.path),
+    messages: parseJsonSafe<string[]>(e.messages, []),
+  }))
+
+  return { sites, recentEvents }
+}
+
+/** List signature feeds with coverage reports and MalwareBazaar opt-in status (P10.14). */
+export function listSignatureFeeds(nowMs = Date.now()) {
+  const rows = db.selectFrom('signature_feeds').selectAll().orderBy('id', 'asc').get() as Array<Record<string, unknown>>
+  const settings = getSettingsSnapshot()
+
+  const feeds = rows.map((f) => {
+    const updatedAt = f.last_updated_at ? String(f.last_updated_at) : null
+    const ageHours = updatedAt && Number.isFinite(Date.parse(updatedAt))
+      ? Math.max(0, Math.round((nowMs - Date.parse(updatedAt)) / 3_600_000))
+      : null
+    return {
+      id: Number(f.id),
+      name: String(f.name),
+      source: String(f.source),
+      kind: f.kind ? String(f.kind) : null,
+      version: f.version ? String(f.version) : null,
+      enabled: f.source === 'malwarebazaar' ? settings.malwareBazaarEnabled : (f.enabled === true || f.enabled === 1),
+      lastUpdatedAt: updatedAt,
+      ageHours,
+      sha256: f.sha256 ? String(f.sha256) : null,
+      size: f.size === null || f.size === undefined ? null : Number(f.size),
+      coverage: parseJsonSafe<Record<string, unknown> | null>(f.coverage, null),
+    }
+  })
+
+  return {
+    feeds,
+    malwareBazaar: {
+      enabled: settings.malwareBazaarEnabled,
+      keyConfigured: settings.malwareBazaarKeyConfigured,
+      termsAccepted: settings.malwareBazaarTermsAccepted,
+      termsNotice: 'MalwareBazaar is opt-in, requires your own abuse.ch API key, and is governed by MalwareBazaar non-commercial terms.',
+    },
+  }
+}
+
+/**
+ * Enable or disable MalwareBazaar opt-in feed (P10.14).
+ * Strictly enforces that enabling requires an API key AND explicit acceptance of non-commercial terms.
+ */
+export function configureMalwareBazaar(
+  input: { enabled: boolean, apiKey?: string, termsAccepted?: boolean },
+  actor: string,
+) {
+  const currentKey = getSetting('malwarebazaar_api_key')
+  const nextKey = input.apiKey !== undefined ? input.apiKey.trim() : currentKey
+  const termsAccepted = input.termsAccepted ?? getSetting('malwarebazaar_terms_accepted')
+
+  if (input.enabled) {
+    if (!nextKey || nextKey.length < 8)
+      throw new HttpError(422, 'MalwareBazaar stays off until you enter your own API key (at least 8 characters).')
+    if (!termsAccepted)
+      throw new HttpError(422, 'You must acknowledge MalwareBazaar non-commercial terms before enabling the feed.')
+  }
+
+  setSetting('malwarebazaar_enabled', input.enabled, actor)
+  if (input.apiKey !== undefined)
+    setSetting('malwarebazaar_api_key', nextKey, actor)
+  if (input.termsAccepted !== undefined)
+    setSetting('malwarebazaar_terms_accepted', input.termsAccepted, actor)
+
+  const mbRow = db.selectFrom('signature_feeds').selectAll().where('source', '=', 'malwarebazaar').first() as { id?: number } | undefined
+  if (mbRow?.id) {
+    db.updateTable('signature_feeds')
+      .set({ enabled: input.enabled, updated_at: new Date().toISOString() })
+      .where('id', '=', mbRow.id)
+      .execute()
+  }
+
+  recordAudit({
+    actor,
+    action: input.enabled ? 'feed.malwarebazaar_enabled' : 'feed.malwarebazaar_disabled',
+    targetType: 'signature_feed',
+    targetId: 'malwarebazaar',
+    metadata: { termsAccepted, keyConfigured: nextKey.length > 0 },
+  })
+
+  return getSettingsSnapshot()
+}
+
+/** List all policies and their host/role/platform assignments (P10.14). */
+export function listPoliciesWithAssignments() {
+  const policies = db.selectFrom('policies').selectAll().orderBy('id', 'asc').get() as Array<Record<string, unknown>>
+  const assignments = db.selectFrom('policy_assignments').selectAll().get() as Array<Record<string, unknown>>
+
+  return policies.map((p) => {
+    const id = Number(p.id)
+    return {
+      id,
+      name: String(p.name),
+      description: p.description ? String(p.description) : null,
+      surfaces: parseJsonSafe<string[]>(p.surfaces, []),
+      exclusions: parseJsonSafe<string[]>(p.exclusions, []),
+      failClosed: p.fail_closed === true || p.fail_closed === 1,
+      limits: parseJsonSafe<Record<string, unknown>>(p.limits, {}),
+      schedule: p.schedule ? String(p.schedule) : null,
+      suppressions: parseJsonSafe<unknown[]>(p.suppressions, []),
+      assignments: assignments
+        .filter(a => Number(a.policy_id) === id)
+        .map(a => ({
+          id: Number(a.id),
+          targetType: String(a.target_type),
+          targetValue: String(a.target_value),
+          assignedBy: a.assigned_by ? String(a.assigned_by) : null,
+        })),
+    }
+  })
+}
+
+export function createPolicyRecord(raw: unknown, actor: string) {
+  const parsed = parsePolicy(raw)
+  const existing = db.selectFrom('policies').select(['id']).where('name', '=', parsed.name).first()
+  if (existing)
+    throw new HttpError(409, `A policy named "${parsed.name}" already exists.`)
+
+  const now = new Date().toISOString()
+  db.insertInto('policies').values({
+    name: parsed.name,
+    description: parsed.description ?? null,
+    surfaces: JSON.stringify(parsed.surfaces),
+    exclusions: JSON.stringify(parsed.exclusions),
+    fail_closed: parsed.failClosed,
+    limits: JSON.stringify(parsed.limits),
+    schedule: parsed.schedule,
+    suppressions: JSON.stringify(parsed.suppressions),
+    created_at: now,
+    updated_at: now,
+  }).execute()
+
+  const created = db.selectFrom('policies').selectAll().where('name', '=', parsed.name).first() as Record<string, unknown>
+  recordAudit({
+    actor,
+    action: 'policy.created',
+    targetType: 'policy',
+    targetId: Number(created.id),
+    metadata: { name: parsed.name, failClosed: parsed.failClosed },
+  })
+  return listPoliciesWithAssignments().find(p => p.id === Number(created.id))!
+}
+
+export function diffPolicyRecord(policyId: number, nextRaw: unknown) {
+  const current = listPoliciesWithAssignments().find(p => p.id === policyId)
+  if (!current)
+    throw new HttpError(404, 'Policy not found')
+  const before = parsePolicy(current)
+  const after = parsePolicy(nextRaw)
+  return {
+    before,
+    after,
+    changes: diffPolicies(before, after),
+  }
+}
+
+export function updatePolicyRecord(policyId: number, nextRaw: unknown, actor: string) {
+  const { before, after, changes } = diffPolicyRecord(policyId, nextRaw)
+  const now = new Date().toISOString()
+  db.updateTable('policies')
+    .set({
+      name: after.name,
+      description: after.description ?? null,
+      surfaces: JSON.stringify(after.surfaces),
+      exclusions: JSON.stringify(after.exclusions),
+      fail_closed: after.failClosed,
+      limits: JSON.stringify(after.limits),
+      schedule: after.schedule,
+      suppressions: JSON.stringify(after.suppressions),
+      updated_at: now,
+    })
+    .where('id', '=', policyId)
+    .execute()
+
+  recordAudit({
+    actor,
+    action: 'policy.updated',
+    targetType: 'policy',
+    targetId: policyId,
+    metadata: { changedFields: changes.map(c => c.field), previousName: before.name },
+  })
+  return { policy: listPoliciesWithAssignments().find(p => p.id === policyId)!, changes }
+}
+
+export function assignPolicyRecord(
+  policyId: number,
+  input: { targetType: 'host' | 'role' | 'platform' | 'all', targetValue: string },
+  actor: string,
+) {
+  const policy = db.selectFrom('policies').selectAll().where('id', '=', policyId).first()
+  if (!policy)
+    throw new HttpError(404, 'Policy not found')
+  if (!['host', 'role', 'platform', 'all'].includes(input.targetType))
+    throw new HttpError(422, 'targetType must be host, role, platform, or all.')
+  const targetValue = input.targetType === 'all' ? '*' : String(input.targetValue ?? '').trim()
+  if (!targetValue)
+    throw new HttpError(422, 'targetValue is required.')
+
+  const now = new Date().toISOString()
+  db.transaction(() => {
+    const existing = db.selectFrom('policy_assignments')
+      .selectAll()
+      .where('target_type', '=', input.targetType)
+      .where('target_value', '=', targetValue)
+      .first() as { id?: number } | undefined
+
+    if (existing?.id) {
+      db.updateTable('policy_assignments')
+        .set({ policy_id: policyId, assigned_by: actor, updated_at: now })
+        .where('id', '=', existing.id)
+        .execute()
+    }
+    else {
+      db.insertInto('policy_assignments').values({
+        policy_id: policyId,
+        target_type: input.targetType,
+        target_value: targetValue,
+        assigned_by: actor,
+        uuid: crypto.randomUUID(),
+        created_at: now,
+        updated_at: now,
+      }).execute()
+    }
+
+    // Queue policy_sync commands for affected hosts
+    const hosts = db.selectFrom('hosts').select(['id', 'role', 'platform']).where('enrolment_state', '=', 'active').get() as Array<Record<string, unknown>>
+    for (const h of hosts) {
+      const matches = input.targetType === 'all'
+        || (input.targetType === 'host' && String(h.id) === targetValue)
+        || (input.targetType === 'role' && String(h.role) === targetValue)
+        || (input.targetType === 'platform' && String(h.platform) === targetValue)
+      if (matches) {
+        HostCommand.create({
+          hostId: Number(h.id),
+          kind: 'policy_sync',
+          payload: JSON.stringify({ policyId }),
+          status: 'pending',
+          issuedBy: actor,
+          overrideSignature: false,
+        })
+      }
+    }
+
+    recordAudit({
+      actor,
+      action: 'policy.assigned',
+      targetType: 'policy',
+      targetId: policyId,
+      metadata: { targetType: input.targetType, targetValue },
+    })
+  })
+
+  return listPoliciesWithAssignments().find(p => p.id === policyId)!
+}
+
+export function listEnrolmentTokens() {
+  const rows = db.selectFrom('enrolment_tokens').selectAll().orderBy('id', 'desc').limit(50).get() as Array<Record<string, unknown>>
+  const nowMs = Date.now()
+  return rows.map(r => ({
+    id: Number(r.id),
+    label: r.label ? String(r.label) : null,
+    hostId: r.host_id ? Number(r.host_id) : null,
+    usedAt: r.used_at ? String(r.used_at) : null,
+    expiresAt: String(r.expires_at ?? ''),
+    state: r.used_at ? 'used' : (Date.parse(String(r.expires_at ?? '')) < nowMs ? 'expired' : 'active'),
+    createdAt: String(r.created_at ?? ''),
+  }))
+}
+
+export function revokeEnrolmentToken(tokenId: number, actor: string) {
+  const row = db.selectFrom('enrolment_tokens').selectAll().where('id', '=', tokenId).first()
+  if (!row)
+    throw new HttpError(404, 'Enrolment token not found')
+  db.deleteFrom('enrolment_tokens').where('id', '=', tokenId).execute()
+  recordAudit({
+    actor,
+    action: 'enrolment_token.revoked',
+    targetType: 'enrolment_token',
+    targetId: tokenId,
+  })
+  return { revoked: true, tokenId }
+}
+
+/** Export detections as RFC 4180 CSV with CSV-injection protection. */
+export function detectionsToCsv(items: ReturnType<typeof listDetections>['items']): string {
+  const cell = (v: unknown): string => {
+    let s = String(v ?? '')
+    if (/^[=+\-@\t\r]/.test(s))
+      s = `'${s}`
+    return `"${s.replaceAll('"', '""')}"`
+  }
+  const header = ['id', 'host', 'severity', 'signature', 'source', 'path', 'sha256', 'action', 'createdAt']
+  const lines = [header.join(',')]
+  for (const item of items) {
+    lines.push([
+      item.id,
+      item.hostName,
+      item.severity,
+      item.signature,
+      item.source,
+      item.path,
+      item.sha256 ?? '',
+      item.action,
+      item.createdAt,
+    ].map(cell).join(','))
+  }
+  return `${lines.join('\n')}\n`
+}
+
+export {
+  addSiteExclusion,
+  approveVirtualPatch,
+  buildCorrelatedIncidents,
+  graduateSiteToBlocking,
+  listAuditLogs,
+  listFederatedNodes,
+  proposeVirtualPatchesForHost,
+  rollbackSiteToDetection,
+  rollbackVirtualPatch,
+  updateSiteGraduationChecks,
+}
+export type { ParanoiaLevel }
