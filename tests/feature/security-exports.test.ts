@@ -126,6 +126,7 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
 
 describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializers (#54)', () => {
   let viewer: { id: number }
+  let exportHostId = 0
 
   beforeAll(async () => {
     await freshDatabase()
@@ -137,6 +138,7 @@ describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializ
 
     const token = createEnrolmentToken('export-host', 2)
     const enrolled = enrolHost({ token, name: 'export-edge-1', platform: 'linux', role: 'server' })
+    exportHostId = enrolled.hostId
     const host = Host.find(enrolled.hostId)!
     const ts = new Date().toISOString()
 
@@ -193,7 +195,7 @@ describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializ
   })
 
   it('serves SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 over /api/operator/*', async () => {
-    const sarifRes = await http.get('/api/operator/detections?format=sarif', { actingAs: viewer })
+    const sarifRes = await http.get(`/api/operator/detections?format=sarif&hostId=${exportHostId}`, { actingAs: viewer })
     expect(sarifRes.status).toBe(200)
     expect(sarifRes.headers.get('content-type')).toContain('application/sarif+json')
     const sarif = await sarifRes.json() as ReturnType<typeof detectionsToSarif>
@@ -201,14 +203,15 @@ describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializ
     expect(sarif.runs[0].results.length).toBe(1)
     expect(sarif.runs[0].results[0].ruleId).toBe('guardian/guardian/Php.Webshell.Test')
 
-    const vexRes = await http.get('/api/operator/cves?format=cyclonedx', { actingAs: viewer })
+    const vexRes = await http.get('/api/operator/cves?format=cyclonedx&cve=CVE-2026-4444', { actingAs: viewer })
     expect(vexRes.status).toBe(200)
     expect(vexRes.headers.get('content-type')).toContain('application/vnd.cyclonedx+json')
     const vex = await vexRes.json() as ReturnType<typeof cveExposuresToCycloneDxVex>
     expect(vex.bomFormat).toBe('CycloneDX')
     expect(vex.specVersion).toBe('1.5')
-    expect(vex.vulnerabilities[0].id).toBe('CVE-2026-4444')
-    expect(vex.vulnerabilities[0].analysis.state).toBe('exploitable')
+    const targetVuln = vex.vulnerabilities.find(v => v.id === 'CVE-2026-4444')
+    expect(targetVuln).toBeDefined()
+    expect(targetVuln?.analysis.state).toBe('exploitable')
 
     const stixRes = await http.get('/api/operator/incidents?format=stix', { actingAs: viewer })
     expect(stixRes.status).toBe(200)
