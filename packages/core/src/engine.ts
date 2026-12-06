@@ -37,6 +37,10 @@ export interface EngineClientOptions {
   transport?: EngineTransport
   /** Path to compiled `.zavdb` database for in-process FFI or `zav` CLI. */
   dbPath?: string
+  /** Allow unsigned locally compiled `.zavdb` files (development/testing only). */
+  allowUnsignedDb?: boolean
+  /** Enable Potentially Unwanted Application (PUA) signature matches. */
+  detectPua?: boolean
   /** Unix socket path (e.g. `/run/zavd/zavd.sock`) for socket transport. */
   socketPath?: string
   /** TCP host/port for socket transport when not using a Unix socket. */
@@ -52,15 +56,44 @@ export interface EngineClientOptions {
   ffiLoader?: () => Promise<ZavFfiModule | null>
 }
 
+export interface ZavFfiWatchEvent {
+  path: string | null
+  clean: boolean
+  signature: string | null
+  containerPath: string | null
+  bytes: number
+}
+
+export interface ZavFfiWatchOptions {
+  paths: string[]
+  excludes?: string[]
+  detectPua?: boolean
+  latencyMs?: number
+  debounceMs?: number
+  onResult: (event: ZavFfiWatchEvent) => void
+}
+
+export interface ZavFfiWatcherHandle {
+  stop(): void
+}
+
+export interface ZavFfiOpenOptions {
+  allowUnsigned?: boolean
+  detectPua?: boolean
+  maxScanSize?: number
+  maxFileSize?: number
+}
+
 export interface ZavFfiModule {
   version(): string
-  open(dbPath: string): Promise<ZavFfiEngine> | ZavFfiEngine
+  open(dbPath: string, options?: ZavFfiOpenOptions): Promise<ZavFfiEngine> | ZavFfiEngine
 }
 
 export interface ZavFfiEngine {
   scanBuffer(bytes: Uint8Array): Promise<BufferScanVerdict> | BufferScanVerdict
   scanPath?(filePath: string): Promise<BufferScanVerdict> | BufferScanVerdict
   reload?(dbPath: string): Promise<void> | void
+  watch?(options: ZavFfiWatchOptions): ZavFfiWatcherHandle | null
   close?(): Promise<void> | void
 }
 
@@ -297,17 +330,175 @@ export function sendClamdCommand(
 }
 
 /** Dynamically attempt to load `@zig-utils/anti-virus` when installed in the environment. */
-async function tryLoadZavFfi(): Promise<ZavFfiModule | null> {
-  try {
-    const modName = '@zig-utils/anti-virus'
-    const loaded = await import(modName) as Partial<ZavFfiModule>
-    if (typeof loaded.open === 'function')
-      return loaded as ZavFfiModule
-    return null
+interface NativeAntiVirusResult {
+  verdict: 'clean' | 'infected' | 'limited' | 'error'
+  signature: string | null
+  offset: number
+  bytesScanned: number
+  containerPath: string | null
+  limitEvent: number
+}
+
+interface NativeAntiVirusQueue {
+  watch(options: {
+    paths: string[]
+    excludes?: string[]
+    detectPua?: boolean
+    latencyMs?: number
+    debounceMs?: number
+    onResult: (result: NativeAntiVirusResult & { path: string | null }) => void
+  }): { stop(): void }
+  close(): void
+}
+
+interface NativeAntiVirusEngine {
+  scanBuffer(bytes: Uint8Array, options?: { detectPua?: boolean }): NativeAntiVirusResult
+  scanPath(filePath: string, options?: { detectPua?: boolean }): NativeAntiVirusResult
+  reload(dbPath: string): void
+  queue(threads?: number): NativeAntiVirusQueue
+  close(): void
+}
+
+interface NativeAntiVirusPackage {
+  isAvailable?: () => boolean
+  version?: () => number
+  openEngine?: (dbPath: string, options?: ZavFfiOpenOptions) => NativeAntiVirusEngine
+  open?: ZavFfiModule['open']
+}
+
+function formatNumericVersion(encoded: number): string {
+  const major = Math.floor(encoded / 10_000)
+  const minor = Math.floor((encoded % 10_000) / 100)
+  const patch = encoded % 100
+  return `${major}.${minor}.${patch}`
+}
+
+function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null {
+  if (typeof loaded.openEngine === 'function') {
+    if (typeof loaded.isAvailable === 'function' && !loaded.isAvailable())
+      return null
+    const openEngine = loaded.openEngine
+    return {
+      version: () => {
+        if (typeof loaded.version !== 'function')
+          return '0.1.0'
+        try {
+          return formatNumericVersion(loaded.version())
+        }
+        catch {
+          return '0.1.0'
+        }
+      },
+      open(dbPath: string, opts?: ZavFfiOpenOptions): ZavFfiEngine {
+        const native = openEngine(dbPath, opts)
+        let activeQueue: NativeAntiVirusQueue | null = null
+        return {
+          scanBuffer(bytes: Uint8Array): BufferScanVerdict {
+            const res = native.scanBuffer(bytes, opts?.detectPua ? { detectPua: true } : undefined)
+            const clean = res.verdict === 'clean'
+            return {
+              clean,
+              signature: res.signature,
+              source: 'clamav',
+              severity: clean ? 'info' : 'high',
+              containerPath: res.containerPath,
+              sha256: sha256Hex(bytes),
+              bytes: bytes.byteLength,
+            }
+          },
+          scanPath(filePath: string): BufferScanVerdict {
+            const res = native.scanPath(filePath, opts?.detectPua ? { detectPua: true } : undefined)
+            const clean = res.verdict === 'clean'
+            let digest = ''
+            try {
+              digest = sha256Hex(new Uint8Array(fs.readFileSync(filePath)))
+            }
+            catch {
+              digest = ''
+            }
+            return {
+              clean,
+              signature: res.signature,
+              source: 'clamav',
+              severity: clean ? 'info' : 'high',
+              containerPath: res.containerPath,
+              sha256: digest,
+              bytes: res.bytesScanned,
+            }
+          },
+          reload(nextDbPath: string): void {
+            native.reload(nextDbPath)
+          },
+          watch(watchOpts: ZavFfiWatchOptions): ZavFfiWatcherHandle | null {
+            if (process.platform !== 'darwin')
+              return null
+            if (!activeQueue)
+              activeQueue = native.queue(2)
+            const watcher = activeQueue.watch({
+              paths: watchOpts.paths,
+              excludes: watchOpts.excludes,
+              detectPua: watchOpts.detectPua,
+              latencyMs: watchOpts.latencyMs,
+              debounceMs: watchOpts.debounceMs,
+              onResult(res) {
+                watchOpts.onResult({
+                  path: res.path,
+                  clean: res.verdict === 'clean',
+                  signature: res.signature,
+                  containerPath: res.containerPath,
+                  bytes: res.bytesScanned,
+                })
+              },
+            })
+            return {
+              stop() {
+                watcher.stop()
+              },
+            }
+          },
+          close(): void {
+            if (activeQueue) {
+              activeQueue.close()
+              activeQueue = null
+            }
+            native.close()
+          },
+        }
+      },
+    }
   }
-  catch {
-    return null
+  if (typeof loaded.open === 'function')
+    return loaded as unknown as ZavFfiModule
+  return null
+}
+
+/** Dynamically attempt to load `@zig-utils/anti-virus` when installed or present in a sibling checkout. */
+export async function tryLoadZavFfi(): Promise<ZavFfiModule | null> {
+  const candidates: string[] = ['@zig-utils/anti-virus']
+  if (process.env.GUARDIAN_ZAV_FFI_MODULE)
+    candidates.unshift(process.env.GUARDIAN_ZAV_FFI_MODULE)
+
+  const repoRoot = path.resolve(import.meta.dir, '../../..')
+  for (const sibling of [
+    path.resolve(repoRoot, '../zig-anti-virus/ts/index.ts'),
+    path.resolve(repoRoot, '../../Libraries/zig-anti-virus/ts/index.ts'),
+  ]) {
+    if (fs.existsSync(sibling))
+      candidates.push(sibling)
   }
+
+  for (const spec of candidates) {
+    try {
+      const loaded = await import(spec) as NativeAntiVirusPackage
+      const adapted = adaptNativeModule(loaded)
+      if (adapted)
+        return adapted
+    }
+    catch {
+      // Try next candidate
+    }
+  }
+  return null
 }
 
 function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraExclusions: readonly string[] = []): string[] {
@@ -372,9 +563,25 @@ export class EngineClient {
     const loader = this.options.ffiLoader ?? tryLoadZavFfi
     const mod = await loader()
     if (mod && this.options.dbPath) {
-      this.ffiEngine = await mod.open(this.options.dbPath)
+      this.ffiEngine = await mod.open(this.options.dbPath, {
+        allowUnsigned: this.options.allowUnsignedDb ?? false,
+        detectPua: this.options.detectPua ?? false,
+        maxFileSize: this.options.policy?.limits.maxFileSize,
+      })
       this.engineVersionLabel = typeof mod.version === 'function' ? `zav-ffi/${mod.version()}` : 'zav-ffi'
     }
+  }
+
+  /** Whether an in-process native `@zig-utils/anti-virus` FFI engine handle is active. */
+  hasNativeFfi(): boolean {
+    return this.ffiEngine !== null
+  }
+
+  /** Start a native FSEvents watcher (macOS) backed by the active `zav` FFI engine, if supported. */
+  startNativeWatch(options: ZavFfiWatchOptions): ZavFfiWatcherHandle | null {
+    if (!this.ffiEngine?.watch)
+      return null
+    return this.ffiEngine.watch(options)
   }
 
   async close(): Promise<void> {

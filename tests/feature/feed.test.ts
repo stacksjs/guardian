@@ -42,7 +42,10 @@ import { cveIndex, resignCveHeader, ruleBundle } from '../support/feed-artifacts
  */
 
 const ROOT = resolve(import.meta.dir, '../..')
-const ZAV_CHECKOUT = resolve(ROOT, '../zig-anti-virus')
+const ZAV_CHECKOUT = process.env.GUARDIAN_ZAV_REPO
+  || (existsSync(resolve(ROOT, '../zig-anti-virus'))
+    ? resolve(ROOT, '../zig-anti-virus')
+    : resolve(ROOT, '../../Libraries/zig-anti-virus'))
 const ZAV = process.env.GUARDIAN_ZAV_BIN || join(ZAV_CHECKOUT, 'zig-out/bin/zav')
 const HAVE_ZAV = existsSync(ZAV)
 const RULES_DIR = join(ZAV_CHECKOUT, 'rules')

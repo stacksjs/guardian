@@ -308,4 +308,58 @@ describe('@guardian/core policy, reports, and API client', () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('loads native @zig-utils/anti-virus FFI against a real compiled .zavdb with atomic reload when available', async () => {
+    const repoRoot = path.resolve(import.meta.dir, '../../..')
+    const zavCheckout = process.env.GUARDIAN_ZAV_REPO
+      || (fs.existsSync(path.resolve(repoRoot, '../zig-anti-virus'))
+        ? path.resolve(repoRoot, '../zig-anti-virus')
+        : path.resolve(repoRoot, '../../Libraries/zig-anti-virus'))
+    const zavBin = process.env.GUARDIAN_ZAV_BIN || path.join(zavCheckout, 'zig-out/bin/zav')
+    if (!fs.existsSync(zavBin))
+      return
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-ffi-core-'))
+    try {
+      const db1 = path.join(dir, 'db1.zavdb')
+      const db2 = path.join(dir, 'db2.zavdb')
+      const ndb2 = path.join(dir, 'reload.ndb')
+      fs.writeFileSync(ndb2, 'Test.CoreReload:0:*:72656c6f6164656421\n')
+
+      const c1 = Bun.spawnSync([zavBin, 'compile', '-o', db1])
+      expect(c1.exitCode).toBe(0)
+      const c2 = Bun.spawnSync([zavBin, 'compile', '-o', db2, ndb2])
+      expect(c2.exitCode).toBe(0)
+
+      const client = new EngineClient({
+        transport: 'in-process',
+        dbPath: db1,
+        allowUnsignedDb: true,
+      })
+      await client.open()
+      try {
+        if (!client.hasNativeFfi())
+          return
+        expect(await client.version()).toMatch(/^zav-ffi\//)
+
+        const eicar = await client.scanBuffer(new TextEncoder().encode(EICAR_TEST_STRING))
+        expect(eicar.clean).toBe(false)
+        expect(eicar.signature).toBe(EICAR_SIGNATURE)
+
+        const reloadedPayload = new TextEncoder().encode('buffer reloaded! payload')
+        expect((await client.scanBuffer(reloadedPayload)).clean).toBe(true)
+
+        await client.reload(db2)
+        const afterReload = await client.scanBuffer(reloadedPayload)
+        expect(afterReload.clean).toBe(false)
+        expect(afterReload.signature).toBe('Test.CoreReload')
+      }
+      finally {
+        await client.close()
+      }
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

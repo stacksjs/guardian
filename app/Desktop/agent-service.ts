@@ -12,6 +12,7 @@ import * as path from 'node:path'
 import {
   type CveAuditReport,
   type DetectionReport,
+  type DetectionSource,
   EngineClient,
   type EngineClientOptions,
   GuardianApiClient,
@@ -19,6 +20,8 @@ import {
   type HostCheckReport,
   QuarantineStore,
   type ScanReport,
+  type Severity,
+  type ZavFfiWatcherHandle,
   defaultPolicy,
   loadEnrolmentConfig,
   loadPolicyFromFile,
@@ -73,6 +76,8 @@ export class DesktopAgentService {
   private readonly fetchImpl: typeof fetch | undefined
 
   private watchers: fs.FSWatcher[] = []
+  private nativeWatcher: ZavFfiWatcherHandle | null = null
+  private watchMode: 'zav-fsevents' | 'fs-watch' | 'stopped' = 'stopped'
   private debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private watchEvents: WatchEventEntry[] = []
   private scanHistory: ScanReport[] = []
@@ -196,12 +201,55 @@ export class DesktopAgentService {
     }
   }
 
+  /** Current active real-time watcher backend (`zav-fsevents`, `fs-watch`, or `stopped`). */
+  getWatchMode(): 'zav-fsevents' | 'fs-watch' | 'stopped' {
+    return this.watchMode
+  }
+
   /** Start recursive debounced watching on all existing configured folders. */
   startWatching(): void {
     this.stopWatching()
-    for (const dir of this.settings.watchedFolders) {
-      if (!fs.existsSync(dir))
-        continue
+    const existingDirs = this.settings.watchedFolders.filter(dir => fs.existsSync(dir))
+    if (existingDirs.length === 0)
+      return
+
+    if (process.platform === 'darwin' && this.engine.hasNativeFfi()) {
+      try {
+        const policy = this.loadPolicy()
+        const excludes = [
+          this.quarantineDir,
+          ...policy.exclusions.filter(e => !e.includes('*')),
+        ]
+        const handle = this.engine.startNativeWatch({
+          paths: existingDirs,
+          excludes,
+          debounceMs: this.debounceMs,
+          latencyMs: 30,
+          onResult: (event) => {
+            if (!event.path)
+              return
+            if (TEMP_DOWNLOAD_SUFFIXES.some(suffix => event.path!.toLowerCase().endsWith(suffix)))
+              return
+            this.handleWatchVerdict(event.path, {
+              clean: event.clean,
+              signature: event.signature,
+              source: 'clamav',
+              severity: event.clean ? 'info' : 'high',
+            })
+          },
+        })
+        if (handle) {
+          this.nativeWatcher = handle
+          this.watchMode = 'zav-fsevents'
+          return
+        }
+      }
+      catch {
+        // Fall back to fs.watch cleanly if native FSEvents could not initialize.
+      }
+    }
+
+    for (const dir of existingDirs) {
       try {
         const watcher = fs.watch(dir, { recursive: process.platform === 'darwin' || process.platform === 'win32' }, (_event, filename) => {
           if (!filename)
@@ -223,41 +271,42 @@ export class DesktopAgentService {
         // Folder may require Full Disk Access; skip cleanly without crashing.
       }
     }
+    this.watchMode = this.watchers.length > 0 ? 'fs-watch' : 'stopped'
   }
 
   stopWatching(): void {
     for (const timer of this.debounceTimers.values())
       clearTimeout(timer)
     this.debounceTimers.clear()
+    if (this.nativeWatcher) {
+      this.nativeWatcher.stop()
+      this.nativeWatcher = null
+    }
     for (const watcher of this.watchers)
       watcher.close()
     this.watchers = []
+    this.watchMode = 'stopped'
   }
 
-  private async inspectWatchedFile(filePath: string): Promise<void> {
-    if (!fs.existsSync(filePath))
-      return
-    let stat: fs.Stats
-    try {
-      stat = fs.lstatSync(filePath)
-    }
-    catch {
-      return
-    }
-    if (!stat.isFile())
-      return
-
-    const verdict = await this.engine.scanFile(filePath)
+  private handleWatchVerdict(
+    filePath: string,
+    verdict: { clean: boolean, signature: string | null, source: DetectionSource, severity: Severity },
+  ): void {
     let action: WatchEventEntry['action'] = 'clean'
 
     if (!verdict.clean && verdict.signature) {
       if (this.settings.quarantineOnDetect && fs.existsSync(filePath)) {
-        this.quarantine.quarantineFile(filePath, {
-          signature: verdict.signature,
-          source: verdict.source,
-          severity: verdict.severity,
-        })
-        action = 'quarantined'
+        try {
+          this.quarantine.quarantineFile(filePath, {
+            signature: verdict.signature,
+            source: verdict.source,
+            severity: verdict.severity,
+          })
+          action = 'quarantined'
+        }
+        catch {
+          action = 'reported'
+        }
       }
       else {
         action = 'reported'
@@ -278,6 +327,23 @@ export class DesktopAgentService {
     })
     if (this.watchEvents.length > 200)
       this.watchEvents.length = 200
+  }
+
+  private async inspectWatchedFile(filePath: string): Promise<void> {
+    if (!fs.existsSync(filePath))
+      return
+    let stat: fs.Stats
+    try {
+      stat = fs.lstatSync(filePath)
+    }
+    catch {
+      return
+    }
+    if (!stat.isFile())
+      return
+
+    const verdict = await this.engine.scanFile(filePath)
+    this.handleWatchVerdict(filePath, verdict)
   }
 
   async runScan(targets: string[], options: { quarantine?: boolean } = {}): Promise<ScanReport> {
