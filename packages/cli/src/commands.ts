@@ -17,17 +17,23 @@ import {
   type HostPlatform,
   type HostRole,
   QuarantineStore,
+  ReportSpool,
   SEVERITIES,
+  type SarifLog,
   type ScanReport,
   type Severity,
+  cveExposuresToCycloneDxVex,
   defaultPolicy,
+  detectionsToSarif,
   exitCodeForSeverity,
+  findingsToSarif,
   loadEnrolmentConfig,
   loadPolicyFromFile,
   maxSeverity,
   saveEnrolmentConfig,
   severityRank,
 } from '@guardian/core'
+import { GuardianDaemonAgent } from './daemon-loop'
 import { installDaemonService, uninstallDaemonService } from './service'
 
 export interface CliContext {
@@ -56,6 +62,7 @@ function resolvePaths(ctx: CliContext) {
     policyFile: path.join(dir, 'policy.json'),
     quarantineDir: path.join(dir, 'quarantine'),
     feedsDir: path.join(dir, 'feeds'),
+    spoolDir: path.join(dir, 'spool'),
     pidFile: path.join(dir, 'daemon.pid'),
   }
 }
@@ -101,6 +108,7 @@ function currentPlatform(): HostPlatform {
 
 export interface ScanCommandOptions {
   json?: boolean
+  format?: 'text' | 'json' | 'sarif'
   minSeverity?: string
   exclude?: string | string[]
   threads?: number
@@ -110,13 +118,13 @@ export interface ScanCommandOptions {
   db?: string
 }
 
-export async function runScanCommand(
+export async function runScanCommand<TOpts extends ScanCommandOptions = ScanCommandOptions>(
   targets: string[],
-  options: ScanCommandOptions = {},
+  options: TOpts = {} as TOpts,
   ctx: CliContext = {},
-): Promise<CommandResult<ScanReport & { reported?: { created: number, replayed: number } }>> {
+): Promise<CommandResult<TOpts extends { format: 'sarif' } ? SarifLog : ScanReport & { reported?: { created: number, replayed: number, spooled?: boolean } }>> {
   if (targets.length === 0)
-    return { exitCode: 4, data: {} as ScanReport, humanText: 'Error: provide at least one path to scan.' }
+    return { exitCode: 4, data: {} as any, humanText: 'Error: provide at least one path to scan.' }
 
   const paths = resolvePaths(ctx)
   const minSev = parseMinSeverity(options.minSeverity)
@@ -163,13 +171,13 @@ export async function runScanCommand(
       }
     }
 
-    let reported: { created: number, replayed: number } | undefined
+    let reported: { created: number, replayed: number, spooled?: boolean } | undefined
     if (options.report) {
       const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
       if (!enrolled) {
         return {
           exitCode: 4,
-          data: report,
+          data: report as any,
           humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
         }
       }
@@ -178,12 +186,28 @@ export async function runScanCommand(
         credential: enrolled.credential,
         fetchImpl: ctx.fetchImpl,
       })
-      reported = await api.ingestScans([report])
+      try {
+        reported = await api.ingestScans([report])
+      }
+      catch {
+        const spool = new ReportSpool(paths.spoolDir)
+        spool.enqueue({ kind: 'scans', scans: [report] }, report.scanKey)
+        reported = { created: 0, replayed: 0, spooled: true }
+      }
     }
 
     const matchingDetections = report.detections.filter(d => severityRank(d.severity) >= severityRank(minSev))
     const worst = maxSeverity(matchingDetections.map(d => d.severity))
     const exitCode = exitCodeForSeverity(worst, report.errors > 0 && report.files === 0)
+
+    if (options.format === 'sarif') {
+      const sarif = detectionsToSarif(matchingDetections)
+      return {
+        exitCode,
+        data: sarif as any,
+        humanText: JSON.stringify(sarif, null, 2),
+      }
+    }
 
     const lines = [
       `Target:     ${report.target}`,
@@ -204,7 +228,7 @@ export async function runScanCommand(
 
     return {
       exitCode,
-      data: reported ? { ...report, reported } : report,
+      data: (reported ? { ...report, reported } : report) as any,
       humanText: lines.join('\n'),
     }
   }
@@ -339,6 +363,7 @@ export async function runWatchCommand(
 
 export interface HostCommandOptions {
   json?: boolean
+  format?: 'text' | 'json' | 'sarif'
   deep?: boolean
   minSeverity?: string
   report?: boolean
@@ -368,7 +393,13 @@ export async function runHostCommand(
       credential: enrolled.credential,
       fetchImpl: ctx.fetchImpl,
     })
-    await api.ingestFindings(report.findings)
+    try {
+      await api.ingestFindings(report.findings)
+    }
+    catch {
+      const spool = new ReportSpool(paths.spoolDir)
+      spool.enqueue({ kind: 'findings', findings: report.findings })
+    }
   }
 
   const lines = [
@@ -389,8 +420,18 @@ export async function runHostCommand(
     }
   }
 
+  const hostExit = exitCodeForSeverity(maxSeverity(filtered.map(f => f.severity)))
+  if (options.format === 'sarif') {
+    const sarif = findingsToSarif(filtered)
+    return {
+      exitCode: hostExit,
+      data: sarif,
+      humanText: JSON.stringify(sarif, null, 2),
+    }
+  }
+
   return {
-    exitCode: exitCodeForSeverity(maxSeverity(filtered.map(f => f.severity))),
+    exitCode: hostExit,
     data: { ...report, findings: filtered },
     humanText: lines.join('\n'),
   }
@@ -398,6 +439,7 @@ export async function runHostCommand(
 
 export interface AuditCommandOptions {
   json?: boolean
+  format?: 'text' | 'json' | 'cyclonedx'
   minSeverity?: string
   report?: boolean
   cveIndex?: string
@@ -430,7 +472,13 @@ export async function runAuditCommand(
       credential: enrolled.credential,
       fetchImpl: ctx.fetchImpl,
     })
-    await api.ingestCve(report.inventoryRun, report.exposures)
+    try {
+      await api.ingestCve(report.inventoryRun, report.exposures)
+    }
+    catch {
+      const spool = new ReportSpool(paths.spoolDir)
+      spool.enqueue({ kind: 'cve', inventoryRun: report.inventoryRun, exposures: report.exposures }, report.inventoryRun)
+    }
   }
 
   const kevCount = filtered.filter(e => e.kev).length
@@ -445,8 +493,18 @@ export async function runAuditCommand(
   }
 
   const severities: Severity[] = filtered.map(e => (e.kev ? 'critical' : e.severity))
+  const auditExit = exitCodeForSeverity(maxSeverity(severities))
+  if (options.format === 'cyclonedx') {
+    const vex = cveExposuresToCycloneDxVex(filtered)
+    return {
+      exitCode: auditExit,
+      data: vex,
+      humanText: JSON.stringify(vex, null, 2),
+    }
+  }
+
   return {
-    exitCode: exitCodeForSeverity(maxSeverity(severities)),
+    exitCode: auditExit,
     data: { ...report, exposures: filtered },
     humanText: lines.join('\n'),
   }
@@ -597,7 +655,15 @@ export async function runQuarantineCommand(
 
 export async function runDaemonCommand(
   action: 'start' | 'stop' | 'status' | 'install' | 'uninstall',
-  options: { json?: boolean, serviceDir?: string, platform?: 'darwin' | 'linux' } = {},
+  options: {
+    json?: boolean
+    serviceDir?: string
+    platform?: 'darwin' | 'linux'
+    once?: boolean
+    foreground?: boolean
+    intervalMs?: number
+    signal?: AbortSignal
+  } = {},
   ctx: CliContext = {},
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
@@ -670,7 +736,48 @@ export async function runDaemonCommand(
     return { exitCode: 0, data: { stopped: true, pid }, humanText: `Stopped Guardian daemon (pid ${pid}).` }
   }
 
-  // action === 'start': record PID and verify engine health
+  // action === 'start': run autonomous daemon loop (`--foreground`), single tick (`--once`),
+  // or quick startup/PID registration for non-blocking CLI invocation.
+  if (options.once) {
+    const agent = new GuardianDaemonAgent({
+      dataDir: paths.dir,
+      engineOptions: ctx.engineOptions,
+      fetchImpl: ctx.fetchImpl,
+    })
+    const summary = await agent.runTick()
+    await agent.stop()
+    return {
+      exitCode: 0,
+      data: { started: true, mode: 'once', tick: summary },
+      humanText: `Guardian daemon tick completed (heartbeat: ${summary.heartbeatOk ? 'ok' : 'offline'}, spooled flushed: ${summary.spool.flushed}, commands: ${summary.commandsExecuted.length}).`,
+    }
+  }
+
+  if (options.foreground) {
+    const agent = new GuardianDaemonAgent({
+      dataDir: paths.dir,
+      intervalMs: options.intervalMs ?? 30_000,
+      engineOptions: ctx.engineOptions,
+      fetchImpl: ctx.fetchImpl,
+    })
+    await agent.start()
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        process.off('SIGTERM', shutdown)
+        process.off('SIGINT', shutdown)
+        void agent.stop().then(resolve)
+      }
+      process.on('SIGTERM', shutdown)
+      process.on('SIGINT', shutdown)
+      options.signal?.addEventListener('abort', shutdown, { once: true })
+    })
+    return {
+      exitCode: 0,
+      data: { started: true, mode: 'foreground', stoppedGracefully: true },
+      humanText: 'Guardian daemon shut down gracefully.',
+    }
+  }
+
   fs.writeFileSync(paths.pidFile, `${process.pid}\n`, { mode: 0o600 })
   const engine = new EngineClient(ctx.engineOptions)
   const healthy = await engine.ping()

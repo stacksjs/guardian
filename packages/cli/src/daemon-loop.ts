@@ -1,0 +1,391 @@
+/**
+ * Autonomous long-running Guardian host daemon loop (#56):
+ * - Sends periodic heartbeats reporting engine version, database version, and protection status
+ * - Flushes the local offline ReportSpool (`~/.guardian/spool/`) when connectivity is available
+ * - Polls and executes queued operator HostCommands (`quarantine_restore`, `quarantine_delete`,
+ *   `policy_sync`, `scan_now`, `feed_update`) and acknowledges completion/failure back to Guardian
+ * - Handles graceful SIGTERM/SIGINT shutdown by awaiting in-flight ticks and acknowledgements
+ */
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import {
+  EngineClient,
+  type EngineClientOptions,
+  GuardianApiClient,
+  type HostCommand,
+  QuarantineStore,
+  ReportSpool,
+  type SpoolFlushResult,
+  defaultPolicy,
+  loadEnrolmentConfig,
+  parsePolicy,
+} from '@guardian/core'
+
+export interface DaemonLoopOptions {
+  dataDir: string
+  agentVersion?: string
+  intervalMs?: number
+  engineOptions?: EngineClientOptions
+  fetchImpl?: typeof fetch
+  spoolBaseBackoffMs?: number
+  onTick?: (summary: DaemonTickSummary) => void
+}
+
+export interface DaemonCommandExecution {
+  commandId: number
+  kind: HostCommand['kind']
+  status: 'completed' | 'failed'
+  result: Record<string, unknown>
+}
+
+export interface DaemonTickSummary {
+  timestamp: string
+  enrolled: boolean
+  heartbeatOk: boolean
+  spool: SpoolFlushResult
+  commandsExecuted: DaemonCommandExecution[]
+  error?: string
+}
+
+function parseCommandPayload(raw: unknown): Record<string, unknown> {
+  if (!raw)
+    return {}
+  if (typeof raw === 'object')
+    return raw as Record<string, unknown>
+  try {
+    return JSON.parse(String(raw)) as Record<string, unknown>
+  }
+  catch {
+    return {}
+  }
+}
+
+function findQuarantineRecord(store: QuarantineStore, payload: Record<string, unknown>) {
+  const items = store.list()
+  const byId = payload.localId ?? payload.quarantineLocalId ?? payload.id
+  if (typeof byId === 'string') {
+    const match = items.find(i => i.id === byId)
+    if (match)
+      return match
+  }
+  if (typeof payload.storedAt === 'string') {
+    const match = items.find(i => i.storedPath === payload.storedAt)
+    if (match)
+      return match
+  }
+  if (typeof payload.originalPath === 'string') {
+    const match = items.find(i => i.originalPath === payload.originalPath && i.state === 'held')
+      ?? items.find(i => i.originalPath === payload.originalPath)
+    if (match)
+      return match
+  }
+  if (typeof payload.sha256 === 'string') {
+    const match = items.find(i => i.sha256 === payload.sha256 && i.state === 'held')
+    if (match)
+      return match
+  }
+  return null
+}
+
+async function executeHostCommand(
+  cmd: HostCommand,
+  deps: {
+    api: GuardianApiClient
+    engine: EngineClient
+    store: QuarantineStore
+    spool: ReportSpool
+    policyFile: string
+    feedsDir: string
+  },
+): Promise<DaemonCommandExecution> {
+  const payload = parseCommandPayload(cmd.payload)
+
+  try {
+    if (cmd.kind === 'quarantine_restore') {
+      const target = findQuarantineRecord(deps.store, payload)
+      if (!target)
+        throw new Error(`No matching local quarantine item found for command #${cmd.id}`)
+
+      const restored = await deps.store.restore(target.id, {
+        overrideSignature: cmd.overrideSignature === true || payload.overrideSignature === true,
+        reason: cmd.reason ?? (typeof payload.reason === 'string' ? payload.reason : undefined),
+        restoredBy: cmd.issuedBy ?? 'guardian-server',
+        rescan: async (bytes) => {
+          const verdict = await deps.engine.scanBuffer(bytes)
+          return !verdict.clean ? (verdict.signature ?? 'matched') : null
+        },
+      })
+      const result = {
+        quarantineId: restored.id,
+        originalPath: restored.originalPath,
+        state: restored.state,
+        restoreOverride: restored.restoreOverride ?? false,
+      }
+      await deps.api.ackCommand(cmd.id, 'completed', result)
+      return { commandId: cmd.id, kind: cmd.kind, status: 'completed', result }
+    }
+
+    if (cmd.kind === 'quarantine_delete') {
+      const target = findQuarantineRecord(deps.store, payload)
+      if (!target)
+        throw new Error(`No matching local quarantine item found for command #${cmd.id}`)
+
+      const deleted = deps.store.remove(target.id, {
+        reason: cmd.reason ?? (typeof payload.reason === 'string' ? payload.reason : undefined),
+      })
+      const result = {
+        quarantineId: deleted.id,
+        originalPath: deleted.originalPath,
+        state: deleted.state,
+      }
+      await deps.api.ackCommand(cmd.id, 'completed', result)
+      return { commandId: cmd.id, kind: cmd.kind, status: 'completed', result }
+    }
+
+    if (cmd.kind === 'policy_sync') {
+      const synced = await deps.api.getHostPolicy()
+      const merged = synced.policy ? parsePolicy(synced.policy) : defaultPolicy()
+      fs.mkdirSync(path.dirname(deps.policyFile), { recursive: true })
+      const tmp = `${deps.policyFile}.${process.pid}.tmp`
+      fs.writeFileSync(tmp, `${JSON.stringify({ ...merged, suppressions: synced.suppressions }, null, 2)}\n`, { mode: 0o600 })
+      fs.renameSync(tmp, deps.policyFile)
+      const result = {
+        policyName: merged.name,
+        suppressions: synced.suppressions.length,
+      }
+      await deps.api.ackCommand(cmd.id, 'completed', result)
+      return { commandId: cmd.id, kind: cmd.kind, status: 'completed', result }
+    }
+
+    if (cmd.kind === 'scan_now') {
+      const targets = Array.isArray(payload.paths)
+        ? payload.paths.map(String)
+        : typeof payload.path === 'string'
+          ? [payload.path]
+          : []
+      if (targets.length === 0)
+        throw new Error('scan_now command requires payload.path or payload.paths')
+
+      const report = await deps.engine.scanPaths(targets)
+      try {
+        await deps.api.ingestScans([report])
+      }
+      catch {
+        deps.spool.enqueue({ kind: 'scans', scans: [report] }, report.scanKey)
+      }
+      const result = {
+        scanKey: report.scanKey,
+        files: report.files,
+        infected: report.infected,
+      }
+      await deps.api.ackCommand(cmd.id, 'completed', result)
+      return { commandId: cmd.id, kind: cmd.kind, status: 'completed', result }
+    }
+
+    if (cmd.kind === 'feed_update') {
+      fs.mkdirSync(deps.feedsDir, { recursive: true })
+      const kinds: Array<'rules' | 'cve'> = payload.kind === 'rules' || payload.kind === 'cve'
+        ? [payload.kind]
+        : ['rules', 'cve']
+      const updated: string[] = []
+      for (const kind of kinds) {
+        try {
+          const manifestRes = await deps.api.getFeedManifest(kind)
+          if (manifestRes.status === 200 && manifestRes.manifest && typeof manifestRes.manifest.sha256 === 'string') {
+            const blob = await deps.api.downloadFeedBlob(kind, `"${manifestRes.manifest.sha256}"`)
+            if (blob.bytes) {
+              const ext = kind === 'rules' ? 'zavrules' : 'zavcve'
+              fs.writeFileSync(path.join(deps.feedsDir, `${kind}.${ext}`), blob.bytes, { mode: 0o600 })
+              updated.push(kind)
+            }
+          }
+        }
+        catch {
+          // Optional feed may not be published on server yet
+        }
+      }
+      const result = { updated }
+      await deps.api.ackCommand(cmd.id, 'completed', result)
+      return { commandId: cmd.id, kind: cmd.kind, status: 'completed', result }
+    }
+
+    throw new Error(`Unsupported command kind "${String((cmd as { kind?: unknown }).kind)}"`)
+  }
+  catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    const result = { error: message }
+    try {
+      await deps.api.ackCommand(cmd.id, 'failed', result)
+    }
+    catch {
+      // Best-effort failure acknowledgement
+    }
+    return { commandId: cmd.id, kind: cmd.kind, status: 'failed', result }
+  }
+}
+
+/**
+ * Long-running autonomous host daemon agent loop with graceful shutdown.
+ */
+export class GuardianDaemonAgent {
+  private readonly options: DaemonLoopOptions
+  private readonly spool: ReportSpool
+  private readonly store: QuarantineStore
+  private readonly engine: EngineClient
+  private readonly enrolmentFile: string
+  private readonly policyFile: string
+  private readonly feedsDir: string
+  private readonly pidFile: string
+  private timer: ReturnType<typeof setInterval> | null = null
+  private inFlight: Promise<DaemonTickSummary> | null = null
+  private stopped = false
+
+  constructor(options: DaemonLoopOptions) {
+    this.options = options
+    const dir = path.resolve(options.dataDir)
+    this.enrolmentFile = path.join(dir, 'enrolment.json')
+    this.policyFile = path.join(dir, 'policy.json')
+    this.feedsDir = path.join(dir, 'feeds')
+    this.pidFile = path.join(dir, 'daemon.pid')
+    this.spool = new ReportSpool(path.join(dir, 'spool'), {
+      baseBackoffMs: options.spoolBaseBackoffMs ?? 5_000,
+    })
+    this.store = new QuarantineStore(path.join(dir, 'quarantine'))
+    this.engine = new EngineClient(options.engineOptions)
+  }
+
+  getSpool(): ReportSpool {
+    return this.spool
+  }
+
+  async runTick(nowMs = Date.now()): Promise<DaemonTickSummary> {
+    if (this.inFlight)
+      return this.inFlight
+
+    const task = this.executeTick(nowMs)
+    this.inFlight = task
+    try {
+      const summary = await task
+      this.options.onTick?.(summary)
+      return summary
+    }
+    finally {
+      this.inFlight = null
+    }
+  }
+
+  private async executeTick(nowMs: number): Promise<DaemonTickSummary> {
+    const timestamp = new Date(nowMs).toISOString()
+    const enrolled = loadEnrolmentConfig(this.enrolmentFile)
+    if (!enrolled) {
+      return {
+        timestamp,
+        enrolled: false,
+        heartbeatOk: false,
+        spool: { flushed: 0, failed: 0, deferred: 0, remaining: this.spool.stats().pending },
+        commandsExecuted: [],
+      }
+    }
+
+    const api = new GuardianApiClient({
+      baseUrl: enrolled.serverUrl,
+      credential: enrolled.credential,
+      fetchImpl: this.options.fetchImpl,
+    })
+
+    await this.engine.open()
+
+    let heartbeatOk = false
+    let tickError: string | undefined
+    const commandsExecuted: DaemonCommandExecution[] = []
+
+    try {
+      const engineVersion = await this.engine.version()
+      await api.heartbeat({
+        agentVersion: this.options.agentVersion ?? '0.1.0',
+        databaseVersion: engineVersion,
+        protection: {
+          realtime: true,
+          daemonHealthy: true,
+          engine: this.engine.transport,
+        },
+      })
+      heartbeatOk = true
+    }
+    catch (err) {
+      tickError = err instanceof Error ? err.message : String(err)
+    }
+
+    // Attempt spool replay even if heartbeat failed transiently; ReportSpool backs off automatically.
+    const spoolResult = await this.spool.flush(api, { nowMs })
+
+    if (heartbeatOk) {
+      try {
+        const { commands } = await api.pollCommands()
+        for (const cmd of commands) {
+          const execRes = await executeHostCommand(cmd, {
+            api,
+            engine: this.engine,
+            store: this.store,
+            spool: this.spool,
+            policyFile: this.policyFile,
+            feedsDir: this.feedsDir,
+          })
+          commandsExecuted.push(execRes)
+        }
+      }
+      catch (err) {
+        tickError = tickError ?? (err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    return {
+      timestamp,
+      enrolled: true,
+      heartbeatOk,
+      spool: spoolResult,
+      commandsExecuted,
+      ...(tickError ? { error: tickError } : {}),
+    }
+  }
+
+  async start(): Promise<void> {
+    this.stopped = false
+    fs.mkdirSync(path.dirname(this.pidFile), { recursive: true })
+    fs.writeFileSync(this.pidFile, `${process.pid}\n`, { mode: 0o600 })
+    await this.runTick()
+    if (this.stopped)
+      return
+    const intervalMs = Math.max(50, this.options.intervalMs ?? 30_000)
+    this.timer = setInterval(() => {
+      if (!this.stopped)
+        void this.runTick()
+    }, intervalMs)
+  }
+
+  /** Gracefully stop the loop, waiting for any in-flight command acks or spool flushes to settle. */
+  async stop(): Promise<void> {
+    this.stopped = true
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+    if (this.inFlight) {
+      try {
+        await this.inFlight
+      }
+      catch {
+        // Ignore in-flight error on shutdown
+      }
+    }
+    await this.engine.close()
+    if (fs.existsSync(this.pidFile)) {
+      try {
+        fs.unlinkSync(this.pidFile)
+      }
+      catch {
+        // Ignore race
+      }
+    }
+  }
+}

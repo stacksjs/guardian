@@ -36,6 +36,7 @@ export function createCLI(ctx: CliContext = {}) {
   app
     .command('scan [...paths]', 'Scan files or directories for malware')
     .option('--json', 'Output structured JSON matching the Guardian ingest schema')
+    .option('--format <fmt>', 'Output format: text, json, or sarif')
     .option('--min-severity <level>', 'Minimum severity to report (info, low, medium, high, critical)')
     .option('--exclude <glob>', 'Exclude matching paths (repeatable)')
     .option('--threads <n>', 'Worker thread count')
@@ -44,8 +45,10 @@ export function createCLI(ctx: CliContext = {}) {
     .option('--socket <path>', 'Connect to a running zavd or clamd Unix socket')
     .option('--db <path>', 'Path to compiled .zavdb signature database')
     .action(async (paths: string[], options: Record<string, unknown>) => {
+      const fmt = options.format ? String(options.format) as 'text' | 'json' | 'sarif' : undefined
       const res = await runScanCommand(paths, {
-        json: Boolean(options.json),
+        json: Boolean(options.json) || fmt === 'json',
+        format: fmt,
         minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
         exclude: options.exclude as string | string[] | undefined,
         threads: options.threads ? Number(options.threads) : undefined,
@@ -54,7 +57,7 @@ export function createCLI(ctx: CliContext = {}) {
         socket: options.socket ? String(options.socket) : undefined,
         db: options.db ? String(options.db) : undefined,
       }, defaultCtx)
-      emit(res, Boolean(options.json))
+      emit(res, Boolean(options.json) || fmt === 'json' || fmt === 'sarif')
     })
 
   app
@@ -77,34 +80,40 @@ export function createCLI(ctx: CliContext = {}) {
     .command('host', 'Run host security checks (wraps zav host)')
     .option('--deep', 'Run deep host inspection checks')
     .option('--json', 'Output JSON')
+    .option('--format <fmt>', 'Output format: text, json, or sarif')
     .option('--min-severity <level>', 'Minimum severity to report')
     .option('--report', 'Send findings to the enrolled Guardian server')
     .action(async (options: Record<string, unknown>) => {
+      const fmt = options.format ? String(options.format) as 'text' | 'json' | 'sarif' : undefined
       const res = await runHostCommand({
         deep: Boolean(options.deep),
-        json: Boolean(options.json),
+        json: Boolean(options.json) || fmt === 'json',
+        format: fmt,
         minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
         report: Boolean(options.report),
       }, defaultCtx)
-      emit(res, Boolean(options.json))
+      emit(res, Boolean(options.json) || fmt === 'json' || fmt === 'sarif')
     })
 
   app
     .command('audit', 'Audit installed packages for CVE exposure (wraps zav audit)')
     .option('--json', 'Output JSON')
+    .option('--format <fmt>', 'Output format: text, json, or cyclonedx')
     .option('--min-severity <level>', 'Minimum severity to report')
     .option('--report', 'Send CVE exposure inventory to the enrolled Guardian server')
     .option('--cve-index <path>', 'Path to compiled .zavcve index')
     .option('--cve-key <hex>', 'Hex public key for verifying .zavcve index')
     .action(async (options: Record<string, unknown>) => {
+      const fmt = options.format ? String(options.format) as 'text' | 'json' | 'cyclonedx' : undefined
       const res = await runAuditCommand({
-        json: Boolean(options.json),
+        json: Boolean(options.json) || fmt === 'json',
+        format: fmt,
         minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
         report: Boolean(options.report),
         cveIndex: options.cveIndex ? String(options.cveIndex) : undefined,
         cveKey: options.cveKey ? String(options.cveKey) : undefined,
       }, defaultCtx)
-      emit(res, Boolean(options.json))
+      emit(res, Boolean(options.json) || fmt === 'json' || fmt === 'cyclonedx')
     })
 
   app
@@ -143,6 +152,9 @@ export function createCLI(ctx: CliContext = {}) {
     .command('daemon <action>', 'Manage Guardian daemon: start, stop, status, install, uninstall')
     .option('--json', 'Output JSON')
     .option('--service-dir <dir>', 'Override service directory for install/uninstall')
+    .option('--once', 'Run one autonomous heartbeat, spool-flush, and command-poll tick and exit')
+    .option('--foreground', 'Run the autonomous daemon loop in the foreground until SIGTERM/SIGINT')
+    .option('--interval <ms>', 'Polling interval in milliseconds for --foreground mode')
     .action(async (action: string, options: Record<string, unknown>) => {
       if (!['start', 'stop', 'status', 'install', 'uninstall'].includes(action)) {
         emit({ exitCode: 4, data: { error: `Unknown daemon action "${action}"` }, humanText: 'Expected daemon action: start, stop, status, install, or uninstall.' }, Boolean(options.json))
@@ -151,6 +163,9 @@ export function createCLI(ctx: CliContext = {}) {
       const res = await runDaemonCommand(action as 'start' | 'stop' | 'status' | 'install' | 'uninstall', {
         json: Boolean(options.json),
         serviceDir: options.serviceDir ? String(options.serviceDir) : undefined,
+        once: Boolean(options.once),
+        foreground: Boolean(options.foreground),
+        intervalMs: options.interval ? Number(options.interval) : undefined,
       }, defaultCtx)
       emit(res, Boolean(options.json))
     })
@@ -181,4 +196,5 @@ export function createCLI(ctx: CliContext = {}) {
 }
 
 export * from './commands'
+export * from './daemon-loop'
 export * from './service'

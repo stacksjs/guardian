@@ -27,6 +27,7 @@ export default defineCommand((cli) => {
   cli
     .command('guardian:scan [...paths]', 'Scan files or directories with the Guardian engine')
     .option('--json', 'Output JSON matching the Guardian ingest schema')
+    .option('--format <fmt>', 'Output format: text, json, or sarif')
     .option('--min-severity <level>', 'Minimum severity to report')
     .option('--exclude <glob>', 'Exclude matching paths')
     .option('--threads <n>', 'Worker threads')
@@ -35,8 +36,10 @@ export default defineCommand((cli) => {
     .option('--socket <path>', 'Unix socket path for zavd or clamd')
     .option('--db <path>', 'Path to compiled .zavdb database')
     .action(async (paths: string[], options: Record<string, unknown>) => {
+      const fmt = options.format ? String(options.format) as 'text' | 'json' | 'sarif' : undefined
       const res = await runScanCommand(paths, {
-        json: Boolean(options.json),
+        json: Boolean(options.json) || fmt === 'json',
+        format: fmt,
         minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
         exclude: options.exclude as string | string[] | undefined,
         threads: options.threads ? Number(options.threads) : undefined,
@@ -45,7 +48,7 @@ export default defineCommand((cli) => {
         socket: options.socket ? String(options.socket) : undefined,
         db: options.db ? String(options.db) : undefined,
       })
-      emit(res, Boolean(options.json))
+      emit(res, Boolean(options.json) || fmt === 'json' || fmt === 'sarif')
     })
 
   cli
@@ -68,30 +71,36 @@ export default defineCommand((cli) => {
     .command('guardian:host', 'Run host security checks')
     .option('--deep', 'Run deep host checks')
     .option('--json', 'Output JSON')
+    .option('--format <fmt>', 'Output format: text, json, or sarif')
     .option('--min-severity <level>', 'Minimum severity to report')
     .option('--report', 'Report findings to the enrolled Guardian server')
     .action(async (options: Record<string, unknown>) => {
+      const fmt = options.format ? String(options.format) as 'text' | 'json' | 'sarif' : undefined
       const res = await runHostCommand({
         deep: Boolean(options.deep),
-        json: Boolean(options.json),
+        json: Boolean(options.json) || fmt === 'json',
+        format: fmt,
         minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
         report: Boolean(options.report),
       })
-      emit(res, Boolean(options.json))
+      emit(res, Boolean(options.json) || fmt === 'json' || fmt === 'sarif')
     })
 
   cli
     .command('guardian:audit', 'Audit installed packages for CVE exposure')
     .option('--json', 'Output JSON')
+    .option('--format <fmt>', 'Output format: text, json, or cyclonedx')
     .option('--min-severity <level>', 'Minimum severity to report')
     .option('--report', 'Report CVE exposures to the enrolled Guardian server')
     .action(async (options: Record<string, unknown>) => {
+      const fmt = options.format ? String(options.format) as 'text' | 'json' | 'cyclonedx' : undefined
       const res = await runAuditCommand({
-        json: Boolean(options.json),
+        json: Boolean(options.json) || fmt === 'json',
+        format: fmt,
         minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
         report: Boolean(options.report),
       })
-      emit(res, Boolean(options.json))
+      emit(res, Boolean(options.json) || fmt === 'json' || fmt === 'cyclonedx')
     })
 
   cli
@@ -130,6 +139,9 @@ export default defineCommand((cli) => {
     .command('guardian:daemon <action>', 'Manage Guardian daemon: start, stop, status, install, uninstall')
     .option('--json', 'Output JSON')
     .option('--service-dir <dir>', 'Override service directory')
+    .option('--once', 'Run one autonomous heartbeat, spool-flush, and command-poll tick and exit')
+    .option('--foreground', 'Run the autonomous daemon loop in the foreground until SIGTERM/SIGINT')
+    .option('--interval <ms>', 'Polling interval in milliseconds for --foreground mode')
     .action(async (action: string, options: Record<string, unknown>) => {
       if (!['start', 'stop', 'status', 'install', 'uninstall'].includes(action)) {
         emit({ exitCode: 4, data: { error: `Unknown daemon action "${action}"` }, humanText: 'Expected: start, stop, status, install, or uninstall.' }, Boolean(options.json))
@@ -138,6 +150,9 @@ export default defineCommand((cli) => {
       const res = await runDaemonCommand(action as 'start' | 'stop' | 'status' | 'install' | 'uninstall', {
         json: Boolean(options.json),
         serviceDir: options.serviceDir ? String(options.serviceDir) : undefined,
+        once: Boolean(options.once),
+        foreground: Boolean(options.foreground),
+        intervalMs: options.interval ? Number(options.interval) : undefined,
       })
       emit(res, Boolean(options.json))
     })

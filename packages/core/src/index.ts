@@ -1,5 +1,7 @@
 export * from './api-client'
 export * from './engine'
+export * from './export'
 export * from './policy'
 export * from './quarantine'
 export * from './report'
+export * from './spool'
