@@ -73,6 +73,19 @@ declare module '@stacksjs/database' {
       extend_on_bid_window_minutes: number
       max_extensions: number
     }
+    audit_logs: {
+      // columns
+      id: number
+      uuid: string
+      created_at: string
+      updated_at: string | null
+      actor: string
+      action: string
+      target_type: string
+      target_id: string
+      reason: string
+      metadata: unknown
+    }
     authors: {
       // columns
       id: number
@@ -812,6 +825,9 @@ declare module '@stacksjs/database' {
       first_seen_at: string
       last_seen_at: string
       suppressed: number
+      suppression_reason: string
+      suppression_expires_at: string
+      suppressed_by: string
       host_id: number
     }
     form_fields: {
@@ -893,6 +909,32 @@ declare module '@stacksjs/database' {
       last_used_date: string
       template_id: string
       customer_id: number
+    }
+    guardian_settings: {
+      // columns
+      id: number
+      created_at: string
+      updated_at: string | null
+      key: string
+      value: string
+      updated_by: string
+    }
+    host_commands: {
+      // columns
+      id: number
+      uuid: string
+      created_at: string
+      updated_at: string | null
+      kind: "quarantine_restore" | "quarantine_delete" | "policy_sync" | "scan_now" | "feed_update"
+      payload: unknown
+      status: "pending" | "delivered" | "completed" | "failed"
+      result: unknown
+      issued_by: string
+      reason: string
+      override_signature: number
+      delivered_at: string
+      completed_at: string
+      host_id: number
     }
     hosts: {
       // columns
@@ -1367,11 +1409,24 @@ declare module '@stacksjs/database' {
       created_at: string
       updated_at: string | null
       name: string
+      description: string
       surfaces: unknown
+      exclusions: unknown
       fail_closed: number
       limits: unknown
       schedule: string
       suppressions: unknown
+    }
+    policy_assignments: {
+      // columns
+      id: number
+      uuid: string
+      created_at: string
+      updated_at: string | null
+      target_type: "host" | "role" | "platform" | "all"
+      target_value: string
+      assigned_by: string
+      policy_id: number
     }
     post_purchase_offer_responses: {
       // columns
@@ -1508,11 +1563,19 @@ declare module '@stacksjs/database' {
       updated_at: string | null
       stored_at: string
       original_path: string
-      size: number
+      size: number | bigint
+      sha256: string
+      signature: string
       state: "held" | "restored" | "deleted"
       restored_at: string
+      restored_by: string
+      restore_override: number
+      restore_reason: string
       deleted_at: string
+      deleted_by: string
+      delete_reason: string
       detection_id: number
+      host_id: number
     }
     query_logs: {
       // columns
@@ -1678,7 +1741,7 @@ declare module '@stacksjs/database' {
       started_at: string
       finished_at: string
       files: number
-      bytes: number
+      bytes: number | bigint
       infected: number
       limited: number
       errors: number
@@ -1748,6 +1811,13 @@ declare module '@stacksjs/database' {
       enabled: number
       last_updated_at: string
       coverage: string
+      kind: "rules" | "cve"
+      sha256: string
+      size: number | bigint
+      path: string
+      manifest: string
+      signature: string
+      key_id: string
     }
     site_domains: {
       // columns
@@ -2024,6 +2094,29 @@ declare module '@stacksjs/database' {
       password: string
       avatar: string
     }
+    virtual_patches: {
+      // columns
+      id: number
+      uuid: string
+      created_at: string
+      updated_at: string | null
+      cve_id: string
+      package_name: string
+      site: string
+      policy_name: string
+      policy_version: string
+      rule_kind: "crs_enable" | "custom_secrule"
+      rule_id: number
+      sec_rule: string
+      mode: "detection" | "blocking"
+      status: "proposed" | "approved" | "rolled_out" | "rolled_back" | "rejected"
+      approved_by: string
+      approved_at: string
+      rolled_back_by: string
+      rolled_back_at: string
+      reason: string
+      host_id: number
+    }
     waf_events: {
       // columns
       id: number
@@ -2040,6 +2133,29 @@ declare module '@stacksjs/database' {
       method: string
       path: string
       messages: unknown
+      host_id: number
+    }
+    waf_graduations: {
+      // columns
+      id: number
+      uuid: string
+      created_at: string
+      updated_at: string | null
+      site: string
+      mode: "off" | "detection" | "blocking"
+      paranoia_level: number
+      inbound_threshold: number
+      outbound_threshold: number
+      detection_started_at: string
+      crs_gates_passed: number
+      fp_rate: number
+      max_fp_rate: number
+      min_detection_days: number
+      exclusions: unknown
+      exclusions_reviewed: number
+      graduated_by: string
+      graduated_at: string
+      rollback_reason: string
       host_id: number
     }
     waitlist_products: {

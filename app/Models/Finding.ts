@@ -25,6 +25,9 @@ export default defineModel({
     firstSeenAt: { required: true, fillable: true, validation: { rule: schema.timestamp() }, factory: faker => faker.date.recent({ days: 30 }).toISOString() },
     lastSeenAt: { required: true, fillable: true, validation: { rule: schema.timestamp() }, factory: faker => faker.date.recent({ days: 2 }).toISOString() },
     suppressed: { required: true, fillable: true, default: false, validation: { rule: schema.boolean() }, factory: () => false },
+    suppressionReason: { required: false, fillable: true, validation: { rule: schema.string().max(1000) }, factory: () => null },
+    suppressionExpiresAt: { required: false, fillable: true, validation: { rule: schema.timestamp() }, factory: () => null },
+    suppressedBy: { required: false, fillable: true, validation: { rule: schema.string().max(255) }, factory: () => null },
   },
   dashboard: { columns: ['host', 'check', 'severity', 'title', 'lastSeenAt'] },
 } as const)

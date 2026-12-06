@@ -1,8 +1,10 @@
 import { rateLimit, response, route } from '@stacksjs/router'
 import { readJsonBody, readTextBody } from '@stacksjs/router/body'
+import { recordAudit, resolveActor } from '../app/Guardian/audit'
 import { feedBlobResponse, feedKeyInfo, feedManifestResponse } from '../app/Guardian/feed'
 import type { EnrolInput } from '../app/Guardian/ingest'
 import {
+  ackHostCommand,
   createEnrolmentToken,
   enrolHost,
   heartbeat,
@@ -12,6 +14,8 @@ import {
   ingestWafEvents,
   parseOcsf,
   parseWafEvents,
+  pollHostCommands,
+  resolveHostPolicy,
   revokeHost,
   rotateCredential,
 } from '../app/Guardian/ingest'
@@ -36,23 +40,60 @@ route.post('/hosts/enrol', async (request: any) => {
 // Operator actions: signed-in accounts holding the operator role (app/Middleware/Operator.ts).
 route.post('/hosts/enrolment-tokens', async (request: any) => {
   const body = await readJsonBody(request, SMALL).catch(() => ({})) as { label?: string, ttlHours?: number }
-  return response.json({ token: createEnrolmentToken(body.label ?? null, body.ttlHours ?? 24) }, 201)
+  const token = createEnrolmentToken(body.label ?? null, body.ttlHours ?? 24)
+  recordAudit({
+    actor: await resolveActor(request),
+    action: 'enrolment_token.created',
+    targetType: 'enrolment_token',
+    targetId: body.label ?? 'unlabelled',
+    metadata: { ttlHours: body.ttlHours ?? 24 },
+  })
+  return response.json({ token }, 201)
 }).parseBody(false).middleware('auth').middleware('operator')
 
-route.post('/hosts/{id}/rotate', (request: any) => {
-  return response.json({ credential: rotateCredential(Number(request.params.id)) })
+route.post('/hosts/{id}/rotate', async (request: any) => {
+  const hostId = Number(request.params.id)
+  const credential = rotateCredential(hostId)
+  recordAudit({
+    actor: await resolveActor(request),
+    action: 'host.credential_rotated',
+    targetType: 'host',
+    targetId: hostId,
+  })
+  return response.json({ credential })
 }).middleware('auth').middleware('operator')
 
-route.post('/hosts/{id}/revoke', (request: any) => {
-  revokeHost(Number(request.params.id))
+route.post('/hosts/{id}/revoke', async (request: any) => {
+  const hostId = Number(request.params.id)
+  revokeHost(hostId)
+  recordAudit({
+    actor: await resolveActor(request),
+    action: 'host.revoked',
+    targetType: 'host',
+    targetId: hostId,
+  })
   return response.json({ revoked: true })
 }).middleware('auth').middleware('operator')
 
 // Ingest (enrolled hosts).
 route.post('/ingest/heartbeat', async (request: any) => {
-  heartbeat(request.guardianHost, await readJsonBody(request, SMALL) as Record<string, unknown>)
-  return response.json({ ok: true })
+  const result = heartbeat(request.guardianHost, await readJsonBody(request, SMALL) as Record<string, unknown>)
+  return response.json({ ok: true, pendingCommands: result.pendingCommands })
 }).parseBody(false).middleware('host').rateLimit(120, 'minute')
+
+// Host control plane: poll queued commands, report command completion, and fetch effective policy.
+route.get('/hosts/commands', (request: any) => {
+  return response.json({ commands: pollHostCommands(request.guardianHost) })
+}).middleware('host').rateLimit(120, 'minute')
+
+route.post('/hosts/commands/{id}/ack', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as Record<string, unknown>
+  return response.json(ackHostCommand(request.guardianHost, Number(request.params.id), body))
+}).parseBody(false).middleware('host').rateLimit(120, 'minute')
+
+route.get('/hosts/policy', (request: any) => {
+  return response.json(resolveHostPolicy(request.guardianHost))
+}).middleware('host').rateLimit(60, 'minute')
 
 route.post('/ingest/scans', async (request: any) => {
   const body = await readJsonBody(request, BATCH) as { scans?: unknown }

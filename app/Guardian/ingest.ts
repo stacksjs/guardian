@@ -213,13 +213,199 @@ export function revokeHost(hostId: number): void {
 
 type HostRow = NonNullable<ReturnType<typeof authenticateHost>>
 
-export function heartbeat(host: HostRow, body: { agentVersion?: unknown, databaseVersion?: unknown, protection?: unknown }): void {
+export function heartbeat(host: HostRow, body: { agentVersion?: unknown, databaseVersion?: unknown, protection?: unknown }): { pendingCommands: HostCommandDto[] } {
   host.update({
     agentVersion: text(body.agentVersion, 'agentVersion', 40, false) ?? host.agentVersion,
     databaseVersion: text(body.databaseVersion, 'databaseVersion', 40, false) ?? host.databaseVersion,
     protection: body.protection === undefined ? host.protection : JSON.stringify(body.protection),
     lastSeenAt: now(),
   })
+  return { pendingCommands: listPendingCommandsForHost(host.id as number) }
+}
+
+export interface HostCommandDto {
+  id: number
+  kind: 'quarantine_restore' | 'quarantine_delete' | 'policy_sync' | 'scan_now' | 'feed_update'
+  payload: Record<string, unknown> | null
+  status: 'pending' | 'delivered' | 'completed' | 'failed'
+  overrideSignature: boolean
+  reason: string | null
+  issuedBy: string | null
+  createdAt: string | null
+}
+
+function parseJson(raw: unknown): Record<string, unknown> | null {
+  if (!raw)
+    return null
+  if (typeof raw === 'object')
+    return raw as Record<string, unknown>
+  try {
+    const parsed = JSON.parse(String(raw))
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
+  }
+  catch {
+    return null
+  }
+}
+
+/** Return queued commands for a host without marking them delivered yet. */
+export function listPendingCommandsForHost(hostId: number): HostCommandDto[] {
+  const rows = db.selectFrom('host_commands')
+    .selectAll()
+    .where('host_id', '=', hostId)
+    .where('status', 'in', ['pending', 'delivered'])
+    .orderBy('id', 'asc')
+    .get() as Array<Record<string, unknown>>
+  return rows.map(r => ({
+    id: Number(r.id),
+    kind: String(r.kind) as HostCommandDto['kind'],
+    payload: parseJson(r.payload),
+    status: String(r.status) as HostCommandDto['status'],
+    overrideSignature: r.override_signature === true || r.override_signature === 1,
+    reason: r.reason ? String(r.reason) : null,
+    issuedBy: r.issued_by ? String(r.issued_by) : null,
+    createdAt: r.created_at ? String(r.created_at) : null,
+  }))
+}
+
+/** Fetch pending commands for an authenticated host and mark pending ones delivered. */
+export function pollHostCommands(host: HostRow): HostCommandDto[] {
+  const hostId = host.id as number
+  const commands = listPendingCommandsForHost(hostId)
+  const timestamp = now()
+  db.transaction(() => {
+    for (const cmd of commands) {
+      if (cmd.status === 'pending') {
+        db.updateTable('host_commands')
+          .set({ status: 'delivered', delivered_at: timestamp, updated_at: timestamp })
+          .where('id', '=', cmd.id)
+          .execute()
+        cmd.status = 'delivered'
+      }
+    }
+  })
+  host.update({ lastSeenAt: timestamp })
+  return commands
+}
+
+/** Acknowledge a host command execution result and synchronize QuarantineItem state when applicable. */
+export function ackHostCommand(
+  host: HostRow,
+  commandId: number,
+  body: { status?: unknown, result?: unknown },
+): { id: number, status: 'completed' | 'failed' } {
+  const hostId = host.id as number
+  const status = oneOf(body.status, 'status', ['completed', 'failed'] as const)
+  const row = db.selectFrom('host_commands')
+    .selectAll()
+    .where('id', '=', commandId)
+    .where('host_id', '=', hostId)
+    .first() as Record<string, unknown> | undefined
+  if (!row)
+    fail(404, 'Host command not found')
+
+  const timestamp = now()
+  db.transaction(() => {
+    db.updateTable('host_commands')
+      .set({
+        status,
+        result: body.result === undefined ? null : JSON.stringify(body.result),
+        completed_at: timestamp,
+        updated_at: timestamp,
+      })
+      .where('id', '=', commandId)
+      .execute()
+
+    if (status === 'completed') {
+      const payload = parseJson(row.payload)
+      const quarantineItemId = payload?.quarantineItemId ? Number(payload.quarantineItemId) : null
+      if (quarantineItemId && row.kind === 'quarantine_restore') {
+        db.updateTable('quarantine_items')
+          .set({ state: 'restored', restored_at: timestamp, updated_at: timestamp })
+          .where('id', '=', quarantineItemId)
+          .execute()
+      }
+      else if (quarantineItemId && row.kind === 'quarantine_delete') {
+        db.updateTable('quarantine_items')
+          .set({ state: 'deleted', deleted_at: timestamp, updated_at: timestamp })
+          .where('id', '=', quarantineItemId)
+          .execute()
+      }
+    }
+  })
+
+  host.update({ lastSeenAt: timestamp })
+  return { id: commandId, status }
+}
+
+/** Effective policy plus active (unexpired) finding suppressions assigned to an enrolled host. */
+export function resolveHostPolicy(host: HostRow): {
+  policy: Record<string, unknown> | null
+  suppressions: Array<{ findingKey: string, check: string, reason: string | null, expiresAt: string | null }>
+} {
+  const hostId = host.id as number
+  const assignments = db.selectFrom('policy_assignments').selectAll().get() as Array<Record<string, unknown>>
+  const match = assignments.find(a => a.target_type === 'host' && String(a.target_value) === String(hostId))
+    ?? assignments.find(a => a.target_type === 'role' && String(a.target_value) === String(host.role))
+    ?? assignments.find(a => a.target_type === 'platform' && String(a.target_value) === String(host.platform))
+    ?? assignments.find(a => a.target_type === 'all')
+
+  let policy: Record<string, unknown> | null = null
+  if (match?.policy_id) {
+    const row = db.selectFrom('policies').selectAll().where('id', '=', Number(match.policy_id)).first() as Record<string, unknown> | undefined
+    if (row) {
+      policy = {
+        id: Number(row.id),
+        name: String(row.name),
+        description: row.description ? String(row.description) : null,
+        surfaces: parseJsonArray(row.surfaces),
+        exclusions: parseJsonArray(row.exclusions),
+        failClosed: row.fail_closed === true || row.fail_closed === 1,
+        limits: parseJson(row.limits) ?? {},
+        schedule: row.schedule ? String(row.schedule) : null,
+        suppressions: parseJsonArray(row.suppressions),
+      }
+    }
+  }
+
+  const nowMs = Date.now()
+  const findingRows = db.selectFrom('findings')
+    .selectAll()
+    .where('host_id', '=', hostId)
+    .get() as Array<Record<string, unknown>>
+  const suppressions = findingRows
+    .filter((f) => {
+      if (!(f.suppressed === true || f.suppressed === 1))
+        return false
+      if (f.suppression_expires_at) {
+        const exp = Date.parse(String(f.suppression_expires_at))
+        if (Number.isFinite(exp) && exp <= nowMs)
+          return false
+      }
+      return true
+    })
+    .map(f => ({
+      findingKey: String(f.finding_key),
+      check: String(f.check),
+      reason: f.suppression_reason ? String(f.suppression_reason) : null,
+      expiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
+    }))
+
+  return { policy, suppressions }
+}
+
+function parseJsonArray(raw: unknown): unknown[] {
+  if (!raw)
+    return []
+  if (Array.isArray(raw))
+    return raw
+  try {
+    const parsed = JSON.parse(String(raw))
+    return Array.isArray(parsed) ? parsed : []
+  }
+  catch {
+    return []
+  }
 }
 
 /** Scans with their detections. Returns how many were stored and how many were replays. */
@@ -251,16 +437,33 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
         databaseVersion: text(raw.databaseVersion, 'databaseVersion', 40, false),
       })
       for (const d of detections) {
-        Detection.create({
+        const path = text(d.path, 'path', 4096)!
+        const signature = text(d.signature, 'signature', 255)!
+        const sha256 = text(d.sha256, 'sha256', 64, false)
+        const action = oneOf(d.action, 'action', ['reported', 'blocked', 'quarantined', 'deleted'] as const, 'reported')
+        const detection = Detection.create({
           scanId: scan.id,
-          path: text(d.path, 'path', 4096)!,
+          path,
           containerPath: text(d.containerPath, 'containerPath', 4096, false),
-          signature: text(d.signature, 'signature', 255)!,
+          signature,
           source: oneOf(d.source, 'source', ['clamav', 'guardian', 'malwarebazaar', 'heuristic'] as const, 'clamav'),
           severity: oneOf<Severity>(d.severity, 'severity', SEVERITIES, 'high'),
-          sha256: text(d.sha256, 'sha256', 64, false),
-          action: oneOf(d.action, 'action', ['reported', 'blocked', 'quarantined', 'deleted'] as const, 'reported'),
+          sha256,
+          action,
         })
+        if (action === 'quarantined' || (d.quarantine && typeof d.quarantine === 'object')) {
+          const q = (d.quarantine && typeof d.quarantine === 'object' ? d.quarantine : {}) as Record<string, unknown>
+          QuarantineItem.create({
+            detectionId: detection.id,
+            hostId: host.id,
+            storedAt: text(q.storedAt, 'quarantine.storedAt', 4096, false) ?? `quarantine/${sha256 ?? crypto.randomUUID()}`,
+            originalPath: text(q.originalPath, 'quarantine.originalPath', 4096, false) ?? path,
+            size: int(q.size, 'quarantine.size', 0),
+            sha256,
+            signature,
+            state: 'held',
+          })
+        }
       }
       created++
     }
@@ -297,6 +500,7 @@ export function ingestFindings(host: HostRow, findings: unknown): { created: num
       }
     }
   })
+  host.update({ lastSeenAt: now() })
   return { created, updated }
 }
 
@@ -325,6 +529,7 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
     if (rows.length > 0)
       db.insertOrIgnore('cve_exposures', rows)
   })
+  host.update({ lastSeenAt: now() })
   return { stored: rows.length }
 }
 
@@ -366,6 +571,7 @@ export function ingestWafEvents(host: HostRow, events: WafEventInput[]): { store
     for (let i = 0; i < rows.length; i += 500)
       stored += db.insertOrIgnore('waf_events', rows.slice(i, i + 500))
   })
+  host.update({ lastSeenAt: now() })
   return { stored, duplicates: rows.length - stored }
 }
 

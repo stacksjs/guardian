@@ -5,7 +5,7 @@ import { schema } from '@stacksjs/validation'
 export default defineModel({
   name: 'Host',
   table: 'hosts',
-  hasMany: ['Scan', 'Finding', 'CveExposure', 'WafEvent', 'EnrolmentToken'],
+  hasMany: ['Scan', 'Finding', 'CveExposure', 'WafEvent', 'EnrolmentToken', 'HostCommand', 'VirtualPatch', 'QuarantineItem'],
   traits: {
     useUuid: true,
     useTimestamps: true,
