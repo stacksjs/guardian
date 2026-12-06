@@ -1,20 +1,39 @@
+import * as fs from 'node:fs'
 import { config } from '@stacksjs/config'
-import { db, runDatabaseMigration } from '@stacksjs/database'
+import { db, fetchSqliteFile, runDatabaseMigration } from '@stacksjs/database'
 import { refreshDatabase } from '@stacksjs/testing/database'
 
 const state = globalThis as typeof globalThis & { __guardianDatabaseRefreshed?: Promise<void> }
+const REFRESH_PID_ENV = '__GUARDIAN_TEST_DB_REFRESHED_PID'
 
 /**
  * `refreshDatabase()` at most once per test process.
  *
  * Its SQLite fast path copies the migrated snapshot over the live database file while the
- * connection is open. The first call in a process is fine; a second one (the next test file in
- * the same `bun test` run) leaves the open connection on a replaced file, and on macOS every
- * later query fails with SQLITE_IOERR_VNODE. So every file shares one refresh, and each test
- * keeps to rows it created itself (its own host names, its own feed kinds).
+ * connection is open (and without clearing `-wal`/`-shm` sidecars), which corrupts SQLite on
+ * Linux (`SQLITE_CORRUPT`) and fails with `SQLITE_IOERR_VNODE` on macOS if triggered a second
+ * time in the same `bun test` process. Bun may isolate `globalThis` per test file, so we guard
+ * with `process.env[REFRESH_PID_ENV]` across files as well as an in-realm promise.
  */
 export function freshDatabase(): Promise<void> {
-  state.__guardianDatabaseRefreshed ??= config.database?.default === 'postgres' ? refreshPostgres() : refreshDatabase()
+  if (process.env[REFRESH_PID_ENV] === String(process.pid))
+    return Promise.resolve()
+
+  state.__guardianDatabaseRefreshed ??= (async () => {
+    if (config.database?.default === 'postgres') {
+      await refreshPostgres()
+    }
+    else {
+      const sqlitePath = fetchSqliteFile()
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = `${sqlitePath}${suffix}`
+        if (fs.existsSync(sidecar))
+          fs.unlinkSync(sidecar)
+      }
+      await refreshDatabase()
+    }
+    process.env[REFRESH_PID_ENV] = String(process.pid)
+  })()
   return state.__guardianDatabaseRefreshed
 }
 
