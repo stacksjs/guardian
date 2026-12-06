@@ -1,6 +1,21 @@
+import { authenticatedUser } from '@stacksjs/auth/middleware'
 import { response, route } from '@stacksjs/router'
 import { readJsonBody } from '@stacksjs/router/body'
+import { cveExposuresToCycloneDxVex, detectionsToSarif, incidentsToStixBundle } from '../packages/core/src/export'
+import {
+  type AlertChannelKind,
+  type AlertEventKind,
+  deleteAlertChannel,
+  listAlertConfig,
+  sendTestAlert,
+  updateAlertChannel,
+  upsertAlertChannel,
+  upsertAlertRule,
+} from '../app/Guardian/alerts'
 import { recordAudit, resolveActor } from '../app/Guardian/audit'
+import { renderPrometheusMetrics } from '../app/Guardian/observability'
+import { resolveRoleAccess } from '../app/Guardian/rbac'
+import { buildPostgresMonthlyPartitionSql, exportAuditLogsArchive, getRetentionPolicy, pruneExpiredTelemetry } from '../app/Guardian/retention'
 import {
   type ParanoiaLevel,
   addSiteExclusion,
@@ -40,7 +55,8 @@ import { getSettingsSnapshot, setSetting } from '../app/Guardian/settings'
 
 /**
  * Operator API routes mounted under `/api/operator` (app/Routes.ts).
- * Every route requires both `auth` and `operator` middleware.
+ * Read-only GET endpoints admit `viewer`, `auditor`, and `operator` roles (`viewer` middleware).
+ * Mutations and enrolment-token inventory remain restricted to `operator`.
  */
 const SMALL = 256 * 1024
 
@@ -54,9 +70,29 @@ function queryParam(request: any, key: string): string | undefined {
   }
 }
 
+route.get('/me', async (request: any) => {
+  const user = await authenticatedUser(request)
+  const access = await resolveRoleAccess(user)
+  return response.json({
+    authenticated: Boolean(user),
+    email: user?.email ?? null,
+    ...access,
+  })
+}).middleware('auth').middleware('viewer')
+
+route.get('/metrics', () => {
+  return new Response(renderPrometheusMetrics(), {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  })
+}).middleware('auth').middleware('viewer')
+
 route.get('/overview', () => {
   return response.json(getOverviewData())
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.get('/detections', (request: any) => {
   const hostId = queryParam(request, 'hostId')
@@ -70,7 +106,8 @@ route.get('/detections', (request: any) => {
     until: queryParam(request, 'until'),
     groupBy: queryParam(request, 'groupBy'),
   })
-  if (queryParam(request, 'format') === 'csv') {
+  const format = queryParam(request, 'format')
+  if (format === 'csv') {
     return new Response(detectionsToCsv(data.items), {
       status: 200,
       headers: {
@@ -79,12 +116,21 @@ route.get('/detections', (request: any) => {
       },
     })
   }
+  if (format === 'sarif') {
+    return new Response(JSON.stringify(detectionsToSarif(data.items), null, 2), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/sarif+json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="guardian-detections.sarif.json"',
+      },
+    })
+  }
   return response.json(data)
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.get('/detections/{id}', (request: any) => {
   return response.json(getDetectionDetail(Number(request.params.id)))
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.get('/quarantine', (request: any) => {
   const hostId = queryParam(request, 'hostId')
@@ -94,7 +140,7 @@ route.get('/quarantine', (request: any) => {
       hostId: hostId ? Number(hostId) : undefined,
     }),
   })
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.post('/quarantine/restore', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as {
@@ -134,7 +180,7 @@ route.post('/quarantine/delete', async (request: any) => {
 
 route.get('/hosts', () => {
   return response.json({ hosts: listHosts() })
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.get('/hosts/enrolment-tokens', () => {
   return response.json({ tokens: listEnrolmentTokens() })
@@ -146,7 +192,7 @@ route.delete('/hosts/enrolment-tokens/{id}', async (request: any) => {
 
 route.get('/hosts/{id}', (request: any) => {
   return response.json(getHostDetail(Number(request.params.id)))
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.delete('/hosts/{id}', async (request: any) => {
   const body = await readJsonBody(request, SMALL).catch(() => ({})) as { reason?: string }
@@ -167,12 +213,35 @@ route.post('/findings/{id}/unsuppress', async (request: any) => {
 }).middleware('auth').middleware('operator')
 
 route.get('/cves', (request: any) => {
-  return response.json(listCveExposures({
+  const data = listCveExposures({
     kevOnly: queryParam(request, 'kev') === 'true',
     cveId: queryParam(request, 'cve'),
     ecosystem: queryParam(request, 'ecosystem'),
-  }))
-}).middleware('auth').middleware('operator')
+  })
+  if (queryParam(request, 'format') === 'cyclonedx') {
+    const flat = data.items.flatMap(exp =>
+      exp.hosts.map(h => ({
+        cveId: exp.cveId,
+        ecosystem: exp.ecosystem,
+        package: exp.package,
+        installedVersion: h.installedVersion,
+        fixedVersion: exp.fixedVersion,
+        severity: exp.severity,
+        cvss: exp.cvss,
+        kev: exp.kev,
+        hostName: h.hostName,
+      })),
+    )
+    return new Response(JSON.stringify(cveExposuresToCycloneDxVex(flat), null, 2), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/vnd.cyclonedx+json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="guardian-vex.cdx.json"',
+      },
+    })
+  }
+  return response.json(data)
+}).middleware('auth').middleware('viewer')
 
 route.post('/cves/propose-patches', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { hostId?: number }
@@ -200,11 +269,11 @@ route.post('/virtual-patches/{id}/rollback', async (request: any) => {
 
 route.get('/waf/overview', (request: any) => {
   return response.json(getWafOverview({ site: queryParam(request, 'site') }))
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.get('/waf/fleet', async () => {
   return response.json(await listFederatedNodes())
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.post('/waf/sites/{site}/exclusions', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { ruleId?: number, pathPattern?: string, reason?: string }
@@ -252,14 +321,22 @@ route.post('/waf/sites/{site}/rollback', async (request: any) => {
 
 route.get('/incidents', (request: any) => {
   const win = queryParam(request, 'windowMinutes')
-  return response.json({
-    incidents: buildCorrelatedIncidents(win ? Number(win) : undefined),
-  })
-}).middleware('auth').middleware('operator')
+  const incidents = buildCorrelatedIncidents(win ? Number(win) : undefined)
+  if (queryParam(request, 'format') === 'stix') {
+    return new Response(JSON.stringify(incidentsToStixBundle(incidents), null, 2), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/stix+json; version=2.1; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="guardian-incidents.stix.json"',
+      },
+    })
+  }
+  return response.json({ incidents })
+}).middleware('auth').middleware('viewer')
 
 route.get('/feeds', () => {
   return response.json(listSignatureFeeds())
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.post('/feeds/malwarebazaar', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { enabled?: boolean, apiKey?: string, termsAccepted?: boolean }
@@ -272,7 +349,7 @@ route.post('/feeds/malwarebazaar', async (request: any) => {
 
 route.get('/policies', () => {
   return response.json({ policies: listPoliciesWithAssignments() })
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.post('/policies', async (request: any) => {
   const body = await readJsonBody(request, SMALL)
@@ -296,7 +373,7 @@ route.post('/policies/{id}/assign', async (request: any) => {
 
 route.get('/settings', () => {
   return response.json(getSettingsSnapshot())
-}).middleware('auth').middleware('operator')
+}).middleware('auth').middleware('viewer')
 
 route.patch('/settings', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as Record<string, unknown>
@@ -309,6 +386,16 @@ route.patch('/settings', async (request: any) => {
     setSetting('waf_controller_url', body.wafControllerUrl.trim(), actor)
   if (typeof body.wafControllerToken === 'string')
     setSetting('waf_controller_token', body.wafControllerToken.trim(), actor)
+  if (typeof body.retentionWafEventsDays === 'number' && body.retentionWafEventsDays >= 1)
+    setSetting('retention_waf_events_days', Math.trunc(body.retentionWafEventsDays), actor)
+  if (typeof body.retentionScansDays === 'number' && body.retentionScansDays >= 1)
+    setSetting('retention_scans_days', Math.trunc(body.retentionScansDays), actor)
+  if (typeof body.retentionDetectionsDays === 'number' && body.retentionDetectionsDays >= 1)
+    setSetting('retention_detections_days', Math.trunc(body.retentionDetectionsDays), actor)
+  if (typeof body.retentionHostCommandsDays === 'number' && body.retentionHostCommandsDays >= 1)
+    setSetting('retention_host_commands_days', Math.trunc(body.retentionHostCommandsDays), actor)
+  if (typeof body.retentionBatchSize === 'number' && body.retentionBatchSize >= 1)
+    setSetting('retention_batch_size', Math.min(5000, Math.trunc(body.retentionBatchSize)), actor)
 
   recordAudit({
     actor,
@@ -329,4 +416,80 @@ route.get('/audit-logs', (request: any) => {
       limit: limit ? Number(limit) : 100,
     }),
   })
+}).middleware('auth').middleware('viewer')
+
+route.get('/audit-logs/archive', (request: any) => {
+  const archive = exportAuditLogsArchive({ before: queryParam(request, 'before') })
+  return new Response(archive.ndjson, {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="guardian-audit-logs.ndjson"',
+      'X-Guardian-Record-Count': String(archive.count),
+    },
+  })
+}).middleware('auth').middleware('viewer')
+
+route.get('/retention', () => {
+  const now = new Date()
+  const startMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`
+  return response.json({
+    policy: getRetentionPolicy(),
+    postgresPartitions: buildPostgresMonthlyPartitionSql({ table: 'waf_events', startMonth, months: 3 }),
+  })
+}).middleware('auth').middleware('viewer')
+
+route.post('/retention/prune', async (request: any) => {
+  const result = pruneExpiredTelemetry({ actor: await resolveActor(request) })
+  return response.json(result)
 }).middleware('auth').middleware('operator')
+
+route.get('/alerts', () => {
+  return response.json(listAlertConfig())
+}).middleware('auth').middleware('viewer')
+
+route.post('/alerts/channels', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as {
+    id?: string
+    name: string
+    kind: AlertChannelKind
+    enabled?: boolean
+    url?: string
+    secret?: string
+    emailTo?: string
+  }
+  return response.json({ channel: upsertAlertChannel(body, await resolveActor(request)) }, 201)
+}).parseBody(false).middleware('auth').middleware('operator')
+
+route.patch('/alerts/channels/{id}', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as {
+    enabled?: boolean
+    name?: string
+    url?: string
+    secret?: string
+    emailTo?: string
+  }
+  return response.json({ channel: updateAlertChannel(String(request.params.id), body, await resolveActor(request)) })
+}).parseBody(false).middleware('auth').middleware('operator')
+
+route.delete('/alerts/channels/{id}', async (request: any) => {
+  return response.json(deleteAlertChannel(String(request.params.id), await resolveActor(request)))
+}).middleware('auth').middleware('operator')
+
+route.post('/alerts/channels/{id}/test', async (request: any) => {
+  const delivery = await sendTestAlert(String(request.params.id), await resolveActor(request))
+  return response.json({ delivery })
+}).middleware('auth').middleware('operator')
+
+route.post('/alerts/rules', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as {
+    id?: string
+    name: string
+    enabled?: boolean
+    eventKinds: AlertEventKind[]
+    minSeverity: 'info' | 'low' | 'medium' | 'high' | 'critical'
+    cooldownMinutes?: number
+    channelIds?: string[]
+  }
+  return response.json({ rule: upsertAlertRule(body, await resolveActor(request)) }, 201)
+}).parseBody(false).middleware('auth').middleware('operator')

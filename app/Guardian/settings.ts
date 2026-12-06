@@ -13,6 +13,11 @@ export const SETTING_DEFAULTS = {
   malwarebazaar_enabled: false,
   malwarebazaar_api_key: '',
   malwarebazaar_terms_accepted: false,
+  retention_waf_events_days: 30,
+  retention_scans_days: 90,
+  retention_detections_days: 180,
+  retention_host_commands_days: 30,
+  retention_batch_size: 500,
 } as const
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS
@@ -61,6 +66,13 @@ export interface GuardianSettingsSnapshot {
   malwareBazaarEnabled: boolean
   malwareBazaarKeyConfigured: boolean
   malwareBazaarTermsAccepted: boolean
+  retention: {
+    wafEventsDays: number
+    scansDays: number
+    detectionsDays: number
+    hostCommandsDays: number
+    batchSize: number
+  }
 }
 
 /** Public-safe settings view for the dashboard: secrets are never returned in plaintext. */
@@ -75,5 +87,12 @@ export function getSettingsSnapshot(): GuardianSettingsSnapshot {
     malwareBazaarEnabled: getSetting('malwarebazaar_enabled'),
     malwareBazaarKeyConfigured: mbKey.trim().length > 0,
     malwareBazaarTermsAccepted: getSetting('malwarebazaar_terms_accepted'),
+    retention: {
+      wafEventsDays: getSetting('retention_waf_events_days'),
+      scansDays: getSetting('retention_scans_days'),
+      detectionsDays: getSetting('retention_detections_days'),
+      hostCommandsDays: getSetting('retention_host_commands_days'),
+      batchSize: getSetting('retention_batch_size'),
+    },
   }
 }

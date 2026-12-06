@@ -27,6 +27,10 @@ export default function (): void {
   // NVD mirror can run for hours without an API key, hence the eight-hour overlap guard.
   schedule.job('RebuildCveIndex').cron('17 */6 * * *').withoutOverlapping(8 * 60).onOneServer()
 
+  // Prune expired high-volume telemetry (waf_events, scans, detections, finished host_commands)
+  // in bounded batches nightly while preserving held quarantine records and immutable audit logs.
+  schedule.job('PruneTelemetry').cron('35 2 * * *').withoutOverlapping(60).onOneServer()
+
   // Run a custom action every five minutes
   // schedule.action('CleanupTempFiles').everyFiveMinutes()
 
