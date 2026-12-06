@@ -1,0 +1,564 @@
+/**
+ * Alert notification engine (#49):
+ * - Supports HTTPS webhooks (with HMAC-SHA256 `X-Guardian-Signature`), Slack/Discord webhooks,
+ *   and email notifications via pluggable transport.
+ * - Enforces deduplication cooldown windows per rule + dedupKey so event bursts coalesce.
+ * - Retries transient failures with exponential backoff and logs delivery outcomes.
+ * - Strips any secret/credential or quarantined file byte fields before serialization.
+ */
+import * as crypto from 'node:crypto'
+import { HttpError } from '@stacksjs/error-handling'
+import { recordAudit } from './audit'
+import { getSettingRaw, setSetting } from './settings'
+import { type Severity, severityRank } from './severity'
+
+export type AlertChannelKind = 'webhook' | 'slack' | 'email'
+export type AlertEventKind = 'detection' | 'kev_exposure' | 'incident' | 'stale_host' | 'test'
+
+export interface AlertChannelRecord {
+  id: string
+  name: string
+  kind: AlertChannelKind
+  enabled: boolean
+  url?: string
+  secret?: string
+  emailTo?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PublicAlertChannel {
+  id: string
+  name: string
+  kind: AlertChannelKind
+  enabled: boolean
+  url?: string
+  secretConfigured: boolean
+  emailTo?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AlertRuleRecord {
+  id: string
+  name: string
+  enabled: boolean
+  eventKinds: AlertEventKind[]
+  minSeverity: Severity
+  cooldownMinutes: number
+  channelIds: string[]
+}
+
+export interface AlertEventInput {
+  kind: AlertEventKind
+  severity: Severity
+  title: string
+  summary: string
+  dedupKey: string
+  hostName?: string
+  occurredAt?: string
+  metadata?: Record<string, unknown>
+}
+
+export interface AlertDeliveryRecord {
+  id: string
+  channelId: string
+  channelName: string
+  channelKind: AlertChannelKind
+  ruleId: string
+  eventKind: AlertEventKind
+  dedupKey: string
+  status: 'delivered' | 'failed' | 'deduplicated'
+  attempts: number
+  httpStatus?: number
+  error?: string
+  timestamp: string
+}
+
+export interface DispatchOptions {
+  nowMs?: number
+  fetchImpl?: typeof fetch
+  emailTransport?: (mail: { to: string, subject: string, text: string }) => Promise<void> | void
+  maxRetries?: number
+  baseDelayMs?: number
+}
+
+const CHANNELS_KEY = 'alert_channels'
+const RULES_KEY = 'alert_rules'
+const DELIVERIES_KEY = 'alert_deliveries'
+const COOLDOWNS_KEY = 'alert_cooldowns'
+
+const FORBIDDEN_METADATA_KEYS = new Set([
+  'bytes',
+  'content',
+  'filebytes',
+  'rawbody',
+  'raw',
+  'secret',
+  'token',
+  'apikey',
+  'api_key',
+  'credential',
+  'password',
+  'authorization',
+])
+
+function readJsonSetting<T>(key: string, fallback: T): T {
+  const raw = getSettingRaw(key)
+  if (!raw)
+    return fallback
+  try {
+    return JSON.parse(raw) as T
+  }
+  catch {
+    return fallback
+  }
+}
+
+function writeJsonSetting(key: string, value: unknown, actor: string): void {
+  setSetting(key, JSON.stringify(value), actor)
+}
+
+function defaultRules(): AlertRuleRecord[] {
+  return [{
+    id: 'default-critical',
+    name: 'Critical detections, KEV exposures, and correlated incidents',
+    enabled: true,
+    eventKinds: ['detection', 'kev_exposure', 'incident', 'stale_host'],
+    minSeverity: 'high',
+    cooldownMinutes: 15,
+    channelIds: [],
+  }]
+}
+
+/** Strip forbidden secret or quarantined-file-byte fields from metadata before dispatch. */
+export function sanitizeAlertMetadata(input?: Record<string, unknown>): Record<string, unknown> {
+  if (!input || typeof input !== 'object')
+    return {}
+  const out: Record<string, unknown> = {}
+  for (const [key, val] of Object.entries(input)) {
+    const lower = key.toLowerCase()
+    if (FORBIDDEN_METADATA_KEYS.has(lower) || lower.includes('secret') || lower.includes('token') || lower.includes('password'))
+      continue
+    if (val instanceof Uint8Array || Buffer.isBuffer(val))
+      continue
+    if (typeof val === 'string' && val.length > 512)
+      out[key] = `${val.slice(0, 512)}...`
+    else if (val !== null && typeof val === 'object' && !Array.isArray(val))
+      out[key] = sanitizeAlertMetadata(val as Record<string, unknown>)
+    else
+      out[key] = val
+  }
+  return out
+}
+
+/** Compute `X-Guardian-Signature` (`sha256=<hex>`) over `${timestamp}.${body}`. */
+export function signAlertPayload(secret: string, timestamp: string, body: string): string {
+  const digest = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')
+  return `sha256=${digest}`
+}
+
+/** Constant-time verification helper for webhook receivers and tests. */
+export function verifyAlertSignature(secret: string, timestamp: string, body: string, signatureHeader: string): boolean {
+  const expected = signAlertPayload(secret, timestamp, body)
+  const a = Buffer.from(expected, 'utf8')
+  const b = Buffer.from(signatureHeader, 'utf8')
+  if (a.length !== b.length)
+    return false
+  return crypto.timingSafeEqual(a, b)
+}
+
+export function listRawAlertChannels(): AlertChannelRecord[] {
+  return readJsonSetting<AlertChannelRecord[]>(CHANNELS_KEY, [])
+}
+
+export function toPublicChannel(ch: AlertChannelRecord): PublicAlertChannel {
+  return {
+    id: ch.id,
+    name: ch.name,
+    kind: ch.kind,
+    enabled: ch.enabled,
+    ...(ch.url ? { url: ch.url } : {}),
+    secretConfigured: Boolean(ch.secret && ch.secret.trim().length > 0),
+    ...(ch.emailTo ? { emailTo: ch.emailTo } : {}),
+    createdAt: ch.createdAt,
+    updatedAt: ch.updatedAt,
+  }
+}
+
+export function listAlertConfig() {
+  const channels = listRawAlertChannels().map(toPublicChannel)
+  const rules = readJsonSetting<AlertRuleRecord[]>(RULES_KEY, defaultRules())
+  const recentDeliveries = readJsonSetting<AlertDeliveryRecord[]>(DELIVERIES_KEY, []).slice(0, 50)
+  return { channels, rules, recentDeliveries }
+}
+
+export function upsertAlertChannel(
+  input: {
+    id?: string
+    name: string
+    kind: AlertChannelKind
+    enabled?: boolean
+    url?: string
+    secret?: string
+    emailTo?: string
+  },
+  actor: string,
+): PublicAlertChannel {
+  const name = String(input.name ?? '').trim()
+  if (!name)
+    throw new HttpError(422, 'Channel name is required')
+  if (input.kind !== 'webhook' && input.kind !== 'slack' && input.kind !== 'email')
+    throw new HttpError(422, 'Channel kind must be webhook, slack, or email')
+  if ((input.kind === 'webhook' || input.kind === 'slack') && !String(input.url ?? '').trim())
+    throw new HttpError(422, 'Webhook or Slack channel requires a destination URL')
+  if (input.kind === 'email' && !String(input.emailTo ?? '').trim())
+    throw new HttpError(422, 'Email channel requires a recipient address')
+
+  const channels = listRawAlertChannels()
+  const now = new Date().toISOString()
+  const id = input.id?.trim() || `ch_${crypto.randomUUID().slice(0, 8)}`
+  const existingIdx = channels.findIndex(c => c.id === id)
+  const existing = existingIdx >= 0 ? channels[existingIdx] : undefined
+
+  const record: AlertChannelRecord = {
+    id,
+    name,
+    kind: input.kind,
+    enabled: input.enabled ?? existing?.enabled ?? true,
+    url: input.url !== undefined ? input.url.trim() : existing?.url,
+    secret: input.secret !== undefined
+      ? (input.secret.trim() || undefined)
+      : existing?.secret,
+    emailTo: input.emailTo !== undefined ? input.emailTo.trim() : existing?.emailTo,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  }
+
+  if (existingIdx >= 0)
+    channels[existingIdx] = record
+  else
+    channels.push(record)
+
+  writeJsonSetting(CHANNELS_KEY, channels, actor)
+  recordAudit({
+    actor,
+    action: existing ? 'alert.channel.updated' : 'alert.channel.created',
+    targetType: 'alert_channel',
+    targetId: record.id,
+    metadata: { name: record.name, kind: record.kind, enabled: record.enabled },
+  })
+  return toPublicChannel(record)
+}
+
+export function updateAlertChannel(
+  id: string,
+  patch: { enabled?: boolean, name?: string, url?: string, secret?: string, emailTo?: string },
+  actor: string,
+): PublicAlertChannel {
+  const channels = listRawAlertChannels()
+  const existing = channels.find(c => c.id === id)
+  if (!existing)
+    throw new HttpError(404, 'Alert channel not found')
+
+  return upsertAlertChannel({
+    id: existing.id,
+    name: patch.name ?? existing.name,
+    kind: existing.kind,
+    enabled: patch.enabled ?? existing.enabled,
+    url: patch.url ?? existing.url,
+    secret: patch.secret,
+    emailTo: patch.emailTo ?? existing.emailTo,
+  }, actor)
+}
+
+export function deleteAlertChannel(id: string, actor: string): { deleted: boolean, id: string } {
+  const channels = listRawAlertChannels()
+  const next = channels.filter(c => c.id !== id)
+  if (next.length === channels.length)
+    throw new HttpError(404, 'Alert channel not found')
+  writeJsonSetting(CHANNELS_KEY, next, actor)
+  recordAudit({
+    actor,
+    action: 'alert.channel.deleted',
+    targetType: 'alert_channel',
+    targetId: id,
+  })
+  return { deleted: true, id }
+}
+
+export function upsertAlertRule(
+  input: {
+    id?: string
+    name: string
+    enabled?: boolean
+    eventKinds: AlertEventKind[]
+    minSeverity: Severity
+    cooldownMinutes?: number
+    channelIds?: string[]
+  },
+  actor: string,
+): AlertRuleRecord {
+  const name = String(input.name ?? '').trim()
+  if (!name)
+    throw new HttpError(422, 'Rule name is required')
+  const rules = readJsonSetting<AlertRuleRecord[]>(RULES_KEY, defaultRules())
+  const id = input.id?.trim() || `rule_${crypto.randomUUID().slice(0, 8)}`
+  const record: AlertRuleRecord = {
+    id,
+    name,
+    enabled: input.enabled ?? true,
+    eventKinds: input.eventKinds.length > 0 ? input.eventKinds : ['detection', 'kev_exposure', 'incident'],
+    minSeverity: input.minSeverity ?? 'high',
+    cooldownMinutes: Math.max(0, Math.trunc(input.cooldownMinutes ?? 15)),
+    channelIds: Array.isArray(input.channelIds) ? input.channelIds : [],
+  }
+  const idx = rules.findIndex(r => r.id === id)
+  if (idx >= 0)
+    rules[idx] = record
+  else
+    rules.push(record)
+  writeJsonSetting(RULES_KEY, rules, actor)
+  recordAudit({
+    actor,
+    action: 'alert.rule.saved',
+    targetType: 'alert_rule',
+    targetId: record.id,
+    metadata: { name: record.name, minSeverity: record.minSeverity, cooldownMinutes: record.cooldownMinutes },
+  })
+  return record
+}
+
+function appendDeliveries(entries: AlertDeliveryRecord[]): void {
+  if (entries.length === 0)
+    return
+  const prev = readJsonSetting<AlertDeliveryRecord[]>(DELIVERIES_KEY, [])
+  const combined = [...entries, ...prev].slice(0, 100)
+  writeJsonSetting(DELIVERIES_KEY, combined, 'system:alerts')
+}
+
+async function deliverToChannel(
+  channel: AlertChannelRecord,
+  ruleId: string,
+  event: AlertEventInput,
+  options: DispatchOptions,
+): Promise<AlertDeliveryRecord> {
+  const nowMs = options.nowMs ?? Date.now()
+  const timestamp = String(Math.floor(nowMs / 1000))
+  const isoTime = new Date(nowMs).toISOString()
+  const safeMeta = sanitizeAlertMetadata(event.metadata)
+  const maxRetries = Math.max(1, options.maxRetries ?? 3)
+  const baseDelayMs = options.baseDelayMs ?? 150
+  const fetchFn = options.fetchImpl ?? fetch
+
+  const payload = {
+    source: 'guardian',
+    kind: event.kind,
+    severity: event.severity,
+    title: event.title,
+    summary: event.summary,
+    hostName: event.hostName ?? null,
+    occurredAt: event.occurredAt ?? isoTime,
+    metadata: safeMeta,
+  }
+
+  let attempts = 0
+  let lastError: string | undefined
+  let lastStatus: number | undefined
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    attempts = attempt
+    try {
+      if (channel.kind === 'email') {
+        if (options.emailTransport) {
+          await options.emailTransport({
+            to: channel.emailTo ?? '',
+            subject: `[Guardian ${event.severity.toUpperCase()}] ${event.title}`,
+            text: `${event.summary}\n\nHost: ${event.hostName ?? 'fleet'}\nTime: ${payload.occurredAt}\nDetails: ${JSON.stringify(safeMeta)}`,
+          })
+        }
+        return {
+          id: `del_${crypto.randomUUID().slice(0, 8)}`,
+          channelId: channel.id,
+          channelName: channel.name,
+          channelKind: channel.kind,
+          ruleId,
+          eventKind: event.kind,
+          dedupKey: event.dedupKey,
+          status: 'delivered',
+          attempts,
+          timestamp: isoTime,
+        }
+      }
+
+      const body = channel.kind === 'slack'
+        ? JSON.stringify({
+            text: `[Guardian ${event.severity.toUpperCase()}] ${event.title}: ${event.summary}`,
+            blocks: [{
+              type: 'section',
+              text: {
+                type: 'mrkdwn',
+                text: `*[Guardian ${event.severity.toUpperCase()}] ${event.title}*\n${event.summary}${event.hostName ? `\nHost: \`${event.hostName}\`` : ''}`,
+              },
+            }],
+          })
+        : JSON.stringify(payload)
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Guardian-Alerts/1.0',
+        'X-Guardian-Event': event.kind,
+        'X-Guardian-Timestamp': timestamp,
+      }
+      if (channel.kind === 'webhook' && channel.secret)
+        headers['X-Guardian-Signature'] = signAlertPayload(channel.secret, timestamp, body)
+
+      const res = await fetchFn(channel.url!, { method: 'POST', headers, body })
+      lastStatus = res.status
+      if (res.ok) {
+        return {
+          id: `del_${crypto.randomUUID().slice(0, 8)}`,
+          channelId: channel.id,
+          channelName: channel.name,
+          channelKind: channel.kind,
+          ruleId,
+          eventKind: event.kind,
+          dedupKey: event.dedupKey,
+          status: 'delivered',
+          attempts,
+          httpStatus: res.status,
+          timestamp: isoTime,
+        }
+      }
+
+      lastError = `HTTP ${res.status}`
+      // Do not retry 4xx client errors (except 429 rate-limit)
+      if (res.status >= 400 && res.status < 500 && res.status !== 429)
+        break
+    }
+    catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error'
+    }
+
+    if (attempt < maxRetries && baseDelayMs > 0)
+      await new Promise(resolve => setTimeout(resolve, baseDelayMs * (2 ** (attempt - 1))))
+  }
+
+  return {
+    id: `del_${crypto.randomUUID().slice(0, 8)}`,
+    channelId: channel.id,
+    channelName: channel.name,
+    channelKind: channel.kind,
+    ruleId,
+    eventKind: event.kind,
+    dedupKey: event.dedupKey,
+    status: 'failed',
+    attempts,
+    ...(lastStatus !== undefined ? { httpStatus: lastStatus } : {}),
+    error: lastError ?? 'Delivery failed',
+    timestamp: isoTime,
+  }
+}
+
+/**
+ * Evaluate active alert rules against an event, enforce per-rule deduplication cooldowns,
+ * and dispatch to matching enabled channels.
+ */
+export async function dispatchAlertEvent(
+  event: AlertEventInput,
+  options: DispatchOptions = {},
+): Promise<AlertDeliveryRecord[]> {
+  const nowMs = options.nowMs ?? Date.now()
+  const channels = listRawAlertChannels().filter(c => c.enabled)
+  if (channels.length === 0)
+    return []
+
+  const rules = readJsonSetting<AlertRuleRecord[]>(RULES_KEY, defaultRules()).filter(r => r.enabled)
+  const cooldowns = readJsonSetting<Record<string, number>>(COOLDOWNS_KEY, {})
+  const deliveries: AlertDeliveryRecord[] = []
+  let cooldownsChanged = false
+
+  for (const rule of rules) {
+    if (!rule.eventKinds.includes(event.kind))
+      continue
+    if (severityRank(event.severity) < severityRank(rule.minSeverity))
+      continue
+
+    const targetChannels = rule.channelIds.length > 0
+      ? channels.filter(c => rule.channelIds.includes(c.id))
+      : channels
+
+    if (targetChannels.length === 0)
+      continue
+
+    const cooldownKey = `${rule.id}:${event.dedupKey}`
+    const cooldownMs = rule.cooldownMinutes * 60_000
+    const lastFired = cooldowns[cooldownKey] ?? 0
+
+    if (cooldownMs > 0 && nowMs - lastFired < cooldownMs) {
+      for (const ch of targetChannels) {
+        deliveries.push({
+          id: `del_${crypto.randomUUID().slice(0, 8)}`,
+          channelId: ch.id,
+          channelName: ch.name,
+          channelKind: ch.kind,
+          ruleId: rule.id,
+          eventKind: event.kind,
+          dedupKey: event.dedupKey,
+          status: 'deduplicated',
+          attempts: 0,
+          timestamp: new Date(nowMs).toISOString(),
+        })
+      }
+      continue
+    }
+
+    cooldowns[cooldownKey] = nowMs
+    cooldownsChanged = true
+
+    for (const ch of targetChannels)
+      deliveries.push(await deliverToChannel(ch, rule.id, event, options))
+  }
+
+  if (cooldownsChanged)
+    writeJsonSetting(COOLDOWNS_KEY, cooldowns, 'system:alerts')
+  appendDeliveries(deliveries)
+  return deliveries
+}
+
+/** Send a test notification directly to a specific channel, bypassing deduplication cooldowns. */
+export async function sendTestAlert(
+  channelId: string,
+  actor: string,
+  options: DispatchOptions = {},
+): Promise<AlertDeliveryRecord> {
+  const channel = listRawAlertChannels().find(c => c.id === channelId)
+  if (!channel)
+    throw new HttpError(404, 'Alert channel not found')
+
+  const delivery = await deliverToChannel(channel, 'manual-test', {
+    kind: 'test',
+    severity: 'info',
+    title: 'Guardian test alert',
+    summary: `Test notification triggered by ${actor} to verify channel connectivity.`,
+    dedupKey: `test:${channelId}:${Date.now()}`,
+    metadata: { triggeredBy: actor },
+  }, { ...options, maxRetries: options.maxRetries ?? 1 })
+
+  appendDeliveries([delivery])
+  recordAudit({
+    actor,
+    action: 'alert.channel.tested',
+    targetType: 'alert_channel',
+    targetId: channel.id,
+    metadata: { status: delivery.status, httpStatus: delivery.httpStatus ?? null },
+  })
+  return delivery
+}
+
+/** Fire-and-forget alert hook used by ingest paths so alert I/O never fails host telemetry ingest. */
+export function notifyAlertSafely(event: AlertEventInput): void {
+  if (listRawAlertChannels().every(c => !c.enabled))
+    return
+  void dispatchAlertEvent(event).catch(() => {})
+}

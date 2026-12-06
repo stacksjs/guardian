@@ -1,0 +1,257 @@
+import { beforeAll, describe, expect, it } from 'bun:test'
+import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
+import { config } from '@stacksjs/config'
+import User from '@stacksjs/defaults/app/Models/User'
+import { http } from '@stacksjs/testing'
+import {
+  dispatchAlertEvent,
+  listAlertConfig,
+  sanitizeAlertMetadata,
+  sendTestAlert,
+  signAlertPayload,
+  upsertAlertChannel,
+  upsertAlertRule,
+  verifyAlertSignature,
+} from '../../app/Guardian/alerts'
+import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestScans } from '../../app/Guardian/ingest'
+import { freshDatabase } from '../support/database'
+
+const onPostgres = config.database?.default === 'postgres'
+
+describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49)', () => {
+  let operator: { id: number }
+
+  beforeAll(async () => {
+    await freshDatabase()
+    operator = await User.create({ name: 'Alert Operator', email: 'alert-op@example.test', password: 'password-for-alerts' }) as { id: number }
+    const guard = (config.auth?.adminRole && typeof config.auth.adminRole === 'object' ? config.auth.adminRole.guard : undefined) ?? 'web'
+    if (!await findRole('admin', guard))
+      await createRole('admin', guard)
+    await assignRole(operator.id, 'admin', guard)
+  })
+
+  it('signs payloads with HMAC-SHA256 and strips secrets and file bytes', () => {
+    const secret = 'whsec_test_guardian_signing_key'
+    const ts = '1765000000'
+    const body = JSON.stringify({ kind: 'detection', severity: 'critical' })
+    const sig = signAlertPayload(secret, ts, body)
+    expect(sig).toMatch(/^sha256=[0-9a-f]{64}$/)
+    expect(verifyAlertSignature(secret, ts, body, sig)).toBe(true)
+    expect(verifyAlertSignature(secret, ts, `${body}!`, sig)).toBe(false)
+    expect(verifyAlertSignature('wrong-secret', ts, body, sig)).toBe(false)
+
+    const cleaned = sanitizeAlertMetadata({
+      signature: 'Eicar-Test-Signature',
+      path: '/tmp/eicar.com',
+      fileBytes: new Uint8Array([1, 2, 3]),
+      content: 'raw quarantined bytes',
+      apiKey: 'secret-key-should-be-stripped',
+      nested: { host: 'edge-1', authToken: 'do-not-leak' },
+    })
+    expect(cleaned.signature).toBe('Eicar-Test-Signature')
+    expect(cleaned.fileBytes).toBeUndefined()
+    expect(cleaned.content).toBeUndefined()
+    expect(cleaned.apiKey).toBeUndefined()
+    expect((cleaned.nested as Record<string, unknown>).authToken).toBeUndefined()
+    expect((cleaned.nested as Record<string, unknown>).host).toBe('edge-1')
+  })
+
+  it('enforces deduplication cooldown windows and retries transient failures with backoff', async () => {
+    const webhookCh = upsertAlertChannel({
+      name: 'Primary SOC Webhook',
+      kind: 'webhook',
+      url: 'https://alerts.example.test/hook',
+      secret: 'whsec_retry_test',
+      enabled: true,
+    }, 'alert-op@example.test')
+
+    upsertAlertRule({
+      id: 'default-critical',
+      name: 'Critical and high detections',
+      enabled: true,
+      eventKinds: ['detection', 'kev_exposure'],
+      minSeverity: 'high',
+      cooldownMinutes: 10,
+      channelIds: [webhookCh.id],
+    }, 'alert-op@example.test')
+
+    let callCount = 0
+    let lastSig = ''
+    let lastTs = ''
+    let lastBody = ''
+    const flakyFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      callCount++
+      const headers = init?.headers as Record<string, string>
+      lastSig = headers['X-Guardian-Signature'] ?? ''
+      lastTs = headers['X-Guardian-Timestamp'] ?? ''
+      lastBody = String(init?.body ?? '')
+      if (callCount < 3)
+        return new Response('temporary upstream failure', { status: 503 })
+      return new Response('ok', { status: 200 })
+    }) as unknown as typeof fetch
+
+    const t0 = Date.parse('2026-12-06T12:00:00Z')
+    const first = await dispatchAlertEvent({
+      kind: 'detection',
+      severity: 'critical',
+      title: 'Webshell detected',
+      summary: 'Matched Php.Webshell on edge-1',
+      dedupKey: 'det:edge-1:webshell',
+      hostName: 'edge-1',
+      metadata: { sha256: 'c'.repeat(64), secret: 'must-strip' },
+    }, { nowMs: t0, fetchImpl: flakyFetch, maxRetries: 3, baseDelayMs: 1 })
+
+    expect(first.length).toBe(1)
+    expect(first[0].status).toBe('delivered')
+    expect(first[0].attempts).toBe(3)
+    expect(callCount).toBe(3)
+    expect(verifyAlertSignature('whsec_retry_test', lastTs, lastBody, lastSig)).toBe(true)
+    expect(lastBody).not.toContain('must-strip')
+
+    // Second identical event 2 minutes later is coalesced by cooldown (0 extra HTTP calls).
+    const second = await dispatchAlertEvent({
+      kind: 'detection',
+      severity: 'critical',
+      title: 'Webshell detected',
+      summary: 'Duplicate burst event',
+      dedupKey: 'det:edge-1:webshell',
+      hostName: 'edge-1',
+    }, { nowMs: t0 + 2 * 60_000, fetchImpl: flakyFetch, baseDelayMs: 1 })
+
+    expect(second[0].status).toBe('deduplicated')
+    expect(second[0].attempts).toBe(0)
+    expect(callCount).toBe(3)
+
+    // Event after the 10-minute cooldown expires fires again.
+    const third = await dispatchAlertEvent({
+      kind: 'detection',
+      severity: 'critical',
+      title: 'Webshell detected',
+      summary: 'After cooldown',
+      dedupKey: 'det:edge-1:webshell',
+      hostName: 'edge-1',
+    }, { nowMs: t0 + 11 * 60_000, fetchImpl: (async () => new Response('ok', { status: 200 })) as unknown as typeof fetch, baseDelayMs: 1 })
+    expect(third[0].status).toBe('delivered')
+    expect(third[0].attempts).toBe(1)
+  })
+
+  it('dispatches live signed webhooks on critical detection and KEV ingest and exposes operator API', async () => {
+    const received: Array<{ event: string, sig: string, ts: string, body: string }> = []
+    const receiver = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        received.push({
+          event: req.headers.get('x-guardian-event') ?? '',
+          sig: req.headers.get('x-guardian-signature') ?? '',
+          ts: req.headers.get('x-guardian-timestamp') ?? '',
+          body: await req.text(),
+        })
+        return new Response('accepted', { status: 202 })
+      },
+    })
+
+    try {
+      // Create channel through operator HTTP API and confirm secret is masked on read.
+      const createRes = await http.post('/api/operator/alerts/channels', {
+        actingAs: operator,
+        body: {
+          name: 'Live Receiver',
+          kind: 'webhook',
+          url: `http://127.0.0.1:${receiver.port}/hook`,
+          secret: 'whsec_live_ingest',
+          enabled: true,
+        },
+      })
+      expect(createRes.status).toBe(201)
+      const created = await createRes.json() as { channel: { id: string, secretConfigured: boolean, secret?: string } }
+      expect(created.channel.secretConfigured).toBe(true)
+      expect(created.channel.secret).toBeUndefined()
+
+      // Send a test notification via API.
+      const testRes = await http.post(`/api/operator/alerts/channels/${created.channel.id}/test`, { actingAs: operator })
+      expect(testRes.status).toBe(200)
+      const testPayload = await testRes.json() as { delivery: { status: string, httpStatus: number } }
+      expect(testPayload.delivery.status).toBe('delivered')
+      expect(testPayload.delivery.httpStatus).toBe(202)
+
+      // Update default rule to target our live receiver only.
+      upsertAlertRule({
+        id: 'default-critical',
+        name: 'Critical detections and KEV',
+        enabled: true,
+        eventKinds: ['detection', 'kev_exposure'],
+        minSeverity: 'high',
+        cooldownMinutes: 5,
+        channelIds: [created.channel.id],
+      }, 'alert-op@example.test')
+
+      // Ingest a critical detection and a KEV exposure -> both should dispatch webhooks.
+      const tok = createEnrolmentToken('alert-ingest-host', 2)
+      const enrolled = enrolHost({ token: tok, name: 'alert-host-1', platform: 'linux', role: 'server' })
+      const host = Host.find(enrolled.hostId)!
+
+      ingestScans(host, [{
+        scanKey: 'alert-scan-1',
+        target: '/var/www',
+        trigger: 'realtime',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        files: 1,
+        bytes: 68,
+        detections: [{
+          path: '/var/www/evil.bin',
+          signature: 'Trojan.Linux.Test',
+          source: 'guardian',
+          severity: 'critical',
+          sha256: 'd'.repeat(64),
+          action: 'quarantined',
+        }],
+      }])
+      ingestCveExposure(host, {
+        inventoryRun: 'alert-cve-1',
+        exposures: [{
+          cveId: 'CVE-2026-7777',
+          ecosystem: 'dpkg',
+          package: 'openssh-server',
+          installedVersion: '8.9p1',
+          fixedVersion: '9.8p1',
+          severity: 'critical',
+          cvss: 9.8,
+          kev: true,
+        }],
+      })
+
+      // Wait briefly for fire-and-forget dispatch to hit local receiver.
+      const deadline = Date.now() + 2_000
+      while (received.length < 3 && Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 25))
+
+      expect(received.some(r => r.event === 'test')).toBe(true)
+      expect(received.some(r => r.event === 'detection' && r.body.includes('Trojan.Linux.Test'))).toBe(true)
+      expect(received.some(r => r.event === 'kev_exposure' && r.body.includes('CVE-2026-7777'))).toBe(true)
+      for (const r of received)
+        expect(verifyAlertSignature('whsec_live_ingest', r.ts, r.body, r.sig)).toBe(true)
+
+      // Disable and verify status via API.
+      const patchRes = await http.patch(`/api/operator/alerts/channels/${created.channel.id}`, {
+        actingAs: operator,
+        body: { enabled: false },
+      })
+      expect(patchRes.status).toBe(200)
+      const cfg = listAlertConfig()
+      expect(cfg.channels.find(c => c.id === created.channel.id)?.enabled).toBe(false)
+
+      // Email channel test delivery works via emailTransport callback.
+      const emailCh = upsertAlertChannel({ name: 'SOC Email', kind: 'email', emailTo: 'soc@example.test', enabled: true }, 'alert-op@example.test')
+      const sentEmails: Array<{ to: string, subject: string }> = []
+      const emailDelivery = await sendTestAlert(emailCh.id, 'alert-op@example.test', {
+        emailTransport: (mail) => { sentEmails.push({ to: mail.to, subject: mail.subject }) },
+      })
+      expect(emailDelivery.status).toBe('delivered')
+      expect(sentEmails[0]?.to).toBe('soc@example.test')
+    }
+    finally {
+      receiver.stop(true)
+    }
+  })
+})

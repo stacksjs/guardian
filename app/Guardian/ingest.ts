@@ -14,6 +14,7 @@
  * Quarantined samples are never uploaded: hashes and metadata only.
  */
 import { HttpError } from '@stacksjs/error-handling'
+import { notifyAlertSafely } from './alerts'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
 
@@ -413,6 +414,7 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
   const items = list(scans, 'scans')
   let created = 0
   let replayed = 0
+  const alertCandidates: Array<{ signature: string, path: string, severity: Severity, source: string, sha256: string | null }> = []
   db.transaction(() => {
     for (const raw of items as Record<string, unknown>[]) {
       const scanKey = text(raw.scanKey, 'scanKey', 64)!
@@ -441,16 +443,20 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
         const signature = text(d.signature, 'signature', 255)!
         const sha256 = text(d.sha256, 'sha256', 64, false)
         const action = oneOf(d.action, 'action', ['reported', 'blocked', 'quarantined', 'deleted'] as const, 'reported')
+        const detSeverity = oneOf<Severity>(d.severity, 'severity', SEVERITIES, 'high')
+        const detSource = oneOf(d.source, 'source', ['clamav', 'guardian', 'malwarebazaar', 'heuristic'] as const, 'clamav')
         const detection = Detection.create({
           scanId: scan.id,
           path,
           containerPath: text(d.containerPath, 'containerPath', 4096, false),
           signature,
-          source: oneOf(d.source, 'source', ['clamav', 'guardian', 'malwarebazaar', 'heuristic'] as const, 'clamav'),
-          severity: oneOf<Severity>(d.severity, 'severity', SEVERITIES, 'high'),
+          source: detSource,
+          severity: detSeverity,
           sha256,
           action,
         })
+        if (detSeverity === 'critical' || detSeverity === 'high')
+          alertCandidates.push({ signature, path, severity: detSeverity, source: detSource, sha256 })
         if (action === 'quarantined' || (d.quarantine && typeof d.quarantine === 'object')) {
           const q = (d.quarantine && typeof d.quarantine === 'object' ? d.quarantine : {}) as Record<string, unknown>
           QuarantineItem.create({
@@ -469,6 +475,17 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
     }
   })
   host.update({ lastSeenAt: now() })
+  for (const det of alertCandidates) {
+    notifyAlertSafely({
+      kind: 'detection',
+      severity: det.severity,
+      title: `${det.signature} detected on ${host.name}`,
+      summary: `Malware signature ${det.signature} (${det.source}) matched ${det.path} on host ${host.name}.`,
+      dedupKey: `detection:${host.id}:${det.signature}`,
+      hostName: host.name,
+      metadata: { path: det.path, signature: det.signature, source: det.source, sha256: det.sha256 },
+    })
+  }
   return { created, replayed }
 }
 
@@ -530,6 +547,25 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
       db.insertOrIgnore('cve_exposures', rows)
   })
   host.update({ lastSeenAt: now() })
+  for (const row of rows) {
+    if (row.kev) {
+      notifyAlertSafely({
+        kind: 'kev_exposure',
+        severity: 'critical',
+        title: `CISA KEV ${row.cve_id} exposed on ${host.name}`,
+        summary: `Known exploited vulnerability ${row.cve_id} affects ${row.package}@${row.installed_version} (${row.ecosystem}) on ${host.name}.`,
+        dedupKey: `kev:${host.id}:${row.cve_id}:${row.package}`,
+        hostName: host.name,
+        metadata: {
+          cveId: row.cve_id,
+          package: row.package,
+          installedVersion: row.installed_version,
+          fixedVersion: row.fixed_version,
+          ecosystem: row.ecosystem,
+        },
+      })
+    }
+  }
   return { stored: rows.length }
 }
 
