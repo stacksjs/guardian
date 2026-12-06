@@ -17,6 +17,18 @@ catch (error) {
 <script client>
 const refreshing = state(false)
 const clientError = state('')
+const healthStatus = state('checking')
+
+onMount(() => {
+  void fetch('/api/health')
+    .then(res => res.json())
+    .then((data: { status?: string }) => {
+      healthStatus.set(data.status || 'ok')
+    })
+    .catch(() => {
+      healthStatus.set('unreachable')
+    })
+})
 
 async function refreshOverview(): Promise<void> {
   if (refreshing())
@@ -43,7 +55,9 @@ async function refreshOverview(): Promise<void> {
     <h1 class="font-semibold text-2xl tracking-tight">Fleet overview</h1>
     <p class="mt-1 text-sm gd-muted">Combined security posture across file scanning, host checks, CVE exposure, and web firewall.</p>
   </div>
-  <div class="flex gap-2 items-center">
+  <div class="flex flex-wrap gap-2 items-center">
+    <a href="/api/health" class="gd-badge" :class="healthStatus() === 'ok' ? 'gd-badge-ok' : (healthStatus() === 'degraded' ? 'gd-badge-warn' : 'gd-badge-neutral')" x-text="'Health: ' + healthStatus()">Health: checking</a>
+    <a href="/api/operator/reports/posture?format=markdown" class="gd-btn gd-btn-secondary">Posture report</a>
     <button type="button" class="gd-btn gd-btn-secondary" @click="refreshOverview()" :disabled="refreshing()">
       <i aria-hidden="true" class="h-4 w-4 i-hugeicons-refresh"></i>
       <span x-text="refreshing() ? 'Refreshing...' : 'Refresh'">Refresh</span>

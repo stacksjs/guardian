@@ -77,7 +77,8 @@ async function rollbackPatch(id: number): Promise<void> {
     <h1 class="font-semibold text-2xl tracking-tight">CVE exposure</h1>
     <p class="mt-1 text-sm gd-muted">Ordered with CISA KEV vulnerabilities first, then by CVSS score. Virtual patches always start in detection mode and require operator approval.</p>
   </div>
-  <div class="flex gap-2 items-center">
+  <div class="flex flex-wrap gap-2 items-center">
+    <a href="/api/operator/cves?format=cyclonedx" class="gd-btn gd-btn-secondary">Export CycloneDX VEX</a>
     <select class="max-w-48 gd-input" :value="selectedHostId()" @change="selectedHostId.set($event.target.value)" aria-label="Select host for virtual patch proposals">
       <option value="">Select host...</option>
       @foreach(hosts as host)

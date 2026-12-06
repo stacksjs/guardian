@@ -13,11 +13,23 @@ const filterSeverity = state('')
 const filterSource = state('')
 const filterSearch = state('')
 const groupBySignature = state(false)
+const hasFiltered = state(false)
 const items = state<Array<Record<string, any>>>([])
 const grouped = state<Array<Record<string, any>>>([])
 const selectedDetail = state<Record<string, any> | null>(null)
 const loading = state(false)
 const errorMsg = state('')
+
+function resetFilters(): void {
+  filterSeverity.set('')
+  filterSource.set('')
+  filterSearch.set('')
+  groupBySignature.set(false)
+  hasFiltered.set(false)
+  items.set([])
+  grouped.set([])
+  errorMsg.set('')
+}
 
 async function loadDetections(): Promise<void> {
   loading.set(true)
@@ -39,6 +51,7 @@ async function loadDetections(): Promise<void> {
     const data = await res.json()
     items.set(data.items || [])
     grouped.set(data.grouped || [])
+    hasFiltered.set(true)
   }
   catch (err) {
     errorMsg.set(err instanceof Error ? err.message : 'Unable to query detections.')
@@ -66,8 +79,9 @@ async function openDetail(id: number): Promise<void> {
     <h1 class="font-semibold text-2xl tracking-tight">Detections</h1>
     <p class="mt-1 text-sm gd-muted">Malware detections reported across all enrolled hosts.</p>
   </div>
-  <div class="flex gap-2 items-center">
+  <div class="flex flex-wrap gap-2 items-center">
     <a href="/api/operator/detections?format=csv" class="gd-btn gd-btn-secondary">Export CSV</a>
+    <a href="/api/operator/detections?format=sarif" class="gd-btn gd-btn-secondary">Export SARIF</a>
     <a href="/dashboard/quarantine" class="gd-btn gd-btn-primary">Open Quarantine</a>
   </div>
 </div>
@@ -102,15 +116,82 @@ async function openDetail(id: number): Promise<void> {
       <input type="checkbox" :checked="groupBySignature()" @change="groupBySignature.set($event.target.checked)">
       <span>Group by signature</span>
     </label>
-    <button type="button" class="gd-btn gd-btn-primary" @click="loadDetections()" :disabled="loading()">
-      <span x-text="loading() ? 'Filtering...' : 'Apply filters'">Apply filters</span>
-    </button>
+    <div class="flex gap-2 items-center">
+      <button type="button" class="flex-1 gd-btn gd-btn-primary" @click="loadDetections()" :disabled="loading()">
+        <span x-text="loading() ? 'Filtering...' : 'Apply filters'">Apply filters</span>
+      </button>
+      <button type="button" :if="hasFiltered()" class="gd-btn gd-btn-secondary" @click="resetFilters()">Reset</button>
+    </div>
   </div>
 </section>
 
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
-<section class="overflow-hidden mb-6 gd-panel">
+<section :if="hasFiltered() && groupBySignature()" class="overflow-hidden mb-6 gd-panel">
+  <div class="p-4 border-b gd-border">
+    <h2 class="font-semibold text-sm">Grouped by signature (<span x-text="grouped().length"></span>)</h2>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="gd-table">
+      <thead>
+        <tr>
+          <th>Signature</th>
+          <th>Severity</th>
+          <th>Source</th>
+          <th>Count</th>
+          <th>Hosts</th>
+          <th>Latest</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr x-for="grp in grouped()">
+          <td class="font-medium" x-text="grp.signature"></td>
+          <td><span class="gd-badge gd-badge-warn" x-text="grp.severity"></span></td>
+          <td class="text-xs" x-text="grp.source"></td>
+          <td class="font-mono font-semibold text-xs" x-text="grp.count"></td>
+          <td class="text-xs" x-text="(grp.hosts || []).join(', ')"></td>
+          <td class="text-xs gd-muted" x-text="grp.latestAt"></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section :if="hasFiltered() && !groupBySignature()" class="overflow-hidden mb-6 gd-panel">
+  <div class="p-4 border-b gd-border">
+    <h2 class="font-semibold text-sm">Filtered detections (<span x-text="items().length"></span>)</h2>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="gd-table">
+      <thead>
+        <tr>
+          <th>Signature</th>
+          <th>Severity</th>
+          <th>Source</th>
+          <th>Host</th>
+          <th>Path</th>
+          <th>Action</th>
+          <th>Seen</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr x-for="det in items()">
+          <td class="font-medium">
+            <button type="button" class="text-left gd-link" @click="openDetail(det.id)" x-text="det.signature"></button>
+          </td>
+          <td><span class="gd-badge gd-badge-warn" x-text="det.severity"></span></td>
+          <td class="text-xs" x-text="det.source"></td>
+          <td class="text-xs" x-text="det.hostName"></td>
+          <td class="max-w-xs font-mono text-xs truncate" x-text="det.path"></td>
+          <td><span class="gd-badge gd-badge-neutral" x-text="det.action"></span></td>
+          <td class="text-xs gd-muted" x-text="det.createdAt"></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section :if="!hasFiltered()" class="overflow-hidden mb-6 gd-panel">
   @if(initial.items.length === 0)
     <div class="p-8 text-center">
       <h2 class="font-semibold text-base">No detections recorded</h2>

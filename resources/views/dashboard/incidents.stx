@@ -13,7 +13,10 @@ const incidents = buildCorrelatedIncidents()
     <h1 class="font-semibold text-2xl tracking-tight">Correlated incidents</h1>
     <p class="mt-1 text-sm gd-muted">Groups file detections, WAF anomalies, and host findings across shared host, source IP, time window, and SHA-256 hash.</p>
   </div>
-  <a href="/dashboard/settings" class="gd-btn gd-btn-secondary">Correlation window</a>
+  <div class="flex flex-wrap gap-2 items-center">
+    <a href="/api/operator/incidents?format=stix" class="gd-btn gd-btn-secondary">Export STIX 2.1</a>
+    <a href="/dashboard/settings" class="gd-btn gd-btn-secondary">Correlation window</a>
+  </div>
 </div>
 
 @if(incidents.length === 0)
