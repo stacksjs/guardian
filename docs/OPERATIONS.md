@@ -1,0 +1,107 @@
+# Guardian Operations Runbook
+
+This guide covers deploying, monitoring, and operating Guardian across fleets of Linux servers and macOS desktops.
+
+## Architecture Overview
+
+Guardian is the operator control plane and CLI/desktop wrapper for three standalone engines:
+
+- `zig-anti-virus` (`zav` / `zavd`): low-memory file scanning, host posture checks, and CVE exposure auditing.
+- `zig-waf`: federated web application firewall (`api-v1.json` contract) with detection-to-blocking graduation gates.
+- `@stacksjs/malware`: Stacks framework upload/mail scanning integration.
+
+Every host enrols once with a single-use token (`gde_...`) and authenticates thereafter with a per-host bearer credential (`gdh_...`, stored only as SHA-256 on the server). Quarantined file payloads stay on the host in a defanged `GDQR\x00\x01` vault container (`0600` permissions) and are never uploaded to the server.
+
+## Access Control (RBAC)
+
+Guardian separates operator mutations from read-only analyst and auditor visibility:
+
+| Role | Guard | Access |
+|---|---|---|
+| `admin` (Operator) | `web` | Full dashboard reads + mutations (enrolment tokens, host revocation/rotation, remote commands, quarantine restore/delete, WAF graduation, virtual patches, alert channels, retention pruning, policy changes) |
+| `auditor` | `web` | Read-only access to all `GET /api/operator/*` views, compliance posture reports, audit log archive, integrity verification, and Prometheus metrics; refused (`403`) on all mutations and enrolment token inventory |
+| `viewer` | `web` | Same read-only visibility as `auditor`; mutating UI controls are automatically disabled |
+
+Provision an operator or read-only analyst using the CLI:
+
+```bash
+./buddy user:add operator@example.com --role admin
+./buddy user:add analyst@example.com --role viewer
+./buddy user:add auditor@example.com --role auditor
+```
+
+## CLI Quick Reference
+
+All commands work identically through the standalone `guardian` binary and `./buddy guardian:*`:
+
+```bash
+# Scan paths or piped stdin (exit codes: 0 clean, 1 low/info, 2 med/high, 3 critical, 4 error)
+guardian scan /var/www/uploads --quarantine --report
+guardian scan /var/www/uploads --format sarif
+cat upload.bin | guardian scan - --json
+
+# Host posture checks and CVE exposure audit
+guardian host --deep --format sarif
+guardian audit --format cyclonedx --report
+
+# Local quarantine vault management (GDQR defanged blobs)
+guardian quarantine ls
+guardian quarantine restore <id> --yes --reason "Confirmed false positive"
+guardian quarantine rm <id> --yes --reason "Confirmed malware"
+guardian quarantine prune --days 30
+
+# Autonomous host daemon (heartbeats, offline spool flush, remote commands)
+guardian enrol https://guardian.example.com gde_...
+guardian daemon install
+guardian daemon start --foreground --interval 30000
+guardian daemon start --once --json
+
+# Day-2 operational diagnostics
+guardian doctor --json
+```
+
+## Health, Metrics, and OpenAPI
+
+- **Readiness probe:** `GET /api/health` returns `200` (`status: ok` or `degraded`) when the database is reachable, and `503` (`status: unhealthy`) if database connectivity fails.
+- **Prometheus scrape endpoint:** `GET /api/operator/metrics` (`text/plain; version=0.0.4`, requires `viewer`, `auditor`, or `operator` auth) exports:
+  - `guardian_fleet_score`
+  - `guardian_hosts_total{state}`
+  - `guardian_detections_total{severity,source}`
+  - `guardian_quarantine_held`
+  - `guardian_cve_exposures_total{kev}`
+  - `guardian_waf_events_total{action}`
+  - `guardian_feed_age_seconds{kind,name}`
+- **Machine-readable API schema:** `GET /api/openapi.json` serves the OpenAPI 3.1.0 specification covering all public, host ingest, feed, and operator endpoints.
+
+## Standard Security Exports & Compliance
+
+- **SARIF 2.1.0:** `GET /api/operator/detections?format=sarif`, `guardian scan --format sarif`, `guardian host --format sarif`
+- **CycloneDX 1.5 VEX:** `GET /api/operator/cves?format=cyclonedx`, `guardian audit --format cyclonedx`
+- **STIX 2.1 Bundle:** `GET /api/operator/incidents?format=stix`
+- **Executive Posture Report:** `GET /api/operator/reports/posture` (JSON) or `?format=markdown` (SOC2/ISO-27001 evidence)
+- **Audit Log Archive & Integrity:** `GET /api/operator/audit-logs/archive` (NDJSON with `X-Guardian-Archive-SHA256` digest header) and `GET /api/operator/audit-logs/integrity` (SHA-256 chain digest across all immutable audit rows)
+
+## Alert Webhooks and SSRF Safety
+
+Alert webhooks sign every delivery with HMAC-SHA256 using `X-Guardian-Timestamp` and `X-Guardian-Signature: sha256=<hex>` over `${timestamp}.${rawBody}`:
+
+```ts
+import crypto from 'node:crypto'
+
+function verifyGuardianWebhook(secret: string, timestamp: string, rawBody: string, header: string): boolean {
+  const expected = `sha256=${crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')}`
+  const a = Buffer.from(expected, 'utf8')
+  const b = Buffer.from(header, 'utf8')
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+```
+
+Outbound URLs for alert webhooks and the `zig-waf` controller are validated by `app/Guardian/url-safety.ts`: non-HTTP(S) schemes, embedded credentials, link-local ranges (`169.254.0.0/16`, `fe80::/10`), and cloud instance metadata hosts are unconditionally rejected.
+
+## Scheduled Maintenance Jobs
+
+Registered in `app/Scheduler.ts` (`onOneServer`, `withoutOverlapping`):
+
+- `RebuildCveIndex` (`17 */6 * * *`): rebuilds and publishes the signed CVE index when a feed signing key is present.
+- `PruneTelemetry` (`35 2 * * *`): prunes expired `waf_events`, `scans`, `detections`, and completed `host_commands` in bounded batches while preserving held quarantine detections, active commands, and immutable `audit_logs`.
+- `SweepSecurityAlerts` (`*/15 * * * *`): dispatches deduplicated alerts for stale active hosts and newly correlated cross-engine incidents.
