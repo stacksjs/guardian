@@ -137,6 +137,7 @@
     "Subscriber": true,
     "SubscriberEmail": true,
     "Subscription": true,
+    "SweepSecurityAlerts": true,
     "SyncSearchIndexJob": true,
     "Tag": true,
     "TagStorageMediaJob": true,

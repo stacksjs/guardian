@@ -31,6 +31,9 @@ export default function (): void {
   // in bounded batches nightly while preserving held quarantine records and immutable audit logs.
   schedule.job('PruneTelemetry').cron('35 2 * * *').withoutOverlapping(60).onOneServer()
 
+  // Sweep stale hosts and correlated incidents every 15 minutes and dispatch deduplicated alerts.
+  schedule.job('SweepSecurityAlerts').cron('*/15 * * * *').withoutOverlapping(15).onOneServer()
+
   // Run a custom action every five minutes
   // schedule.action('CleanupTempFiles').everyFiveMinutes()
 

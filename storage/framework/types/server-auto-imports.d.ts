@@ -189,6 +189,7 @@ declare global {
   const PruneTelemetry: typeof import('../../../app/Jobs/PruneTelemetry')['default']
   const RebuildCveIndex: typeof import('../../../app/Jobs/RebuildCveIndex')['default']
   const SendWelcomeEmail: typeof import('../../../app/Jobs/SendWelcomeEmail')['default']
+  const SweepSecurityAlerts: typeof import('../../../app/Jobs/SweepSecurityAlerts')['default']
   const ExampleJob: typeof import('@stacksjs/defaults/app/Jobs/ExampleJob.ts')['default']
   const ExampleTwoJob: typeof import('@stacksjs/defaults/app/Jobs/ExampleTwoJob.ts')['default']
   const GenerateStoragePreviewJob: typeof import('@stacksjs/defaults/app/Jobs/GenerateStoragePreviewJob.ts')['default']
