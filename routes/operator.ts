@@ -12,7 +12,9 @@ import {
   upsertAlertChannel,
   upsertAlertRule,
 } from '../app/Guardian/alerts'
+import { sweepSecurityAlerts } from '../app/Guardian/alert-sweeper'
 import { recordAudit, resolveActor } from '../app/Guardian/audit'
+import { generateCompliancePostureReport, postureReportToMarkdown, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
 import { renderPrometheusMetrics } from '../app/Guardian/observability'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
 import { buildPostgresMonthlyPartitionSql, exportAuditLogsArchive, getRetentionPolicy, pruneExpiredTelemetry } from '../app/Guardian/retention'
@@ -36,12 +38,14 @@ import {
   listDetections,
   listEnrolmentTokens,
   listFederatedNodes,
+  listHostCommands,
   listHosts,
   listPoliciesWithAssignments,
   listQuarantineItems,
   listSignatureFeeds,
   proposeVirtualPatchesForHost,
   queueQuarantineAction,
+  queueRemoteHostCommand,
   removeHost,
   revokeEnrolmentToken,
   rollbackSiteToDetection,
@@ -52,6 +56,7 @@ import {
   updateSiteGraduationChecks,
 } from '../app/Guardian/operator-api'
 import { getSettingsSnapshot, setSetting } from '../app/Guardian/settings'
+import { validateOutboundUrl } from '../app/Guardian/url-safety'
 
 /**
  * Operator API routes mounted under `/api/operator` (app/Routes.ts).
@@ -193,6 +198,31 @@ route.delete('/hosts/enrolment-tokens/{id}', async (request: any) => {
 route.get('/hosts/{id}', (request: any) => {
   return response.json(getHostDetail(Number(request.params.id)))
 }).middleware('auth').middleware('viewer')
+
+route.get('/hosts/{id}/commands', (request: any) => {
+  const limit = queryParam(request, 'limit')
+  return response.json({
+    commands: listHostCommands(Number(request.params.id), limit ? Number(limit) : 30),
+  })
+}).middleware('auth').middleware('viewer')
+
+route.post('/hosts/{id}/commands', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as {
+    kind?: 'scan_now' | 'feed_update' | 'policy_sync'
+    payload?: Record<string, unknown>
+    reason?: string
+  }
+  const command = queueRemoteHostCommand(
+    Number(request.params.id),
+    {
+      kind: body.kind as 'scan_now' | 'feed_update' | 'policy_sync',
+      payload: body.payload,
+      reason: body.reason,
+    },
+    await resolveActor(request),
+  )
+  return response.json({ command }, 201)
+}).parseBody(false).middleware('auth').middleware('operator')
 
 route.delete('/hosts/{id}', async (request: any) => {
   const body = await readJsonBody(request, SMALL).catch(() => ({})) as { reason?: string }
@@ -356,6 +386,16 @@ route.post('/policies', async (request: any) => {
   return response.json({ policy: createPolicyRecord(body, await resolveActor(request)) }, 201)
 }).parseBody(false).middleware('auth').middleware('operator')
 
+route.post('/policies/simulate', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as {
+    policyId?: number
+    candidate?: Record<string, unknown>
+    paths?: Array<{ path: string, sizeBytes?: number }>
+    findingKeys?: string[]
+  }
+  return response.json(simulatePolicyEvaluation(body))
+}).parseBody(false).middleware('auth').middleware('viewer')
+
 route.post('/policies/{id}/diff', async (request: any) => {
   const body = await readJsonBody(request, SMALL)
   return response.json(diffPolicyRecord(Number(request.params.id), body))
@@ -382,8 +422,12 @@ route.patch('/settings', async (request: any) => {
     setSetting('stale_host_minutes', Math.trunc(body.staleHostMinutes), actor)
   if (typeof body.correlationWindowMinutes === 'number' && body.correlationWindowMinutes >= 1)
     setSetting('correlation_window_minutes', Math.trunc(body.correlationWindowMinutes), actor)
-  if (typeof body.wafControllerUrl === 'string')
-    setSetting('waf_controller_url', body.wafControllerUrl.trim(), actor)
+  if (typeof body.wafControllerUrl === 'string') {
+    const trimmed = body.wafControllerUrl.trim()
+    if (trimmed.length > 0)
+      validateOutboundUrl(trimmed, { allowPrivateNetworks: true, fieldName: 'zig-waf controller URL' })
+    setSetting('waf_controller_url', trimmed, actor)
+  }
   if (typeof body.wafControllerToken === 'string')
     setSetting('waf_controller_token', body.wafControllerToken.trim(), actor)
   if (typeof body.retentionWafEventsDays === 'number' && body.retentionWafEventsDays >= 1)
@@ -444,6 +488,20 @@ route.post('/retention/prune', async (request: any) => {
   return response.json(result)
 }).middleware('auth').middleware('operator')
 
+route.get('/reports/posture', (request: any) => {
+  const report = generateCompliancePostureReport()
+  if (queryParam(request, 'format') === 'markdown') {
+    return new Response(postureReportToMarkdown(report), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="guardian-posture-report.md"',
+      },
+    })
+  }
+  return response.json(report)
+}).middleware('auth').middleware('viewer')
+
 route.get('/alerts', () => {
   return response.json(listAlertConfig())
 }).middleware('auth').middleware('viewer')
@@ -493,3 +551,20 @@ route.post('/alerts/rules', async (request: any) => {
   }
   return response.json({ rule: upsertAlertRule(body, await resolveActor(request)) }, 201)
 }).parseBody(false).middleware('auth').middleware('operator')
+
+route.post('/alerts/sweep', async (request: any) => {
+  const actor = await resolveActor(request)
+  const summary = await sweepSecurityAlerts()
+  recordAudit({
+    actor,
+    action: 'alerts.sweep.triggered',
+    targetType: 'alerts',
+    targetId: 'sweeper',
+    metadata: {
+      staleHostsFound: summary.staleHostsFound,
+      incidentsEvaluated: summary.incidentsEvaluated,
+      deliveries: summary.deliveries.length,
+    },
+  })
+  return response.json(summary)
+}).middleware('auth').middleware('operator')

@@ -1,5 +1,6 @@
 import { response, route } from '@stacksjs/router'
 import { checkGuardianHealth } from '../app/Guardian/observability'
+import { buildGuardianOpenApiSpec } from '../app/Guardian/openapi'
 
 /**
  * This file is the entry point for your application's API routes.
@@ -26,6 +27,11 @@ route.get('/hello', () => response.text('hello world'))
 route.get('/health', async () => {
   const { httpStatus, report } = await checkGuardianHealth()
   return response.json(report, httpStatus)
+})
+
+// Machine-readable OpenAPI 3.1.0 specification covering Guardian's API surface (#63).
+route.get('/openapi.json', () => {
+  return response.json(buildGuardianOpenApiSpec())
 })
 
 // `/coming-soon` is served as an STX view from
