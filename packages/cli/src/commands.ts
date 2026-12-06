@@ -1,0 +1,784 @@
+/**
+ * Pure Guardian CLI command implementations backed by `@guardian/core`.
+ *
+ * Shared between the standalone `guardian` binary (`packages/cli/bin/guardian.ts`) and the
+ * Stacks `buddy guardian:*` commands (`app/Commands/Guardian.ts`) so both emit identical JSON
+ * and exit codes on the same inputs.
+ */
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import {
+  type DetectionReport,
+  EngineClient,
+  type EngineClientOptions,
+  GuardianApiClient,
+  type GuardianPolicy,
+  type HostPlatform,
+  type HostRole,
+  QuarantineStore,
+  SEVERITIES,
+  type ScanReport,
+  type Severity,
+  defaultPolicy,
+  exitCodeForSeverity,
+  loadEnrolmentConfig,
+  loadPolicyFromFile,
+  maxSeverity,
+  saveEnrolmentConfig,
+  severityRank,
+} from '@guardian/core'
+import { installDaemonService, uninstallDaemonService } from './service'
+
+export interface CliContext {
+  dataDir?: string
+  engineOptions?: EngineClientOptions
+  fetchImpl?: typeof fetch
+  stdout?: (line: string) => void
+  stderr?: (line: string) => void
+}
+
+export interface CommandResult<T = unknown> {
+  exitCode: 0 | 1 | 2 | 3 | 4
+  data: T
+  humanText: string
+}
+
+export function resolveDataDir(ctx: CliContext = {}): string {
+  return path.resolve(ctx.dataDir ?? process.env.GUARDIAN_DATA_DIR ?? path.join(os.homedir(), '.guardian'))
+}
+
+function resolvePaths(ctx: CliContext) {
+  const dir = resolveDataDir(ctx)
+  return {
+    dir,
+    enrolmentFile: path.join(dir, 'enrolment.json'),
+    policyFile: path.join(dir, 'policy.json'),
+    quarantineDir: path.join(dir, 'quarantine'),
+    feedsDir: path.join(dir, 'feeds'),
+    pidFile: path.join(dir, 'daemon.pid'),
+  }
+}
+
+function loadLocalPolicy(policyFile: string): GuardianPolicy {
+  if (fs.existsSync(policyFile)) {
+    try {
+      return loadPolicyFromFile(policyFile)
+    }
+    catch {
+      return defaultPolicy()
+    }
+  }
+  return defaultPolicy()
+}
+
+function parseMinSeverity(value?: string): Severity {
+  if (!value)
+    return 'info'
+  const lower = value.toLowerCase()
+  if (SEVERITIES.includes(lower as Severity))
+    return lower as Severity
+  throw new Error(`Invalid --min-severity "${value}". Expected one of: ${SEVERITIES.join(', ')}`)
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024)
+    return `${bytes} B`
+  if (bytes < 1024 * 1024)
+    return `${(bytes / 1024).toFixed(1)} KiB`
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`
+}
+
+function currentPlatform(): HostPlatform {
+  if (process.platform === 'darwin')
+    return 'macos'
+  if (process.platform === 'win32')
+    return 'windows'
+  return 'linux'
+}
+
+export interface ScanCommandOptions {
+  json?: boolean
+  minSeverity?: string
+  exclude?: string | string[]
+  threads?: number
+  report?: boolean
+  quarantine?: boolean
+  socket?: string
+  db?: string
+}
+
+export async function runScanCommand(
+  targets: string[],
+  options: ScanCommandOptions = {},
+  ctx: CliContext = {},
+): Promise<CommandResult<ScanReport & { reported?: { created: number, replayed: number } }>> {
+  if (targets.length === 0)
+    return { exitCode: 4, data: {} as ScanReport, humanText: 'Error: provide at least one path to scan.' }
+
+  const paths = resolvePaths(ctx)
+  const minSev = parseMinSeverity(options.minSeverity)
+  const exclusions = Array.isArray(options.exclude)
+    ? options.exclude
+    : options.exclude ? [options.exclude] : []
+  const policy = loadLocalPolicy(paths.policyFile)
+
+  const engine = new EngineClient({
+    ...ctx.engineOptions,
+    socketPath: options.socket ?? ctx.engineOptions?.socketPath,
+    dbPath: options.db ?? ctx.engineOptions?.dbPath,
+    policy,
+  })
+  await engine.open()
+
+  try {
+    const report = await engine.scanPaths(targets, {
+      exclude: exclusions,
+      threads: options.threads,
+      policy,
+      onProgress: (p) => {
+        if (!options.json && ctx.stderr)
+          ctx.stderr(`Scanning: ${p.filesScanned} file(s), ${formatBytes(p.bytesScanned)} (${path.basename(p.currentPath)})`)
+      },
+    })
+
+    if (options.quarantine && report.detections.length > 0) {
+      const store = new QuarantineStore(paths.quarantineDir)
+      for (const det of report.detections) {
+        if (fs.existsSync(det.path)) {
+          const rec = store.quarantineFile(det.path, {
+            signature: det.signature,
+            source: det.source,
+            severity: det.severity,
+          })
+          det.action = 'quarantined'
+          det.quarantine = {
+            storedAt: rec.storedPath,
+            originalPath: rec.originalPath,
+            size: rec.size,
+          }
+        }
+      }
+    }
+
+    let reported: { created: number, replayed: number } | undefined
+    if (options.report) {
+      const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
+      if (!enrolled) {
+        return {
+          exitCode: 4,
+          data: report,
+          humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
+        }
+      }
+      const api = new GuardianApiClient({
+        baseUrl: enrolled.serverUrl,
+        credential: enrolled.credential,
+        fetchImpl: ctx.fetchImpl,
+      })
+      reported = await api.ingestScans([report])
+    }
+
+    const matchingDetections = report.detections.filter(d => severityRank(d.severity) >= severityRank(minSev))
+    const worst = maxSeverity(matchingDetections.map(d => d.severity))
+    const exitCode = exitCodeForSeverity(worst, report.errors > 0 && report.files === 0)
+
+    const lines = [
+      `Target:     ${report.target}`,
+      `Files:      ${report.files} scanned (${formatBytes(report.bytes)}), ${report.infected} infected, ${report.limited} limited, ${report.errors} errors`,
+    ]
+    if (matchingDetections.length > 0) {
+      lines.push('', 'Detections:')
+      for (const d of matchingDetections) {
+        const container = d.containerPath ? ` [${d.containerPath}]` : ''
+        lines.push(`  [${d.severity.toUpperCase()}] ${d.signature} (${d.source}) -> ${d.path}${container} (${d.action})`)
+      }
+    }
+    else {
+      lines.push('Result:     Clean')
+    }
+    if (reported)
+      lines.push(`Reported:   ${reported.created} created, ${reported.replayed} replayed`)
+
+    return {
+      exitCode,
+      data: reported ? { ...report, reported } : report,
+      humanText: lines.join('\n'),
+    }
+  }
+  finally {
+    await engine.close()
+  }
+}
+
+export interface WatchCommandOptions {
+  json?: boolean
+  quarantine?: boolean
+  report?: boolean
+  exclude?: string | string[]
+  debounceMs?: number
+  signal?: AbortSignal
+  maxEvents?: number
+}
+
+export async function runWatchCommand(
+  targets: string[],
+  options: WatchCommandOptions = {},
+  ctx: CliContext = {},
+): Promise<CommandResult<{ watchedPaths: string[], eventsProcessed: number, detections: DetectionReport[] }>> {
+  if (targets.length === 0)
+    return { exitCode: 4, data: { watchedPaths: [], eventsProcessed: 0, detections: [] }, humanText: 'Error: provide at least one directory to watch.' }
+
+  const paths = resolvePaths(ctx)
+  const policy = loadLocalPolicy(paths.policyFile)
+  const exclusions = Array.isArray(options.exclude)
+    ? options.exclude
+    : options.exclude ? [options.exclude] : []
+  const engine = new EngineClient({ ...ctx.engineOptions, policy })
+  await engine.open()
+
+  const resolvedTargets = targets.map(t => path.resolve(t))
+  const detections: DetectionReport[] = []
+  let eventsProcessed = 0
+  const watchers: fs.FSWatcher[] = []
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const debounceMs = options.debounceMs ?? 120
+
+  const finish = () => {
+    for (const timer of timers.values())
+      clearTimeout(timer)
+    timers.clear()
+    for (const w of watchers)
+      w.close()
+  }
+
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      finish()
+      resolve()
+    }
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        done()
+        return
+      }
+      options.signal.addEventListener('abort', done, { once: true })
+    }
+
+    for (const dir of resolvedTargets) {
+      if (!fs.existsSync(dir))
+        continue
+      const watcher = fs.watch(dir, { recursive: process.platform === 'darwin' || process.platform === 'win32' }, (_event, filename) => {
+        if (!filename)
+          return
+        const fullPath = path.join(dir, String(filename))
+        const prev = timers.get(fullPath)
+        if (prev)
+          clearTimeout(prev)
+        timers.set(fullPath, setTimeout(async () => {
+          timers.delete(fullPath)
+          if (!fs.existsSync(fullPath))
+            return
+          let stat: fs.Stats
+          try {
+            stat = fs.lstatSync(fullPath)
+          }
+          catch {
+            return
+          }
+          if (!stat.isFile())
+            return
+
+          const report = await engine.scanPaths([fullPath], { trigger: 'realtime', exclude: exclusions, policy })
+          eventsProcessed++
+          if (report.detections.length > 0) {
+            if (options.quarantine) {
+              const store = new QuarantineStore(paths.quarantineDir)
+              for (const det of report.detections) {
+                if (fs.existsSync(det.path)) {
+                  const rec = store.quarantineFile(det.path, {
+                    signature: det.signature,
+                    source: det.source,
+                    severity: det.severity,
+                  })
+                  det.action = 'quarantined'
+                  det.quarantine = { storedAt: rec.storedPath, originalPath: rec.originalPath, size: rec.size }
+                }
+              }
+            }
+            detections.push(...report.detections)
+          }
+
+          if (options.json)
+            ctx.stdout?.(JSON.stringify({ event: 'scan', path: fullPath, detections: report.detections }))
+          else if (report.detections.length > 0)
+            ctx.stdout?.(`[DETECTED] ${fullPath}: ${report.detections.map(d => d.signature).join(', ')}`)
+
+          if (options.maxEvents && eventsProcessed >= options.maxEvents)
+            done()
+        }, debounceMs))
+      })
+      watchers.push(watcher)
+    }
+
+    if (watchers.length === 0)
+      done()
+  })
+
+  await engine.close()
+  const worst = maxSeverity(detections.map(d => d.severity))
+  return {
+    exitCode: exitCodeForSeverity(worst),
+    data: { watchedPaths: resolvedTargets, eventsProcessed, detections },
+    humanText: `Watched ${resolvedTargets.join(', ')}: ${eventsProcessed} event(s), ${detections.length} detection(s).`,
+  }
+}
+
+export interface HostCommandOptions {
+  json?: boolean
+  deep?: boolean
+  minSeverity?: string
+  report?: boolean
+}
+
+export async function runHostCommand(
+  options: HostCommandOptions = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  const paths = resolvePaths(ctx)
+  const minSev = parseMinSeverity(options.minSeverity)
+  const engine = new EngineClient(ctx.engineOptions)
+  const report = await engine.runHostChecks({ deep: options.deep })
+  const filtered = report.findings.filter(f => severityRank(f.severity) >= severityRank(minSev))
+
+  if (options.report) {
+    const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
+    if (!enrolled) {
+      return {
+        exitCode: 4,
+        data: report,
+        humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
+      }
+    }
+    const api = new GuardianApiClient({
+      baseUrl: enrolled.serverUrl,
+      credential: enrolled.credential,
+      fetchImpl: ctx.fetchImpl,
+    })
+    await api.ingestFindings(report.findings)
+  }
+
+  const lines = [
+    `Host check (${report.platform}, ${report.deep ? 'deep' : 'fast'})`,
+    `Score: ${report.score}/100 | Findings: ${filtered.length}`,
+  ]
+  if (report.skippedChecks.length > 0) {
+    lines.push('', 'Skipped checks:')
+    for (const s of report.skippedChecks)
+      lines.push(`  - ${s.check}: ${s.reason}`)
+  }
+  if (filtered.length > 0) {
+    lines.push('', 'Findings:')
+    for (const f of filtered) {
+      lines.push(`  [${f.severity.toUpperCase()}] (${f.category}) ${f.title}`)
+      if (f.remediation)
+        lines.push(`    Remediation: ${f.remediation}`)
+    }
+  }
+
+  return {
+    exitCode: exitCodeForSeverity(maxSeverity(filtered.map(f => f.severity))),
+    data: { ...report, findings: filtered },
+    humanText: lines.join('\n'),
+  }
+}
+
+export interface AuditCommandOptions {
+  json?: boolean
+  minSeverity?: string
+  report?: boolean
+  cveIndex?: string
+  cveKey?: string
+}
+
+export async function runAuditCommand(
+  options: AuditCommandOptions = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  const paths = resolvePaths(ctx)
+  const minSev = parseMinSeverity(options.minSeverity)
+  const engine = new EngineClient(ctx.engineOptions)
+  const report = await engine.runCveAudit({ cveIndexPath: options.cveIndex, cveKeyHex: options.cveKey })
+  const filtered = report.exposures
+    .filter(e => severityRank(e.severity) >= severityRank(minSev))
+    .sort((a, b) => Number(b.kev) - Number(a.kev) || (b.cvss ?? 0) - (a.cvss ?? 0))
+
+  if (options.report) {
+    const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
+    if (!enrolled) {
+      return {
+        exitCode: 4,
+        data: report,
+        humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
+      }
+    }
+    const api = new GuardianApiClient({
+      baseUrl: enrolled.serverUrl,
+      credential: enrolled.credential,
+      fetchImpl: ctx.fetchImpl,
+    })
+    await api.ingestCve(report.inventoryRun, report.exposures)
+  }
+
+  const kevCount = filtered.filter(e => e.kev).length
+  const lines = [
+    `CVE audit (run ${report.inventoryRun})`,
+    `Packages scanned: ${report.packagesScanned} | Exposures: ${filtered.length} (${kevCount} KEV)`,
+  ]
+  for (const e of filtered) {
+    const kevTag = e.kev ? ' [KEV]' : ''
+    const fix = e.fixedVersion ? ` -> fix: ${e.fixedVersion}` : ''
+    lines.push(`  [${e.severity.toUpperCase()}]${kevTag} ${e.cveId} ${e.package}@${e.installedVersion} (${e.ecosystem})${fix}`)
+  }
+
+  const severities: Severity[] = filtered.map(e => (e.kev ? 'critical' : e.severity))
+  return {
+    exitCode: exitCodeForSeverity(maxSeverity(severities)),
+    data: { ...report, exposures: filtered },
+    humanText: lines.join('\n'),
+  }
+}
+
+export async function runUpdateCommand(
+  options: { json?: boolean, kind?: 'rules' | 'cve' | 'all' } = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  const paths = resolvePaths(ctx)
+  const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
+  if (!enrolled) {
+    return {
+      exitCode: 4,
+      data: { error: 'Not enrolled' },
+      humanText: 'Error: host is not enrolled. Run `guardian enrol <server> <token>` to pull signed feeds.',
+    }
+  }
+
+  const api = new GuardianApiClient({
+    baseUrl: enrolled.serverUrl,
+    credential: enrolled.credential,
+    fetchImpl: ctx.fetchImpl,
+  })
+  fs.mkdirSync(paths.feedsDir, { recursive: true })
+
+  const kinds: Array<'rules' | 'cve'> = options.kind && options.kind !== 'all' ? [options.kind] : ['rules', 'cve']
+  const results: Array<{ kind: string, status: string, version?: number, sha256?: string }> = []
+
+  for (const kind of kinds) {
+    const stateFile = path.join(paths.feedsDir, `${kind}.state.json`)
+    const prev = fs.existsSync(stateFile)
+      ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) as { etag?: string, version?: number }
+      : {}
+
+    try {
+      const manifestRes = await api.getFeedManifest(kind, prev.etag)
+      if (manifestRes.status === 304) {
+        results.push({ kind, status: 'up-to-date', version: prev.version })
+        continue
+      }
+      const manifest = manifestRes.manifest as { version?: number, sha256?: string } | null
+      if (!manifest?.sha256) {
+        results.push({ kind, status: 'empty' })
+        continue
+      }
+      const blobRes = await api.downloadFeedBlob(kind, `"${manifest.sha256}"`, prev.etag)
+      if (blobRes.status === 304 || !blobRes.bytes) {
+        results.push({ kind, status: 'up-to-date', version: manifest.version })
+        continue
+      }
+      const actualHash = new Bun.CryptoHasher('sha256').update(blobRes.bytes).digest('hex')
+      if (actualHash !== manifest.sha256)
+        throw new Error(`Digest mismatch on ${kind} feed blob`)
+
+      const ext = kind === 'rules' ? 'zavrules' : 'zavcve'
+      const dest = path.join(paths.feedsDir, `${kind}.${ext}`)
+      const tmp = `${dest}.tmp`
+      fs.writeFileSync(tmp, blobRes.bytes, { mode: 0o600 })
+      fs.renameSync(tmp, dest)
+      fs.writeFileSync(stateFile, JSON.stringify({ etag: `"${manifest.sha256}"`, version: manifest.version, updatedAt: new Date().toISOString() }, null, 2))
+      results.push({ kind, status: 'updated', version: manifest.version, sha256: actualHash })
+    }
+    catch (err) {
+      results.push({ kind, status: `skipped (${err instanceof Error ? err.message : String(err)})` })
+    }
+  }
+
+  return {
+    exitCode: 0,
+    data: { results },
+    humanText: results.map(r => `Feed ${r.kind}: ${r.status}${r.version ? ` (v${r.version})` : ''}`).join('\n'),
+  }
+}
+
+export async function runQuarantineCommand(
+  action: 'ls' | 'restore' | 'rm',
+  id?: string,
+  options: { json?: boolean, override?: boolean, reason?: string, yes?: boolean } = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  const paths = resolvePaths(ctx)
+  const store = new QuarantineStore(paths.quarantineDir)
+
+  if (action === 'ls') {
+    const records = store.list()
+    const lines = records.length === 0
+      ? ['Quarantine is empty.']
+      : records.map(r => `${r.id}  [${r.state}]  ${r.signature}  ${r.originalPath}  (${formatBytes(r.size)})`)
+    return { exitCode: 0, data: { records }, humanText: lines.join('\n') }
+  }
+
+  if (!id)
+    return { exitCode: 4, data: { error: 'Missing quarantine id' }, humanText: `Error: specify a quarantine record id for \`guardian quarantine ${action} <id>\`.` }
+
+  if (!options.yes) {
+    return {
+      exitCode: 4,
+      data: { error: 'Confirmation required' },
+      humanText: action === 'rm'
+        ? `Refusing permanent delete of ${id} without --yes.`
+        : `Refusing restore of ${id} without --yes.`,
+    }
+  }
+
+  if (action === 'restore') {
+    const engine = new EngineClient(ctx.engineOptions)
+    try {
+      const record = await store.restore(id, {
+        overrideSignature: Boolean(options.override),
+        reason: options.reason,
+        rescan: async (bytes) => {
+          const verdict = await engine.scanBuffer(bytes)
+          return verdict.clean ? null : verdict.signature
+        },
+      })
+      return {
+        exitCode: 0,
+        data: { record },
+        humanText: `Restored ${record.originalPath} (id ${record.id}${record.restoreOverride ? ', signature override recorded' : ''}).`,
+      }
+    }
+    catch (err) {
+      return {
+        exitCode: 4,
+        data: { error: err instanceof Error ? err.message : String(err) },
+        humanText: `Error: ${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+  }
+
+  try {
+    const record = store.remove(id, { reason: options.reason })
+    return {
+      exitCode: 0,
+      data: { record },
+      humanText: `Permanently deleted quarantine item ${record.id} (${record.originalPath}).`,
+    }
+  }
+  catch (err) {
+    return {
+      exitCode: 4,
+      data: { error: err instanceof Error ? err.message : String(err) },
+      humanText: `Error: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+}
+
+export async function runDaemonCommand(
+  action: 'start' | 'stop' | 'status' | 'install' | 'uninstall',
+  options: { json?: boolean, serviceDir?: string, platform?: 'darwin' | 'linux' } = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  const paths = resolvePaths(ctx)
+  fs.mkdirSync(paths.dir, { recursive: true })
+
+  if (action === 'install') {
+    const res = installDaemonService({
+      platform: options.platform,
+      serviceDir: options.serviceDir,
+      dataDir: paths.dir,
+    })
+    return {
+      exitCode: 0,
+      data: res,
+      humanText: res.changed
+        ? `Installed daemon service at ${res.servicePath}`
+        : `Daemon service already up to date at ${res.servicePath}`,
+    }
+  }
+
+  if (action === 'uninstall') {
+    const res = uninstallDaemonService({
+      platform: options.platform,
+      serviceDir: options.serviceDir,
+    })
+    return {
+      exitCode: 0,
+      data: res,
+      humanText: res.removed
+        ? `Removed daemon service at ${res.servicePath}`
+        : `No daemon service installed at ${res.servicePath}`,
+    }
+  }
+
+  if (action === 'status') {
+    const pid = fs.existsSync(paths.pidFile) ? Number(fs.readFileSync(paths.pidFile, 'utf8').trim()) : null
+    let running = false
+    if (pid && Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0)
+        running = true
+      }
+      catch {
+        running = false
+      }
+    }
+    const engine = new EngineClient(ctx.engineOptions)
+    const healthy = await engine.ping()
+    return {
+      exitCode: 0,
+      data: { running, pid: running ? pid : null, engineHealthy: healthy },
+      humanText: running
+        ? `Guardian daemon running (pid ${pid}), engine ${healthy ? 'healthy' : 'unreachable'}.`
+        : `Guardian daemon is stopped. Engine ${healthy ? 'available' : 'unreachable'}.`,
+    }
+  }
+
+  if (action === 'stop') {
+    if (!fs.existsSync(paths.pidFile))
+      return { exitCode: 0, data: { stopped: false, reason: 'not running' }, humanText: 'Guardian daemon is not running.' }
+    const pid = Number(fs.readFileSync(paths.pidFile, 'utf8').trim())
+    try {
+      if (Number.isInteger(pid) && pid > 0)
+        process.kill(pid, 'SIGTERM')
+    }
+    catch {
+      // Already stopped
+    }
+    fs.unlinkSync(paths.pidFile)
+    return { exitCode: 0, data: { stopped: true, pid }, humanText: `Stopped Guardian daemon (pid ${pid}).` }
+  }
+
+  // action === 'start': record PID and verify engine health
+  fs.writeFileSync(paths.pidFile, `${process.pid}\n`, { mode: 0o600 })
+  const engine = new EngineClient(ctx.engineOptions)
+  const healthy = await engine.ping()
+  return {
+    exitCode: healthy ? 0 : 4,
+    data: { started: true, pid: process.pid, engineHealthy: healthy },
+    humanText: `Guardian daemon active (pid ${process.pid}).`,
+  }
+}
+
+export async function runStatusCommand(
+  _options: { json?: boolean } = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  const paths = resolvePaths(ctx)
+  const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
+  const policy = loadLocalPolicy(paths.policyFile)
+  const store = new QuarantineStore(paths.quarantineDir)
+  const heldCount = store.list('held').length
+  const engine = new EngineClient(ctx.engineOptions)
+  const healthy = await engine.ping()
+  const version = await engine.version()
+
+  const data = {
+    platform: currentPlatform(),
+    engine: {
+      transport: engine.transport,
+      version,
+      healthy,
+    },
+    enrolled: enrolled
+      ? { serverUrl: enrolled.serverUrl, hostId: enrolled.hostId, hostName: enrolled.hostName, nodeId: enrolled.nodeId }
+      : null,
+    policy: {
+      name: policy.name,
+      failClosed: policy.failClosed,
+      surfaces: policy.surfaces,
+    },
+    quarantine: {
+      held: heldCount,
+    },
+  }
+
+  const lines = [
+    `Guardian status (${data.platform})`,
+    `Engine:     ${version} (${engine.transport}, ${healthy ? 'healthy' : 'offline'})`,
+    `Enrolment:  ${enrolled ? `${enrolled.hostName} on ${enrolled.serverUrl} (host #${enrolled.hostId})` : 'Not enrolled'}`,
+    `Policy:     ${policy.name} (fail-closed: ${policy.failClosed ? 'on' : 'off'})`,
+    `Quarantine: ${heldCount} file(s) held`,
+  ]
+  return { exitCode: healthy ? 0 : 4, data, humanText: lines.join('\n') }
+}
+
+export async function runEnrolCommand(
+  serverUrl: string,
+  token: string,
+  options: { json?: boolean, name?: string, role?: HostRole } = {},
+  ctx: CliContext = {},
+): Promise<CommandResult> {
+  if (!serverUrl || !token) {
+    return {
+      exitCode: 4,
+      data: { error: 'serverUrl and token are required' },
+      humanText: 'Error: usage is `guardian enrol <server> <token>`.',
+    }
+  }
+
+  const paths = resolvePaths(ctx)
+  const hostName = options.name ?? os.hostname()
+  const role: HostRole = options.role ?? (process.platform === 'darwin' ? 'desktop' : 'server')
+  const api = new GuardianApiClient({ baseUrl: serverUrl, fetchImpl: ctx.fetchImpl })
+
+  try {
+    const enrolled = await api.enrol({
+      token,
+      name: hostName,
+      platform: currentPlatform(),
+      role,
+      agentVersion: '0.1.0',
+    })
+
+    saveEnrolmentConfig(paths.enrolmentFile, {
+      serverUrl: api.baseUrl,
+      hostId: enrolled.hostId,
+      hostName,
+      nodeId: enrolled.nodeId,
+      credential: enrolled.credential,
+      feedKey: enrolled.feedKey,
+      enrolledAt: new Date().toISOString(),
+    })
+
+    return {
+      exitCode: 0,
+      data: {
+        serverUrl: api.baseUrl,
+        hostId: enrolled.hostId,
+        hostName,
+        nodeId: enrolled.nodeId,
+        feedKeyPinned: Boolean(enrolled.feedKey),
+      },
+      humanText: `Enrolled host "${hostName}" (#${enrolled.hostId}, node ${enrolled.nodeId}) with ${api.baseUrl}.`,
+    }
+  }
+  catch (err) {
+    return {
+      exitCode: 4,
+      data: { error: err instanceof Error ? err.message : String(err) },
+      humanText: `Enrolment failed: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+}

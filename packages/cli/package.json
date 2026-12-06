@@ -1,0 +1,19 @@
+{
+  "name": "@guardian/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "guardian": "./bin/guardian.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@guardian/core": "workspace:*",
+    "@stacksjs/clapp": "^0.2.16"
+  },
+  "scripts": {
+    "typecheck": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false"
+  }
+}

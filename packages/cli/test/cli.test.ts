@@ -1,0 +1,215 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import * as zlib from 'node:zlib'
+import { EICAR_SIGNATURE, EICAR_TEST_STRING, validateScanReportForIngest } from '@guardian/core'
+import {
+  installDaemonService,
+  runAuditCommand,
+  runDaemonCommand,
+  runEnrolCommand,
+  runHostCommand,
+  runQuarantineCommand,
+  runScanCommand,
+  runStatusCommand,
+  runWatchCommand,
+  uninstallDaemonService,
+} from '../src/index'
+
+function makeZip(filename: string, content: Uint8Array): Uint8Array {
+  const nameBuf = Buffer.from(filename, 'utf8')
+  const rawBuf = Buffer.from(content)
+  const dataBuf = zlib.deflateRawSync(rawBuf)
+  const local = Buffer.alloc(30 + nameBuf.length)
+  local.writeUInt32LE(0x04034B50, 0)
+  local.writeUInt16LE(20, 4)
+  local.writeUInt16LE(8, 8)
+  local.writeUInt32LE(dataBuf.length, 18)
+  local.writeUInt32LE(rawBuf.length, 22)
+  local.writeUInt16LE(nameBuf.length, 26)
+  nameBuf.copy(local, 30)
+  const central = Buffer.alloc(46 + nameBuf.length)
+  central.writeUInt32LE(0x02014B50, 0)
+  central.writeUInt16LE(20, 4)
+  central.writeUInt16LE(20, 6)
+  central.writeUInt16LE(8, 10)
+  central.writeUInt32LE(dataBuf.length, 20)
+  central.writeUInt32LE(rawBuf.length, 24)
+  central.writeUInt16LE(nameBuf.length, 28)
+  nameBuf.copy(central, 46)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054B50, 0)
+  eocd.writeUInt16LE(1, 8)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(central.length, 12)
+  eocd.writeUInt32LE(local.length + dataBuf.length, 16)
+  const out = Buffer.concat([local, dataBuf, central, eocd])
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+}
+
+describe('@guardian/cli commands', () => {
+  let tmpDir: string
+  let dataDir: string
+  let cleanDir: string
+  let infectedDir: string
+
+  beforeAll(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-cli-test-'))
+    dataDir = path.join(tmpDir, 'data')
+    cleanDir = path.join(tmpDir, 'clean')
+    infectedDir = path.join(tmpDir, 'infected')
+    fs.mkdirSync(cleanDir, { recursive: true })
+    fs.mkdirSync(infectedDir, { recursive: true })
+
+    fs.writeFileSync(path.join(cleanDir, 'notes.txt'), 'safe document\n')
+    fs.writeFileSync(path.join(infectedDir, 'eicar.com'), EICAR_TEST_STRING, 'ascii')
+    fs.writeFileSync(path.join(infectedDir, 'bundle.zip'), makeZip('sample/eicar.com', Buffer.from(EICAR_TEST_STRING, 'ascii')))
+  })
+
+  afterAll(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  it('scans clean fixtures with exit code 0 and valid P10.02 JSON', async () => {
+    const res = await runScanCommand([cleanDir], { json: true }, { dataDir })
+    expect(res.exitCode).toBe(0)
+    expect(res.data.files).toBe(1)
+    expect(res.data.infected).toBe(0)
+    expect(validateScanReportForIngest(res.data)).toEqual([])
+  })
+
+  it('scans plain and zipped EICAR with exit code 2 and valid P10.02 JSON', async () => {
+    const res = await runScanCommand([infectedDir], { json: true }, { dataDir })
+    expect(res.exitCode).toBe(2)
+    expect(res.data.files).toBe(2)
+    expect(res.data.infected).toBe(2)
+    expect(res.data.detections.map(d => d.signature)).toEqual([EICAR_SIGNATURE, EICAR_SIGNATURE])
+    expect(validateScanReportForIngest(res.data)).toEqual([])
+  })
+
+  it('quarantines on scan and supports quarantine ls, restore with override, and permanent rm', async () => {
+    const qDir = path.join(tmpDir, 'q-work')
+    fs.mkdirSync(qDir, { recursive: true })
+    const sample = path.join(qDir, 'dropper.bin')
+    fs.writeFileSync(sample, EICAR_TEST_STRING, 'ascii')
+
+    const scanRes = await runScanCommand([sample], { json: true, quarantine: true }, { dataDir })
+    expect(scanRes.exitCode).toBe(2)
+    expect(fs.existsSync(sample)).toBe(false)
+
+    const lsRes = await runQuarantineCommand('ls', undefined, { json: true }, { dataDir })
+    expect(lsRes.exitCode).toBe(0)
+    const records = (lsRes.data as { records: Array<{ id: string, state: string }> }).records
+    expect(records.length).toBeGreaterThanOrEqual(1)
+    const id = records[0]!.id
+
+    // Requires --yes confirmation
+    const noConfirm = await runQuarantineCommand('restore', id, { json: true }, { dataDir })
+    expect(noConfirm.exitCode).toBe(4)
+
+    // Requires --override because signature still matches EICAR
+    const noOverride = await runQuarantineCommand('restore', id, { json: true, yes: true }, { dataDir })
+    expect(noOverride.exitCode).toBe(4)
+
+    // Succeeds with --yes and --override
+    const restored = await runQuarantineCommand('restore', id, { json: true, yes: true, override: true, reason: 'Test' }, { dataDir })
+    expect(restored.exitCode).toBe(0)
+    expect(fs.existsSync(sample)).toBe(true)
+
+    // Re-quarantine and permanently delete
+    await runScanCommand([sample], { json: true, quarantine: true }, { dataDir })
+    const ls2 = await runQuarantineCommand('ls', undefined, { json: true }, { dataDir })
+    const held = (ls2.data as { records: Array<{ id: string, state: string }> }).records.find(r => r.state === 'held')!
+    const rmNoConfirm = await runQuarantineCommand('rm', held.id, { json: true }, { dataDir })
+    expect(rmNoConfirm.exitCode).toBe(4)
+    const rmRes = await runQuarantineCommand('rm', held.id, { json: true, yes: true, reason: 'Confirmed' }, { dataDir })
+    expect(rmRes.exitCode).toBe(0)
+  })
+
+  it('watches a folder and detects a newly dropped EICAR file live', async () => {
+    const watchDir = path.join(tmpDir, 'watched')
+    fs.mkdirSync(watchDir, { recursive: true })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3000)
+
+    const watchPromise = runWatchCommand([watchDir], {
+      json: true,
+      quarantine: true,
+      debounceMs: 50,
+      maxEvents: 1,
+      signal: controller.signal,
+    }, { dataDir })
+
+    // Give fs.watch a brief moment to attach, then drop EICAR
+    await Bun.sleep(100)
+    const dropped = path.join(watchDir, 'live-eicar.com')
+    fs.writeFileSync(dropped, EICAR_TEST_STRING, 'ascii')
+
+    const res = await watchPromise
+    clearTimeout(timer)
+    expect(res.exitCode).toBe(2)
+    expect(res.data.detections.length).toBeGreaterThanOrEqual(1)
+    expect(res.data.detections[0]?.signature).toBe(EICAR_SIGNATURE)
+    expect(fs.existsSync(dropped)).toBe(false)
+  })
+
+  it('runs host checks, CVE audit, status, and enrol + report cleanly', async () => {
+    const hostRes = await runHostCommand({ json: true }, { dataDir })
+    expect(hostRes.exitCode).toBe(0)
+    const auditRes = await runAuditCommand({ json: true }, { dataDir })
+    expect(auditRes.exitCode).toBe(0)
+    const statusRes = await runStatusCommand({ json: true }, { dataDir })
+    expect(statusRes.exitCode).toBe(0)
+
+    let reportedScans = 0
+    const fakeFetch = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.endsWith('/api/hosts/enrol')) {
+        return new Response(JSON.stringify({
+          hostId: 42,
+          nodeId: 'node-cli-1',
+          credential: 'gdh_cli_secret',
+          feedKey: null,
+        }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/api/ingest/scans')) {
+        reportedScans++
+        return new Response(JSON.stringify({ created: 1, replayed: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as typeof fetch
+
+    const enrolRes = await runEnrolCommand('https://guardian.example', 'gde_tok', { json: true, name: 'cli-test-host' }, { dataDir, fetchImpl: fakeFetch })
+    expect(enrolRes.exitCode).toBe(0)
+
+    const reportRes = await runScanCommand([infectedDir], { json: true, report: true }, { dataDir, fetchImpl: fakeFetch })
+    expect(reportRes.exitCode).toBe(2)
+    expect(reportedScans).toBe(1)
+    expect(reportRes.data.reported?.created).toBe(1)
+  })
+
+  it('installs and uninstalls launchd and systemd daemon services idempotently', async () => {
+    const serviceDir = path.join(tmpDir, 'services')
+
+    const mac1 = installDaemonService({ platform: 'darwin', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
+    expect(mac1.changed).toBe(true)
+    expect(mac1.content).toContain('<string>com.stacksjs.guardian.daemon</string>')
+    const mac2 = installDaemonService({ platform: 'darwin', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
+    expect(mac2.changed).toBe(false)
+
+    const lin1 = installDaemonService({ platform: 'linux', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
+    expect(lin1.changed).toBe(true)
+    expect(lin1.content).toContain('MemoryMax=128M')
+    const lin2 = installDaemonService({ platform: 'linux', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
+    expect(lin2.changed).toBe(false)
+
+    const rm1 = uninstallDaemonService({ platform: 'darwin', serviceDir })
+    expect(rm1.removed).toBe(true)
+    const rm2 = uninstallDaemonService({ platform: 'darwin', serviceDir })
+    expect(rm2.removed).toBe(false)
+
+    const status = await runDaemonCommand('status', { json: true }, { dataDir })
+    expect(status.exitCode).toBe(0)
+  })
+})

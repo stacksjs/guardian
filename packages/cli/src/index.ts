@@ -1,0 +1,184 @@
+import process from 'node:process'
+import { cli } from '@stacksjs/clapp'
+import {
+  type CliContext,
+  type CommandResult,
+  runAuditCommand,
+  runDaemonCommand,
+  runEnrolCommand,
+  runHostCommand,
+  runQuarantineCommand,
+  runScanCommand,
+  runStatusCommand,
+  runUpdateCommand,
+  runWatchCommand,
+} from './commands'
+
+function emit(result: CommandResult, json?: boolean): void {
+  if (json)
+    process.stdout.write(`${JSON.stringify(result.data, null, 2)}\n`)
+  else if (result.humanText)
+    process.stdout.write(`${result.humanText}\n`)
+  process.exitCode = result.exitCode
+}
+
+export function createCLI(ctx: CliContext = {}) {
+  const defaultCtx: CliContext = {
+    stdout: line => process.stdout.write(`${line}\n`),
+    stderr: line => process.stderr.write(`${line}\n`),
+    ...ctx,
+  }
+
+  const app = cli('guardian')
+    .version('0.1.0')
+    .help()
+
+  app
+    .command('scan [...paths]', 'Scan files or directories for malware')
+    .option('--json', 'Output structured JSON matching the Guardian ingest schema')
+    .option('--min-severity <level>', 'Minimum severity to report (info, low, medium, high, critical)')
+    .option('--exclude <glob>', 'Exclude matching paths (repeatable)')
+    .option('--threads <n>', 'Worker thread count')
+    .option('--report', 'Send scan results to the enrolled Guardian server')
+    .option('--quarantine', 'Move detected files into local quarantine')
+    .option('--socket <path>', 'Connect to a running zavd or clamd Unix socket')
+    .option('--db <path>', 'Path to compiled .zavdb signature database')
+    .action(async (paths: string[], options: Record<string, unknown>) => {
+      const res = await runScanCommand(paths, {
+        json: Boolean(options.json),
+        minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
+        exclude: options.exclude as string | string[] | undefined,
+        threads: options.threads ? Number(options.threads) : undefined,
+        report: Boolean(options.report),
+        quarantine: Boolean(options.quarantine),
+        socket: options.socket ? String(options.socket) : undefined,
+        db: options.db ? String(options.db) : undefined,
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('watch [...paths]', 'Watch directories and scan new or changed files')
+    .option('--json', 'Output NDJSON scan events')
+    .option('--quarantine', 'Quarantine detected files automatically')
+    .option('--report', 'Report detections to the enrolled Guardian server')
+    .option('--exclude <glob>', 'Exclude matching paths')
+    .action(async (paths: string[], options: Record<string, unknown>) => {
+      const res = await runWatchCommand(paths, {
+        json: Boolean(options.json),
+        quarantine: Boolean(options.quarantine),
+        report: Boolean(options.report),
+        exclude: options.exclude as string | string[] | undefined,
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('host', 'Run host security checks (wraps zav host)')
+    .option('--deep', 'Run deep host inspection checks')
+    .option('--json', 'Output JSON')
+    .option('--min-severity <level>', 'Minimum severity to report')
+    .option('--report', 'Send findings to the enrolled Guardian server')
+    .action(async (options: Record<string, unknown>) => {
+      const res = await runHostCommand({
+        deep: Boolean(options.deep),
+        json: Boolean(options.json),
+        minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
+        report: Boolean(options.report),
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('audit', 'Audit installed packages for CVE exposure (wraps zav audit)')
+    .option('--json', 'Output JSON')
+    .option('--min-severity <level>', 'Minimum severity to report')
+    .option('--report', 'Send CVE exposure inventory to the enrolled Guardian server')
+    .option('--cve-index <path>', 'Path to compiled .zavcve index')
+    .option('--cve-key <hex>', 'Hex public key for verifying .zavcve index')
+    .action(async (options: Record<string, unknown>) => {
+      const res = await runAuditCommand({
+        json: Boolean(options.json),
+        minSeverity: options.minSeverity ? String(options.minSeverity) : undefined,
+        report: Boolean(options.report),
+        cveIndex: options.cveIndex ? String(options.cveIndex) : undefined,
+        cveKey: options.cveKey ? String(options.cveKey) : undefined,
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('update', 'Update signed Guardian rule packs and CVE index from the server')
+    .option('--json', 'Output JSON')
+    .option('--kind <kind>', 'Feed kind: rules, cve, or all')
+    .action(async (options: Record<string, unknown>) => {
+      const res = await runUpdateCommand({
+        json: Boolean(options.json),
+        kind: (options.kind as 'rules' | 'cve' | 'all' | undefined) ?? 'all',
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('quarantine <action> [id]', 'Manage local quarantine: ls, restore <id>, rm <id>')
+    .option('--json', 'Output JSON')
+    .option('--override', 'Allow restoring a file whose signature still matches')
+    .option('--reason <text>', 'Audit reason for restore or permanent delete')
+    .option('--yes', 'Confirm restore or permanent delete')
+    .action(async (action: string, id: string | undefined, options: Record<string, unknown>) => {
+      if (action !== 'ls' && action !== 'restore' && action !== 'rm') {
+        emit({ exitCode: 4, data: { error: `Unknown quarantine action "${action}"` }, humanText: 'Expected quarantine action: ls, restore, or rm.' }, Boolean(options.json))
+        return
+      }
+      const res = await runQuarantineCommand(action, id, {
+        json: Boolean(options.json),
+        override: Boolean(options.override),
+        reason: options.reason ? String(options.reason) : undefined,
+        yes: Boolean(options.yes),
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('daemon <action>', 'Manage Guardian daemon: start, stop, status, install, uninstall')
+    .option('--json', 'Output JSON')
+    .option('--service-dir <dir>', 'Override service directory for install/uninstall')
+    .action(async (action: string, options: Record<string, unknown>) => {
+      if (!['start', 'stop', 'status', 'install', 'uninstall'].includes(action)) {
+        emit({ exitCode: 4, data: { error: `Unknown daemon action "${action}"` }, humanText: 'Expected daemon action: start, stop, status, install, or uninstall.' }, Boolean(options.json))
+        return
+      }
+      const res = await runDaemonCommand(action as 'start' | 'stop' | 'status' | 'install' | 'uninstall', {
+        json: Boolean(options.json),
+        serviceDir: options.serviceDir ? String(options.serviceDir) : undefined,
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('status', 'Show Guardian engine, enrolment, policy, and quarantine status')
+    .option('--json', 'Output JSON')
+    .action(async (options: Record<string, unknown>) => {
+      const res = await runStatusCommand({ json: Boolean(options.json) }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('enrol <server> <token>', 'Enrol this host with a Guardian server using a single-use token')
+    .option('--json', 'Output JSON')
+    .option('--name <hostname>', 'Override host name')
+    .option('--role <role>', 'Host role: server or desktop')
+    .action(async (server: string, token: string, options: Record<string, unknown>) => {
+      const res = await runEnrolCommand(server, token, {
+        json: Boolean(options.json),
+        name: options.name ? String(options.name) : undefined,
+        role: options.role as 'server' | 'desktop' | undefined,
+      }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  return app
+}
+
+export * from './commands'
+export * from './service'
