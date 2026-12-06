@@ -16,8 +16,44 @@ const failClosed = state(true)
 const assignPolicyId = state<number | null>(null)
 const assignTargetType = state<'host' | 'role' | 'platform' | 'all'>('all')
 const assignTargetValue = state('*')
+const simPathsText = state('/var/www/uploads/invoice.pdf\n/app/node_modules/pkg/index.js')
+const simFindingsText = state('ssh.password_auth')
+const simResult = state<Record<string, any> | null>(null)
+const simBusy = state(false)
 const message = state('')
 const errorMsg = state('')
+
+async function runPolicySimulation(): Promise<void> {
+  simBusy.set(true)
+  errorMsg.set('')
+  try {
+    const exclusions = exclusionsText().split('\n').map(s => s.trim()).filter(Boolean)
+    const paths = simPathsText().split('\n').map(s => s.trim()).filter(Boolean).map(p => ({ path: p, sizeBytes: 4096 }))
+    const findingKeys = simFindingsText().split('\n').map(s => s.trim()).filter(Boolean)
+    const res = await fetch('/api/operator/policies/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        candidate: {
+          name: name().trim() || 'Draft policy',
+          failClosed: failClosed(),
+          exclusions,
+        },
+        paths,
+        findingKeys,
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Simulation failed (${res.status})`)
+    simResult.set(data)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to simulate policy.')
+  }
+  finally {
+    simBusy.set(false)
+  }
+}
 
 async function createPolicy(): Promise<void> {
   errorMsg.set('')
@@ -167,4 +203,31 @@ async function assignPolicy(): Promise<void> {
     </div>
   </section>
 </div>
+
+<section class="mt-6 p-5 gd-panel">
+  <h2 class="mb-1 font-semibold text-base">Policy dry-run simulator</h2>
+  <p class="mb-4 text-xs gd-muted">Test sample file paths and host finding keys against your draft exclusions above before rolling out a policy.</p>
+  <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="sim-paths">Sample file paths (one per line)</label>
+      <textarea id="sim-paths" rows="3" class="font-mono text-xs gd-input" :value="simPathsText()" @input="simPathsText.set($event.target.value)"></textarea>
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="sim-findings">Sample finding keys (one per line)</label>
+      <textarea id="sim-findings" rows="3" class="font-mono text-xs gd-input" :value="simFindingsText()" @input="simFindingsText.set($event.target.value)"></textarea>
+    </div>
+  </div>
+  <div class="mt-3">
+    <button type="button" class="gd-btn gd-btn-secondary" @click="runPolicySimulation()" :disabled="simBusy()">
+      <span x-text="simBusy() ? 'Simulating...' : 'Simulate policy'">Simulate policy</span>
+    </button>
+  </div>
+  <div :if="simResult()" class="mt-4 pt-4 space-y-2 text-xs border-t gd-border">
+    <div class="font-semibold" x-text="'Simulation for ' + (simResult()?.policyName || 'draft')"></div>
+    <div x-for="row in (simResult()?.pathResults || [])" class="flex items-center justify-between p-2 rounded gd-surface">
+      <span class="font-mono" x-text="row.path"></span>
+      <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="row.decision"></span>
+    </div>
+  </div>
+</section>
 @endsection
