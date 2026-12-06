@@ -117,14 +117,16 @@ export default defineCommand((cli) => {
     })
 
   cli
-    .command('guardian:quarantine <action> [id]', 'Manage local quarantine: ls, restore, rm')
+    .command('guardian:quarantine <action> [id]', 'Manage local quarantine: ls, restore, rm, prune')
     .option('--json', 'Output JSON')
     .option('--override', 'Allow restoring a file whose signature still matches')
     .option('--reason <text>', 'Audit reason')
-    .option('--yes', 'Confirm restore or permanent delete')
+    .option('--yes', 'Confirm restore, permanent delete, or pruning held blobs')
+    .option('--days <n>', 'Age threshold in days for prune (default 30)')
+    .option('--include-held', 'Also delete expired held blobs during prune (requires --yes)')
     .action(async (action: string, id: string | undefined, options: Record<string, unknown>) => {
-      if (action !== 'ls' && action !== 'restore' && action !== 'rm') {
-        emit({ exitCode: 4, data: { error: `Unknown quarantine action "${action}"` }, humanText: 'Expected: ls, restore, or rm.' }, Boolean(options.json))
+      if (action !== 'ls' && action !== 'restore' && action !== 'rm' && action !== 'prune') {
+        emit({ exitCode: 4, data: { error: `Unknown quarantine action "${action}"` }, humanText: 'Expected: ls, restore, rm, or prune.' }, Boolean(options.json))
         return
       }
       const res = await runQuarantineCommand(action, id, {
@@ -132,6 +134,8 @@ export default defineCommand((cli) => {
         override: Boolean(options.override),
         reason: options.reason ? String(options.reason) : undefined,
         yes: Boolean(options.yes),
+        days: options.days !== undefined ? Number(options.days) : undefined,
+        includeHeld: Boolean(options.includeHeld),
       })
       emit(res, Boolean(options.json))
     })

@@ -9,6 +9,7 @@ const items = listQuarantineItems()
 </script>
 <script client>
 const selectedIds = state<number[]>([])
+const stateFilter = state<string>('all')
 const pendingAction = state<'restore' | 'delete' | null>(null)
 const overrideSignature = state(false)
 const actionReason = state('')
@@ -109,6 +110,13 @@ async function confirmQuarantineAction(): Promise<void> {
   </div>
 </section>
 
+<div class="flex flex-wrap gap-2 mb-4" role="tablist" aria-label="Quarantine state filter">
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('all')">All ({{ items.length }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('held')">Held ({{ items.filter(i => i.state === 'held').length }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('restored')">Restored ({{ items.filter(i => i.state === 'restored').length }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('deleted')">Deleted ({{ items.filter(i => i.state === 'deleted').length }})</button>
+</div>
+
 <section class="overflow-hidden gd-panel">
   @if(items.length === 0)
     <div class="p-8 text-center">
@@ -131,7 +139,7 @@ async function confirmQuarantineAction(): Promise<void> {
         </thead>
         <tbody>
           @foreach(items as item)
-            <tr>
+            <tr x-show="stateFilter() === 'all' || stateFilter() === '{{ item.state }}'">
               <td>
                 @if(item.state === 'held')
                   <input type="checkbox" aria-label="Select {{ item.originalPath }}" @change="toggleSelection({{ item.id }}, $event.target.checked)">

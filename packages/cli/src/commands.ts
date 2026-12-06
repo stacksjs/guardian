@@ -617,9 +617,9 @@ export async function runUpdateCommand(
 }
 
 export async function runQuarantineCommand(
-  action: 'ls' | 'restore' | 'rm',
+  action: 'ls' | 'restore' | 'rm' | 'prune',
   id?: string,
-  options: { json?: boolean, override?: boolean, reason?: string, yes?: boolean } = {},
+  options: { json?: boolean, override?: boolean, reason?: string, yes?: boolean, days?: number, includeHeld?: boolean } = {},
   ctx: CliContext = {},
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
@@ -631,6 +631,25 @@ export async function runQuarantineCommand(
       ? ['Quarantine is empty.']
       : records.map(r => `${r.id}  [${r.state}]  ${r.signature}  ${r.originalPath}  (${formatBytes(r.size)})`)
     return { exitCode: 0, data: { records }, humanText: lines.join('\n') }
+  }
+
+  if (action === 'prune') {
+    if (options.includeHeld && !options.yes) {
+      return {
+        exitCode: 4,
+        data: { error: 'Confirmation required' },
+        humanText: 'Refusing to prune held quarantine blobs without --yes.',
+      }
+    }
+    const result = store.prune({
+      olderThanDays: options.days ?? 30,
+      includeHeld: Boolean(options.includeHeld),
+    })
+    return {
+      exitCode: 0,
+      data: result,
+      humanText: `Pruned ${result.prunedRecords} quarantine record(s), ${result.prunedHeldBlobs} held blob(s), and ${result.prunedOrphanBlobs} orphan blob(s) (${result.remainingRecords} remaining).`,
+    }
   }
 
   if (!id)

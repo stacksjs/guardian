@@ -285,4 +285,81 @@ export class QuarantineStore {
     this.writeIndex(index)
     return record
   }
+
+  /**
+   * Prune expired quarantine metadata records (and optionally expired `held` blobs when
+   * `includeHeld` is explicitly enabled), plus remove orphaned `.quar` files not tracked in index.
+   */
+  prune(options: { olderThanDays?: number, includeHeld?: boolean, nowMs?: number } = {}): {
+    prunedRecords: number
+    prunedHeldBlobs: number
+    prunedOrphanBlobs: number
+    remainingRecords: number
+  } {
+    const nowMs = options.nowMs ?? Date.now()
+    const days = Math.max(0, options.olderThanDays ?? 30)
+    const cutoffMs = nowMs - days * 86_400_000
+    const includeHeld = options.includeHeld === true
+
+    const index = this.readIndex()
+    const kept: QuarantineRecord[] = []
+    let prunedRecords = 0
+    let prunedHeldBlobs = 0
+
+    for (const rec of index.records) {
+      const refTime = rec.state === 'restored'
+        ? (rec.restoredAt ?? rec.quarantinedAt)
+        : rec.state === 'deleted'
+          ? (rec.deletedAt ?? rec.quarantinedAt)
+          : rec.quarantinedAt
+      const ts = Date.parse(refTime)
+      const expired = Number.isFinite(ts) && ts <= cutoffMs
+
+      if (rec.state === 'held') {
+        if (includeHeld && expired) {
+          if (fs.existsSync(rec.storedPath))
+            fs.unlinkSync(rec.storedPath)
+          prunedHeldBlobs++
+          prunedRecords++
+          continue
+        }
+        kept.push(rec)
+        continue
+      }
+
+      if (expired) {
+        if (fs.existsSync(rec.storedPath))
+          fs.unlinkSync(rec.storedPath)
+        prunedRecords++
+      }
+      else {
+        kept.push(rec)
+      }
+    }
+
+    if (prunedRecords > 0)
+      this.writeIndex({ version: 1, records: kept })
+
+    // Sweep orphaned .quar blobs on disk not referenced by any surviving record
+    let prunedOrphanBlobs = 0
+    if (fs.existsSync(this.blobsDir)) {
+      const referenced = new Set(kept.map(r => path.resolve(r.storedPath)))
+      for (const name of fs.readdirSync(this.blobsDir)) {
+        if (!name.endsWith('.quar'))
+          continue
+        const full = path.resolve(path.join(this.blobsDir, name))
+        if (!referenced.has(full)) {
+          fs.unlinkSync(full)
+          prunedOrphanBlobs++
+        }
+      }
+    }
+
+    return {
+      prunedRecords,
+      prunedHeldBlobs,
+      prunedOrphanBlobs,
+      remainingRecords: kept.length,
+    }
+  }
 }
