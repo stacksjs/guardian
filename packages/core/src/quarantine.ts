@@ -3,9 +3,14 @@
  * persists an atomic metadata index, and supports audited restore (preserving bytes and POSIX mode)
  * and permanent deletion.
  */
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { DetectionSource, Severity } from './report'
+
+const VAULT_MAGIC = new Uint8Array([0x47, 0x44, 0x51, 0x52, 0x00, 0x01]) // "GDQR\0\x01"
+const VAULT_NONCE_BYTES = 16
+const VAULT_HEADER_BYTES = VAULT_MAGIC.byteLength + VAULT_NONCE_BYTES
 
 export type QuarantineState = 'held' | 'restored' | 'deleted'
 
@@ -53,6 +58,55 @@ export interface DeleteOptions {
 
 function sha256Hex(bytes: Uint8Array): string {
   return new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+}
+
+/** Check whether a raw on-disk `.quar` blob starts with the versioned `GDQR\x00\x01` vault header. */
+export function isQuarantineVaultFramed(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < VAULT_HEADER_BYTES)
+    return false
+  for (let i = 0; i < VAULT_MAGIC.byteLength; i++) {
+    if (bytes[i] !== VAULT_MAGIC[i])
+      return false
+  }
+  return true
+}
+
+function xorVaultPayload(data: Uint8Array, nonce: Uint8Array, id: string): Uint8Array {
+  const out = new Uint8Array(data.byteLength)
+  const idBytes = Buffer.from(`guardian-quarantine-v1:${id}`, 'utf8')
+  const counter = new Uint8Array(4)
+  const counterView = new DataView(counter.buffer)
+
+  for (let offset = 0, blockIdx = 0; offset < data.byteLength; offset += 32, blockIdx++) {
+    counterView.setUint32(0, blockIdx, false)
+    const keystream = crypto.createHash('sha256')
+      .update(idBytes)
+      .update(nonce)
+      .update(counter)
+      .digest()
+    const chunkLen = Math.min(32, data.byteLength - offset)
+    for (let j = 0; j < chunkLen; j++)
+      out[offset + j] = data[offset + j]! ^ keystream[j]!
+  }
+  return out
+}
+
+function encodeVaultBlob(plaintext: Uint8Array, id: string): Uint8Array {
+  const nonce = new Uint8Array(crypto.randomBytes(VAULT_NONCE_BYTES))
+  const obfuscated = xorVaultPayload(plaintext, nonce, id)
+  const framed = new Uint8Array(VAULT_HEADER_BYTES + obfuscated.byteLength)
+  framed.set(VAULT_MAGIC, 0)
+  framed.set(nonce, VAULT_MAGIC.byteLength)
+  framed.set(obfuscated, VAULT_HEADER_BYTES)
+  return framed
+}
+
+function decodeVaultBlob(raw: Uint8Array, id: string): Uint8Array {
+  if (!isQuarantineVaultFramed(raw))
+    return raw
+  const nonce = raw.subarray(VAULT_MAGIC.byteLength, VAULT_HEADER_BYTES)
+  const body = raw.subarray(VAULT_HEADER_BYTES)
+  return xorVaultPayload(body, nonce, id)
 }
 
 export class QuarantineStore {
@@ -117,9 +171,11 @@ export class QuarantineStore {
     const id = crypto.randomUUID()
     const storedPath = path.join(this.blobsDir, `${id}.quar`)
 
-    // Write payload atomically with 0600 permissions (never executable), then remove original.
+    // Wrap in versioned GDQR vault envelope so raw malware signatures never sit plaintext on disk,
+    // write atomically with 0600 permissions (never executable), then remove original.
+    const framed = encodeVaultBlob(bytes, id)
     const tmp = `${storedPath}.tmp`
-    fs.writeFileSync(tmp, bytes, { mode: 0o600 })
+    fs.writeFileSync(tmp, framed, { mode: 0o600 })
     fs.renameSync(tmp, storedPath)
     fs.chmodSync(storedPath, 0o600)
     fs.unlinkSync(resolved)
@@ -160,7 +216,8 @@ export class QuarantineStore {
       return { ok: false, reason: `Record is ${record.state}, not held` }
     if (!fs.existsSync(record.storedPath))
       return { ok: false, reason: 'Quarantined blob is missing from disk' }
-    const bytes = new Uint8Array(fs.readFileSync(record.storedPath))
+    const raw = new Uint8Array(fs.readFileSync(record.storedPath))
+    const bytes = decodeVaultBlob(raw, record.id)
     if (sha256Hex(bytes) !== record.sha256)
       return { ok: false, reason: 'SHA-256 mismatch on quarantined blob' }
     return { ok: true }
@@ -180,7 +237,8 @@ export class QuarantineStore {
     if (!fs.existsSync(record.storedPath))
       throw new Error(`Quarantined blob missing for record ${id}`)
 
-    const bytes = new Uint8Array(fs.readFileSync(record.storedPath))
+    const raw = new Uint8Array(fs.readFileSync(record.storedPath))
+    const bytes = decodeVaultBlob(raw, record.id)
     const digest = sha256Hex(bytes)
     if (digest !== record.sha256)
       throw new Error(`Integrity failure: quarantined blob SHA-256 mismatch for ${id}`)

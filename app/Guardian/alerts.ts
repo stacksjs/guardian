@@ -11,6 +11,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { getSettingRaw, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
+import { validateOutboundUrl } from './url-safety'
 
 export type AlertChannelKind = 'webhook' | 'slack' | 'email'
 export type AlertEventKind = 'detection' | 'kev_exposure' | 'incident' | 'stale_host' | 'test'
@@ -210,8 +211,12 @@ export function upsertAlertChannel(
     throw new HttpError(422, 'Channel name is required')
   if (input.kind !== 'webhook' && input.kind !== 'slack' && input.kind !== 'email')
     throw new HttpError(422, 'Channel kind must be webhook, slack, or email')
-  if ((input.kind === 'webhook' || input.kind === 'slack') && !String(input.url ?? '').trim())
-    throw new HttpError(422, 'Webhook or Slack channel requires a destination URL')
+  if (input.kind === 'webhook' || input.kind === 'slack') {
+    const rawUrl = String(input.url ?? '').trim()
+    if (!rawUrl)
+      throw new HttpError(422, 'Webhook or Slack channel requires a destination URL')
+    validateOutboundUrl(rawUrl, { fieldName: 'Alert webhook URL' })
+  }
   if (input.kind === 'email' && !String(input.emailTo ?? '').trim())
     throw new HttpError(422, 'Email channel requires a recipient address')
 
@@ -413,7 +418,8 @@ async function deliverToChannel(
       if (channel.kind === 'webhook' && channel.secret)
         headers['X-Guardian-Signature'] = signAlertPayload(channel.secret, timestamp, body)
 
-      const res = await fetchFn(channel.url!, { method: 'POST', headers, body })
+      const validatedUrl = validateOutboundUrl(channel.url!, { fieldName: 'Alert webhook URL' }).toString()
+      const res = await fetchFn(validatedUrl, { method: 'POST', headers, body })
       lastStatus = res.status
       if (res.ok) {
         return {

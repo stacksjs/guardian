@@ -8,6 +8,7 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { getSetting } from './settings'
+import { validateOutboundUrl } from './url-safety'
 import {
   type WafDriftList,
   type WafEventPage,
@@ -48,6 +49,7 @@ export function createFederatedWafClient(override: ControllerOverride = {}): Zig
   const baseUrl = (override.baseUrl ?? getSetting('waf_controller_url')).trim()
   if (!baseUrl)
     return null
+  validateOutboundUrl(baseUrl, { allowPrivateNetworks: true, fieldName: 'zig-waf controller URL' })
   const token = (override.token ?? getSetting('waf_controller_token')).trim() || undefined
   return new ZigWafFleetClient({
     baseUrl,
