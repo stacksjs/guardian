@@ -7,6 +7,7 @@
 export const middleware = {
   'HostAuth': '../../../app/Middleware/HostAuth.ts',
   'Operator': '../../../app/Middleware/Operator.ts',
+  'Viewer': '../../../app/Middleware/Viewer.ts',
   'Abilities': '@stacksjs/defaults/app/Middleware/Abilities.ts',
   'Api': '@stacksjs/defaults/app/Middleware/Api.ts',
   'Auth': '@stacksjs/defaults/app/Middleware/Auth.ts',

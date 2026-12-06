@@ -1,4 +1,5 @@
 import { response, route } from '@stacksjs/router'
+import { checkGuardianHealth } from '../app/Guardian/observability'
 
 /**
  * This file is the entry point for your application's API routes.
@@ -20,6 +21,12 @@ import { response, route } from '@stacksjs/router'
 
 // Your custom routes go here. This one answers `GET /api/hello`:
 route.get('/hello', () => response.text('hello world'))
+
+// Structured readiness probe (returns 200 when database is ready, 503 when unavailable).
+route.get('/health', async () => {
+  const { httpStatus, report } = await checkGuardianHealth()
+  return response.json(report, httpStatus)
+})
 
 // `/coming-soon` is served as an STX view from
 // `storage/framework/defaults/resources/views/coming-soon.stx`. The

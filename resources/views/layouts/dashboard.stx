@@ -20,6 +20,26 @@ const navItems = [
 <script client>
 const mobileNavOpen = state(false)
 const colorMode = useColorMode()
+const consoleRole = state('Operator console')
+const isReadOnly = state(false)
+
+onMount(() => {
+  void fetch('/api/operator/me', { headers: { Accept: 'application/json' } })
+    .then(res => (res.ok ? res.json() : null))
+    .then((data: { role?: string, canMutate?: boolean } | null) => {
+      if (!data)
+        return
+      if (data.canMutate === false) {
+        isReadOnly.set(true)
+        consoleRole.set(`Read-only (${data.role ?? 'viewer'})`)
+      }
+      else if (data.role === 'operator') {
+        isReadOnly.set(false)
+        consoleRole.set('Operator console')
+      }
+    })
+    .catch(() => {})
+})
 
 function toggleTheme(): void {
   colorMode.toggle()
@@ -71,13 +91,17 @@ function toggleTheme(): void {
           @endforeach
         </nav>
         <div class="flex items-center justify-between p-4 text-xs border-t gd-border gd-muted">
-          <span>Operator console</span>
+          <span>{{ consoleRole() }}</span>
           <a href="/" class="gd-link">Home</a>
         </div>
       </aside>
 
-      <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0">
+      <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0" :class="isReadOnly() ? 'gd-readonly' : ''">
         <div class="mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 max-w-7xl">
+          <div x-show="isReadOnly()" class="flex items-center justify-between mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
+            <span>Signed in with read-only access. Mutating actions are restricted to Guardian operators.</span>
+            <span class="gd-badge gd-badge-neutral">Read-only</span>
+          </div>
           @yield('content')
         </div>
       </main>
@@ -164,6 +188,7 @@ function toggleTheme(): void {
   .gd-btn-danger { background: var(--danger); color: #ffffff; border: 1px solid var(--danger); }
   .gd-btn-danger:hover { opacity: 0.9; }
   .gd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .gd-readonly .gd-btn-primary, .gd-readonly .gd-btn-danger { opacity: 0.45; pointer-events: none; }
   .gd-input { width: 100%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--canvas); color: var(--text); font-size: 0.875rem; }
   .gd-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   .gd-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }

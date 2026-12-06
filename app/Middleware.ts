@@ -29,6 +29,7 @@ export default defineMiddleware({
   'auth': 'Auth',
   'host': 'HostAuth',
   'operator': 'Operator',
+  'viewer': 'Viewer',
   'guest': 'Guest',
   'api': 'Api',
   'team': 'Team',

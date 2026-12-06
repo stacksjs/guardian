@@ -104,6 +104,7 @@
     "PruneModelsJob": true,
     "PruneQueryLogsJob": true,
     "PruneRetainedDataJob": true,
+    "PruneTelemetry": true,
     "PublishScheduledPagesJob": true,
     "QuarantineItem": true,
     "QueryController": true,
