@@ -8,6 +8,7 @@ import {
   installDaemonService,
   runAuditCommand,
   runDaemonCommand,
+  runDoctorCommand,
   runEnrolCommand,
   runHostCommand,
   runQuarantineCommand,
@@ -211,5 +212,59 @@ describe('@guardian/cli commands', () => {
 
     const status = await runDaemonCommand('status', { json: true }, { dataDir })
     expect(status.exitCode).toBe(0)
+  })
+
+  it('scans stdin streams cleanly via `guardian scan -` for clean and EICAR bytes (#61)', async () => {
+    const cleanStdin = await runScanCommand(
+      ['-'],
+      { json: true, stdinBytes: new TextEncoder().encode('hello safe payload') },
+      { dataDir },
+    )
+    expect(cleanStdin.exitCode).toBe(0)
+    expect(cleanStdin.data.target).toBe('<stdin>')
+    expect(cleanStdin.data.infected).toBe(0)
+
+    const infectedStdin = await runScanCommand(
+      ['-'],
+      { json: true, stdinBytes: new TextEncoder().encode(EICAR_TEST_STRING) },
+      { dataDir },
+    )
+    expect(infectedStdin.exitCode).toBe(2)
+    expect(infectedStdin.data.infected).toBe(1)
+    expect(infectedStdin.data.detections[0]?.signature).toBe('Eicar-Test-Signature')
+
+    const sarifStdin = await runScanCommand(
+      ['-'],
+      { format: 'sarif', stdinBytes: new TextEncoder().encode(EICAR_TEST_STRING) },
+      { dataDir },
+    )
+    expect(sarifStdin.exitCode).toBe(2)
+    expect(sarifStdin.data.version).toBe('2.1.0')
+    expect(sarifStdin.data.runs[0]?.results.length).toBe(1)
+  })
+
+  it('runs `guardian doctor` diagnostics and flags corrupted quarantine blobs (#61)', async () => {
+    const docDir = path.join(tmpDir, 'doctor-data')
+    const sample = path.join(tmpDir, 'doc-eicar.com')
+    fs.writeFileSync(sample, EICAR_TEST_STRING)
+
+    // Quarantine a file and verify doctor reports healthy quarantine
+    const qScan = await runScanCommand([sample], { quarantine: true }, { dataDir: docDir })
+    expect(qScan.exitCode).toBe(2)
+
+    const docOk = await runDoctorCommand({ json: true }, { dataDir: docDir })
+    expect(docOk.data.checks.find(c => c.name === 'engine')?.status).toBe('pass')
+    expect(docOk.data.checks.find(c => c.name === 'quarantine')?.status).toBe('pass')
+
+    // Corrupt the quarantined blob on disk and verify doctor fails quarantine check (exit code 4)
+    const blobsDir = path.join(docDir, 'quarantine', 'blobs')
+    const blobFiles = fs.readdirSync(blobsDir)
+    expect(blobFiles.length).toBe(1)
+    fs.writeFileSync(path.join(blobsDir, blobFiles[0]!), 'corrupted-bytes')
+
+    const docFail = await runDoctorCommand({ json: true }, { dataDir: docDir })
+    expect(docFail.exitCode).toBe(4)
+    expect(docFail.data.overall).toBe('fail')
+    expect(docFail.data.checks.find(c => c.name === 'quarantine')?.status).toBe('fail')
   })
 })

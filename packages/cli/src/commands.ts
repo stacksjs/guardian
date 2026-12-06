@@ -22,6 +22,7 @@ import {
   type SarifLog,
   type ScanReport,
   type Severity,
+  createScanReport,
   cveExposuresToCycloneDxVex,
   defaultPolicy,
   detectionsToSarif,
@@ -116,6 +117,8 @@ export interface ScanCommandOptions {
   quarantine?: boolean
   socket?: string
   db?: string
+  /** Optional injected bytes when scanning stdin (`-`) in tests. */
+  stdinBytes?: Uint8Array
 }
 
 export async function runScanCommand<TOpts extends ScanCommandOptions = ScanCommandOptions>(
@@ -142,15 +145,48 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
   await engine.open()
 
   try {
-    const report = await engine.scanPaths(targets, {
-      exclude: exclusions,
-      threads: options.threads,
-      policy,
-      onProgress: (p) => {
-        if (!options.json && ctx.stderr)
-          ctx.stderr(`Scanning: ${p.filesScanned} file(s), ${formatBytes(p.bytesScanned)} (${path.basename(p.currentPath)})`)
-      },
-    })
+    const isStdin = targets.length === 1 && targets[0] === '-'
+    let report: ScanReport
+
+    if (isStdin) {
+      const startedAt = new Date().toISOString()
+      const rawBytes = options.stdinBytes ?? new Uint8Array(await Bun.stdin.arrayBuffer())
+      const verdict = await engine.scanBuffer(rawBytes)
+      const sha256 = new Bun.CryptoHasher('sha256').update(rawBytes).digest('hex')
+      const detections: DetectionReport[] = verdict.clean
+        ? []
+        : [{
+            path: '<stdin>',
+            signature: verdict.signature ?? 'Unknown.Signature',
+            source: verdict.source,
+            severity: 'high',
+            sha256,
+            action: 'reported',
+          }]
+      report = createScanReport({
+        target: '<stdin>',
+        trigger: 'manual',
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        files: 1,
+        bytes: rawBytes.byteLength,
+        limited: 0,
+        errors: 0,
+        engineVersion: await engine.version(),
+        detections,
+      })
+    }
+    else {
+      report = await engine.scanPaths(targets, {
+        exclude: exclusions,
+        threads: options.threads,
+        policy,
+        onProgress: (p) => {
+          if (!options.json && ctx.stderr)
+            ctx.stderr(`Scanning: ${p.filesScanned} file(s), ${formatBytes(p.bytesScanned)} (${path.basename(p.currentPath)})`)
+        },
+      })
+    }
 
     if (options.quarantine && report.detections.length > 0) {
       const store = new QuarantineStore(paths.quarantineDir)
@@ -829,6 +865,167 @@ export async function runStatusCommand(
     `Quarantine: ${heldCount} file(s) held`,
   ]
   return { exitCode: healthy ? 0 : 4, data, humanText: lines.join('\n') }
+}
+
+export interface DoctorCheckItem {
+  name: string
+  status: 'pass' | 'warn' | 'fail'
+  detail: string
+}
+
+export interface DoctorReport {
+  overall: 'ok' | 'warn' | 'fail'
+  platform: HostPlatform
+  dataDir: string
+  checks: DoctorCheckItem[]
+}
+
+/**
+ * Run host operational diagnostics (#61): engine health, enrolment & server reachability,
+ * local policy validity, quarantine blob integrity, offline spool backlog, and daemon state.
+ */
+export async function runDoctorCommand(
+  _options: { json?: boolean } = {},
+  ctx: CliContext = {},
+): Promise<CommandResult<DoctorReport>> {
+  const paths = resolvePaths(ctx)
+  const checks: DoctorCheckItem[] = []
+
+  // 1. Engine check
+  const engine = new EngineClient(ctx.engineOptions)
+  const engineHealthy = await engine.ping()
+  const engineVersion = await engine.version()
+  checks.push({
+    name: 'engine',
+    status: engineHealthy ? 'pass' : 'fail',
+    detail: engineHealthy
+      ? `${engineVersion} reachable via ${engine.transport}`
+      : `Engine unreachable via ${engine.transport}`,
+  })
+
+  // 2. Policy validity check
+  if (fs.existsSync(paths.policyFile)) {
+    try {
+      const parsed = loadPolicyFromFile(paths.policyFile)
+      checks.push({
+        name: 'policy',
+        status: 'pass',
+        detail: `Loaded "${parsed.name}" (fail-closed: ${parsed.failClosed ? 'on' : 'off'})`,
+      })
+    }
+    catch (err) {
+      checks.push({
+        name: 'policy',
+        status: 'fail',
+        detail: `Invalid policy.json: ${err instanceof Error ? err.message : String(err)}`,
+      })
+    }
+  }
+  else {
+    checks.push({
+      name: 'policy',
+      status: 'pass',
+      detail: 'Using built-in default policy (no local policy.json override)',
+    })
+  }
+
+  // 3. Quarantine integrity check across all held blobs
+  const store = new QuarantineStore(paths.quarantineDir)
+  const held = store.list('held')
+  const corrupt: string[] = []
+  for (const item of held) {
+    const v = store.verify(item.id)
+    if (!v.ok)
+      corrupt.push(`${item.id}: ${v.reason ?? 'failed'}`)
+  }
+  checks.push({
+    name: 'quarantine',
+    status: corrupt.length > 0 ? 'fail' : 'pass',
+    detail: corrupt.length > 0
+      ? `${corrupt.length} of ${held.length} held quarantine blob(s) failed verification (${corrupt[0]})`
+      : `${held.length} held quarantine item(s) verified intact`,
+  })
+
+  // 4. Offline report spool backlog check
+  const spool = new ReportSpool(paths.spoolDir)
+  const spoolStats = spool.stats()
+  checks.push({
+    name: 'spool',
+    status: spoolStats.pending > 0 ? 'warn' : 'pass',
+    detail: spoolStats.pending > 0
+      ? `${spoolStats.pending} report(s) queued offline (${formatBytes(spoolStats.bytes)}) awaiting server flush`
+      : 'Offline report spool is empty',
+  })
+
+  // 5. Enrolment, permissions, and server health probe
+  const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
+  if (!enrolled) {
+    checks.push({
+      name: 'enrolment',
+      status: 'pass',
+      detail: 'Standalone mode (host is not enrolled with a Guardian server)',
+    })
+  }
+  else {
+    let permWarn = ''
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(paths.enrolmentFile).mode & 0o077
+      if (mode !== 0)
+        permWarn = ` (permissions too open: ${(fs.statSync(paths.enrolmentFile).mode & 0o777).toString(8)}, expected 600)`
+    }
+    const fetchFn = ctx.fetchImpl ?? fetch
+    try {
+      const res = await fetchFn(`${enrolled.serverUrl.replace(/\/+$/, '')}/api/health`, { method: 'GET' })
+      checks.push({
+        name: 'enrolment',
+        status: !res.ok || permWarn ? 'warn' : 'pass',
+        detail: res.ok
+          ? `Enrolled as ${enrolled.hostName} (#${enrolled.hostId}); server healthy${permWarn}`
+          : `Enrolled as ${enrolled.hostName}; server /api/health returned HTTP ${res.status}${permWarn}`,
+      })
+    }
+    catch (err) {
+      checks.push({
+        name: 'enrolment',
+        status: 'warn',
+        detail: `Enrolled as ${enrolled.hostName}, but server unreachable (${err instanceof Error ? err.message : 'network error'})${permWarn}`,
+      })
+    }
+  }
+
+  // 6. Daemon PID liveness
+  const pid = fs.existsSync(paths.pidFile) ? Number(fs.readFileSync(paths.pidFile, 'utf8').trim()) : null
+  let daemonRunning = false
+  if (pid && Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid, 0)
+      daemonRunning = true
+    }
+    catch {
+      daemonRunning = false
+    }
+  }
+  checks.push({
+    name: 'daemon',
+    status: daemonRunning ? 'pass' : 'warn',
+    detail: daemonRunning ? `Daemon active (pid ${pid})` : 'Daemon is not currently running',
+  })
+
+  const hasFail = checks.some(c => c.status === 'fail')
+  const hasWarn = checks.some(c => c.status === 'warn')
+  const overall: DoctorReport['overall'] = hasFail ? 'fail' : hasWarn ? 'warn' : 'ok'
+  const exitCode: 0 | 1 | 4 = hasFail ? 4 : hasWarn ? 1 : 0
+
+  const lines = [
+    `Guardian doctor (${currentPlatform()}, overall: ${overall.toUpperCase()})`,
+    ...checks.map(c => `  [${c.status.toUpperCase()}] ${c.name}: ${c.detail}`),
+  ]
+
+  return {
+    exitCode,
+    data: { overall, platform: currentPlatform(), dataDir: paths.dir, checks },
+    humanText: lines.join('\n'),
+  }
 }
 
 export async function runEnrolCommand(

@@ -6,6 +6,7 @@ import {
   type CommandResult,
   runAuditCommand,
   runDaemonCommand,
+  runDoctorCommand,
   runEnrolCommand,
   runHostCommand,
   runQuarantineCommand,
@@ -162,6 +163,14 @@ export default defineCommand((cli) => {
     .option('--json', 'Output JSON')
     .action(async (options: Record<string, unknown>) => {
       const res = await runStatusCommand({ json: Boolean(options.json) })
+      emit(res, Boolean(options.json))
+    })
+
+  cli
+    .command('guardian:doctor', 'Run host diagnostics across engine, quarantine vault integrity, spool, and enrolment')
+    .option('--json', 'Output JSON')
+    .action(async (options: Record<string, unknown>) => {
+      const res = await runDoctorCommand({ json: Boolean(options.json) })
       emit(res, Boolean(options.json))
     })
 

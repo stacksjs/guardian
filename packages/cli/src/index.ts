@@ -5,6 +5,7 @@ import {
   type CommandResult,
   runAuditCommand,
   runDaemonCommand,
+  runDoctorCommand,
   runEnrolCommand,
   runHostCommand,
   runQuarantineCommand,
@@ -175,6 +176,14 @@ export function createCLI(ctx: CliContext = {}) {
     .option('--json', 'Output JSON')
     .action(async (options: Record<string, unknown>) => {
       const res = await runStatusCommand({ json: Boolean(options.json) }, defaultCtx)
+      emit(res, Boolean(options.json))
+    })
+
+  app
+    .command('doctor', 'Run operational diagnostics across engine, quarantine integrity, spool, and server health')
+    .option('--json', 'Output JSON')
+    .action(async (options: Record<string, unknown>) => {
+      const res = await runDoctorCommand({ json: Boolean(options.json) }, defaultCtx)
       emit(res, Boolean(options.json))
     })
 
