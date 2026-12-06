@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Guardian</title>
+  </head>
+  <body class="antialiased tray-body">
+    @yield('body')
+    @stack('scripts')
+  </body>
+</html>
+
+<style>
+  :root {
+    color-scheme: light dark;
+    --canvas: #fdfdfc;
+    --surface: #f4f6f3;
+    --text: #1c221e;
+    --muted: #5d6760;
+    --border: #dfe5dd;
+    --accent: #2f5c3e;
+    --accent-soft: #e7f0e9;
+    --button: #203a29;
+    --button-text: #f8faf7;
+    --warn: #a15c07;
+    --warn-soft: #fffaeb;
+    --ok: #1d6f42;
+    --ok-soft: #ecfdf3;
+    --danger: #b42318;
+    --danger-soft: #fef3f2;
+  }
+  .dark, html.dark {
+    --canvas: #161b18;
+    --surface: #1f2722;
+    --text: #e9eee7;
+    --muted: #9ea9a0;
+    --border: #313b33;
+    --accent: #9ec09a;
+    --accent-soft: #263728;
+    --button: #d9e7d4;
+    --button-text: #18261b;
+    --warn: #f7b731;
+    --warn-soft: #352a14;
+    --ok: #5dd39e;
+    --ok-soft: #1a3326;
+    --danger: #f97066;
+    --danger-soft: #3a1d1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) {
+      --canvas: #161b18;
+      --surface: #1f2722;
+      --text: #e9eee7;
+      --muted: #9ea9a0;
+      --border: #313b33;
+      --accent: #9ec09a;
+      --accent-soft: #263728;
+      --button: #d9e7d4;
+      --button-text: #18261b;
+      --warn: #f7b731;
+      --warn-soft: #352a14;
+      --ok: #5dd39e;
+      --ok-soft: #1a3326;
+      --danger: #f97066;
+      --danger-soft: #3a1d1c;
+    }
+  }
+  .tray-body { margin: 0; width: 360px; background: var(--canvas); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif; }
+  .tray-panel { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .tray-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .tray-btn { width: 100%; padding: 9px 12px; border-radius: 8px; font-size: 0.875rem; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
+  .tray-btn-primary { background: var(--button); color: var(--button-text); }
+  .tray-btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
+  .tray-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; }
+  .tray-pill-ok { background: var(--ok-soft); color: var(--ok); }
+  .tray-pill-warn { background: var(--warn-soft); color: var(--warn); }
+  .tray-pill-danger { background: var(--danger-soft); color: var(--danger); }
+</style>

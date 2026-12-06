@@ -1,22 +1,18 @@
 import type { DesktopConfig } from '@stacksjs/types'
 
 /**
- * The Mac app: the stx screens in resources/native, drawn by Craft's AppKit
- * host (no web view), with this project's API running inside the app.
+ * Guardian native macOS application configuration (P11.01).
  *
- * `agent: true` starts the routes on 127.0.0.1 when the app opens and points
- * the window at them: `routes/api.ts` (under /api) and the agent's own routes
- * in app/Desktop/Agent.ts. Only the app's own window can call them.
- *
- * `bun run dev:desktop` builds the screens and opens the app;
- * `bun run build:desktop` builds a signed `.app` in storage/framework/desktop/macos.
+ * Uses Craft's AppKit host with a native sidebar (`resources/native/Main.stx`), a menu bar
+ * tray popover (`resources/views/app/tray.stx`), and a local agent (`app/Desktop/Agent.ts`)
+ * that runs the zav engine in process and watches user folders for new files.
  */
 export default {
   macos: {
-    appName: "Guardian",
-    bundleId: "com.example.guardian",
+    appName: 'Guardian',
+    bundleId: 'com.stacksjs.guardian',
     agent: true,
     nativeScreens: ['Main'],
-    window: { width: 1100, height: 720, minWidth: 720, minHeight: 480 },
+    window: { width: 1120, height: 740, minWidth: 780, minHeight: 520 },
   },
 } satisfies DesktopConfig

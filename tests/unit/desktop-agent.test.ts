@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'bun:test'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { DesktopAgentService } from '../../app/Desktop/agent-service'
+import { bundleLayout, dataDir, windowArgs } from '../../app/Desktop/bundle'
+import { EICAR_SIGNATURE, EICAR_TEST_STRING } from '../../packages/core/src/index'
+
+describe('desktop bundle layout and window arguments (P11.01)', () => {
+  it('resolves macOS, Windows, and Linux bundle layouts and data directories cleanly', () => {
+    const mac = bundleLayout('/Applications/Guardian.app/Contents/MacOS/Guardian', 'darwin')
+    expect(mac.craftBinary).toBe('/Applications/Guardian.app/Contents/MacOS/craft-runtime')
+    expect(mac.webRoot).toBe('/Applications/Guardian.app/Contents/Resources/web')
+    expect(mac.engineLibDir).toBe('/Applications/Guardian.app/Contents/Frameworks')
+
+    const win = bundleLayout('C:\\Program Files\\Guardian\\Guardian.exe', 'win32')
+    expect(win.craftBinary).toBe('C:\\Program Files\\Guardian\\craft-runtime.exe')
+
+    expect(dataDir('darwin', 'Guardian', '/Users/alice')).toBe('/Users/alice/Library/Application Support/Guardian')
+    expect(dataDir('linux', 'Guardian', '/home/alice', { XDG_DATA_HOME: '/srv/data' })).toBe('/srv/data/Guardian')
+    expect(dataDir('win32', 'Guardian', 'C:\\Users\\alice', { LOCALAPPDATA: 'C:\\Local' })).toBe('C:\\Local\\Guardian')
+
+    const args = windowArgs({
+      url: 'http://127.0.0.1:41234/dashboard',
+      trayUrl: 'http://127.0.0.1:41234/app/tray',
+      title: 'Guardian',
+      width: 1120,
+      height: 740,
+      supportsSystemTray: true,
+      supportsTrayPopover: true,
+    })
+    expect(args).toContain('--system-tray')
+    expect(args).toContain('--tray-popover')
+    expect(args).toContain('http://127.0.0.1:41234/app/tray')
+  })
+})
+
+describe('desktop agent real-time watcher and quarantine (P11.02 & P11.03)', () => {
+  it('catches EICAR dropped into a watched folder, notifies, and quarantines within 2 seconds', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-agent-'))
+    const downloads = path.join(tmpDir, 'Downloads')
+    fs.mkdirSync(downloads, { recursive: true })
+    const notifications: Array<{ title: string, body: string }> = []
+
+    const agent = new DesktopAgentService({
+      dataDir: path.join(tmpDir, 'data'),
+      watchedFolders: [downloads],
+      debounceMs: 40,
+      onNotification: (title, body) => notifications.push({ title, body }),
+    })
+
+    try {
+      await agent.start()
+      // Temp .part downloads are skipped while still being written
+      const partFile = path.join(downloads, 'installer.bin.part')
+      fs.writeFileSync(partFile, EICAR_TEST_STRING, 'ascii')
+      await Bun.sleep(120)
+      expect(fs.existsSync(partFile)).toBe(true)
+
+      // Final file dropped into Downloads is detected, quarantined, and notified well under 2s
+      const startMs = Date.now()
+      const dropped = path.join(downloads, 'eicar-drop.com')
+      fs.writeFileSync(dropped, EICAR_TEST_STRING, 'ascii')
+
+      let caught = false
+      while (Date.now() - startMs < 2000) {
+        if (agent.listQuarantine().length > 0 && notifications.length > 0) {
+          caught = true
+          break
+        }
+        await Bun.sleep(40)
+      }
+
+      expect(caught).toBe(true)
+      expect(fs.existsSync(dropped)).toBe(false)
+      expect(notifications[0]?.body).toContain(EICAR_SIGNATURE)
+
+      const qItems = agent.listQuarantine()
+      expect(qItems.length).toBe(1)
+      expect(qItems[0]!.signature).toBe(EICAR_SIGNATURE)
+
+      // MalwareBazaar stays off by default and refuses enabling without key + terms
+      expect(agent.getSettings().settings.malwareBazaarEnabled).toBe(false)
+      expect(() => agent.updateSettings({ malwareBazaarEnabled: true })).toThrow(/API key/)
+
+      // Status reports tray state and threats count accurately
+      const status = await agent.getStatus()
+      expect(status.threats.quarantinedHeld).toBe(1)
+      expect(status.trayState).toBe('attention')
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})

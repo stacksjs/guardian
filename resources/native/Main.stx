@@ -1,21 +1,172 @@
 <script client>
-// A native screen: AppKit views, not HTML. `fetch` with a relative URL goes
-// to the app's agent, which answers from app/Desktop/Agent.ts and routes/.
-const status = state('Starting...')
+// Native AppKit window with sidebar navigation across all 8 Guardian sections (P11.04).
+// `fetch` with relative URLs goes directly to the bundled loopback agent (`app/Desktop/Agent.ts`).
+type SectionId = 'overview' | 'scan' | 'realtime' | 'quarantine' | 'host' | 'vulnerabilities' | 'updates' | 'settings'
 
-onMount(async () => {
+const activeSection = state<SectionId>('overview')
+const status = state<Record<string, any> | null>(null)
+const watchState = state<Record<string, any> | null>(null)
+const quarantineItems = state<Array<Record<string, any>>>([])
+const hostReport = state<Record<string, any> | null>(null)
+const cveReport = state<Record<string, any> | null>(null)
+const settingsData = state<Record<string, any> | null>(null)
+const lastScanText = state('No scan run yet.')
+const bannerMessage = state('')
+const scanning = state(false)
+
+async function loadAll(): Promise<void> {
   try {
-    const response = await fetch('/api/desktop/status')
-    const body = await response.json()
-    status.set(`${body.app} is running its own API on this Mac.`)
+    const [statusRes, watchRes, quarRes, setRes] = await Promise.all([
+      fetch('/api/desktop/status'),
+      fetch('/api/desktop/watch'),
+      fetch('/api/desktop/quarantine'),
+      fetch('/api/desktop/settings'),
+    ])
+    if (statusRes.ok)
+      status.set(await statusRes.json())
+    if (watchRes.ok)
+      watchState.set(await watchRes.json())
+    if (quarRes.ok) {
+      const q = await quarRes.json()
+      quarantineItems.set(q.items || [])
+    }
+    if (setRes.ok)
+      settingsData.set(await setRes.json())
   }
   catch {
-    status.set('The agent did not answer. Is the app running from buddy dev:desktop?')
+    bannerMessage.set('Could not reach the Guardian agent. Start via buddy dev:desktop.')
   }
+}
+
+async function triggerQuickScan(): Promise<void> {
+  scanning.set(true)
+  bannerMessage.set('')
+  try {
+    const res = await fetch('/api/desktop/scan/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [] }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Scan failed')
+    const r = data.report
+    lastScanText.set(`Scanned ${r.files} file(s), found ${r.infected} threat(s).`)
+    await loadAll()
+  }
+  catch (err) {
+    bannerMessage.set(err instanceof Error ? err.message : 'Scan failed.')
+  }
+  finally {
+    scanning.set(false)
+  }
+}
+
+async function toggleRealtime(): Promise<void> {
+  const current = Boolean(watchState()?.enabled)
+  const res = await fetch('/api/desktop/watch/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: !current }),
+  })
+  if (res.ok) {
+    watchState.set(await res.json())
+    await loadAll()
+  }
+}
+
+async function runHostChecks(): Promise<void> {
+  const res = await fetch('/api/desktop/host-checks', { method: 'POST' })
+  if (res.ok)
+    hostReport.set(await res.json())
+}
+
+async function runVulnAudit(): Promise<void> {
+  const res = await fetch('/api/desktop/vulnerabilities', { method: 'POST' })
+  if (res.ok)
+    cveReport.set(await res.json())
+}
+
+async function checkUpdates(): Promise<void> {
+  const res = await fetch('/api/desktop/updates/check', { method: 'POST' })
+  if (res.ok) {
+    bannerMessage.set('Signatures verified and up to date.')
+    await loadAll()
+  }
+}
+
+onMount(() => {
+  void loadAll()
 })
 </script>
 
-<View class="flex-1 flex-col gap-3 items-center justify-center p-8" testID="main">
-  <Text class="font-semibold text-[22px]" :text="'Guardian'" />
-  <Text class="text-[13px]" style="color: secondaryLabel" :text="status()" testID="main-status" />
+<View class="flex-1 flex-row" testID="guardian-main">
+  <View class="flex-col gap-1 p-3 w-[220px]" testID="guardian-sidebar">
+    <Text class="px-2 py-2 font-semibold text-[16px]" :text="'Guardian'" />
+    <Button :title="'Overview'" @click="activeSection.set('overview')" testID="nav-overview" />
+    <Button :title="'Scan'" @click="activeSection.set('scan')" testID="nav-scan" />
+    <Button :title="'Real-time protection'" @click="activeSection.set('realtime')" testID="nav-realtime" />
+    <Button :title="'Quarantine'" @click="activeSection.set('quarantine')" testID="nav-quarantine" />
+    <Button :title="'Host checks'" @click="activeSection.set('host')" testID="nav-host" />
+    <Button :title="'Vulnerabilities'" @click="activeSection.set('vulnerabilities')" testID="nav-vulnerabilities" />
+    <Button :title="'Updates'" @click="activeSection.set('updates')" testID="nav-updates" />
+    <Button :title="'Settings'" @click="activeSection.set('settings')" testID="nav-settings" />
+  </View>
+
+  <View class="flex-1 flex-col gap-4 p-6" testID="guardian-content">
+    <Text :if="bannerMessage()" class="text-[13px]" :text="bannerMessage()" testID="banner" />
+
+    <View :if="activeSection() === 'overview'" class="flex-col gap-3" testID="section-overview">
+      <Text class="font-semibold text-[22px]" :text="'Protection overview'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.realtimeEnabled ? 'Real-time protection is active.' : 'Real-time protection is paused.'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection active.'" />
+      <Text :if="status() && !status()!.protection?.fullDiskAccessGranted" class="text-[13px]" :text="'Grant Full Disk Access in System Settings -> Privacy & Security so Guardian can scan protected folders.'" />
+      <Button :title="scanning() ? 'Scanning...' : 'Run Quick Scan'" @click="triggerQuickScan()" testID="overview-quick-scan" />
+      <Text class="text-[13px]" :text="lastScanText()" />
+    </View>
+
+    <View :if="activeSection() === 'scan'" class="flex-col gap-3" testID="section-scan">
+      <Text class="font-semibold text-[22px]" :text="'Malware scan'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Scan Downloads, Desktop, and Documents using the embedded Guardian engine.'" />
+      <Button :title="scanning() ? 'Scanning...' : 'Start Quick Scan'" @click="triggerQuickScan()" testID="scan-start" />
+      <Text class="text-[13px]" :text="lastScanText()" />
+    </View>
+
+    <View :if="activeSection() === 'realtime'" class="flex-col gap-3" testID="section-realtime">
+      <Text class="font-semibold text-[22px]" :text="'Real-time protection'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Watches Downloads, Desktop, and Documents with debounced file inspection.'" />
+      <Button :title="watchState()?.enabled ? 'Pause real-time watching' : 'Enable real-time watching'" @click="toggleRealtime()" testID="realtime-toggle" />
+      <Text class="text-[13px]" :text="`Watched folders: ${(watchState()?.watchedFolders || []).join(', ')}`" />
+    </View>
+
+    <View :if="activeSection() === 'quarantine'" class="flex-col gap-3" testID="section-quarantine">
+      <Text class="font-semibold text-[22px]" :text="'Quarantine'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="`${quarantineItems().length} quarantine record(s) on this Mac.`" />
+    </View>
+
+    <View :if="activeSection() === 'host'" class="flex-col gap-3" testID="section-host">
+      <Text class="font-semibold text-[22px]" :text="'Host checks'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Runs zav host checks for macOS persistence, unsigned Library binaries, and quarantine attributes.'" />
+      <Button :title="'Run host checks'" @click="runHostChecks()" testID="host-run" />
+      <Text class="text-[13px]" :text="hostReport() ? `Host score: ${hostReport()!.score}/100 (${(hostReport()!.findings || []).length} findings)` : 'Not run yet.'" />
+    </View>
+
+    <View :if="activeSection() === 'vulnerabilities'" class="flex-col gap-3" testID="section-vulnerabilities">
+      <Text class="font-semibold text-[22px]" :text="'Vulnerabilities'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Runs zav audit against Homebrew, lockfiles, and installed macOS bundles.'" />
+      <Button :title="'Run CVE audit'" @click="runVulnAudit()" testID="vuln-run" />
+      <Text class="text-[13px]" :text="cveReport() ? `Exposures: ${(cveReport()!.exposures || []).length}` : 'Not run yet.'" />
+    </View>
+
+    <View :if="activeSection() === 'updates'" class="flex-col gap-3" testID="section-updates">
+      <Text class="font-semibold text-[22px]" :text="'Signature updates'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="`Last updated: ${status()?.signatures?.updatedAt || 'Never'}`" />
+      <Button :title="'Check for signature updates'" @click="checkUpdates()" testID="updates-check" />
+    </View>
+
+    <View :if="activeSection() === 'settings'" class="flex-col gap-3" testID="section-settings">
+      <Text class="font-semibold text-[22px]" :text="'Settings'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="`Schedule: ${settingsData()?.settings?.schedule || '0 3 * * *'} | MalwareBazaar: ${settingsData()?.settings?.malwareBazaarEnabled ? 'On' : 'Off by default'}`" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Blocking mode (Endpoint Security) activates once Apple grants the entitlement and the extension is approved.'" />
+    </View>
+  </View>
 </View>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Bun's JavaScriptCore JIT under the hardened runtime required for Developer ID signing. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<!-- Required so the compiled agent can load libzav / @zig-utils/anti-virus native libraries. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<!-- Full Disk Access is granted by the user in System Settings to this signed binary.
+	     Endpoint Security blocking mode (com.apple.developer.endpoint-security.client) lives
+	     in a separate system extension helper once Apple grants the entitlement (P11.09). -->
+</dict>
+</plist>

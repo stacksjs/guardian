@@ -1,0 +1,140 @@
+@extends('tray-shell')
+@section('body')
+<script client>
+interface DesktopStatus {
+  hostname: string
+  trayState: 'protected' | 'attention' | 'scanning'
+  protection: {
+    realtimeEnabled: boolean
+    fullDiskAccessGranted: boolean
+    blockingMode: string
+  }
+  signatures: {
+    ageMinutes: number | null
+    fresh: boolean
+  }
+  lastScan: {
+    finishedAt: string | null
+    files: number
+    infected: number
+  } | null
+  threats: {
+    quarantinedHeld: number
+    recentDetections: number
+  }
+}
+
+const status = state<DesktopStatus | null>(null)
+const scanning = state(false)
+const statusError = state('')
+
+const protectionLabel = derived(() => {
+  const s = status()
+  if (!s) return 'Checking protection...'
+  if (scanning() || s.trayState === 'scanning') return 'Scanning...'
+  if (s.trayState === 'protected') return 'Protected'
+  return 'Needs attention'
+})
+
+const signatureAgeLabel = derived(() => {
+  const mins = status()?.signatures.ageMinutes
+  if (mins === null || mins === undefined) return 'Unknown'
+  if (mins < 60) return `${mins}m ago`
+  return `${Math.floor(mins / 60)}h ago`
+})
+
+async function refreshStatus(): Promise<void> {
+  try {
+    const res = await fetch('/api/desktop/status', { cache: 'no-store' })
+    if (!res.ok) throw new Error('Agent unavailable')
+    const data = await res.json() as DesktopStatus
+    status.set(data)
+    statusError.set('')
+  }
+  catch {
+    statusError.set(status() ? 'Connection lost. Showing last reading.' : 'Guardian agent is unreachable.')
+  }
+}
+
+async function runQuickScan(): Promise<void> {
+  if (scanning()) return
+  scanning.set(true)
+  statusError.set('')
+  try {
+    const res = await fetch('/api/desktop/scan/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [] }),
+    })
+    if (!res.ok) throw new Error(`Quick scan failed (${res.status})`)
+    await refreshStatus()
+  }
+  catch (err) {
+    statusError.set(err instanceof Error ? err.message : 'Quick scan failed.')
+  }
+  finally {
+    scanning.set(false)
+  }
+}
+
+const pollTimer = useInterval(refreshStatus, 5000)
+
+onMount(() => {
+  void refreshStatus()
+})
+
+useEventListener('focus', () => {
+  void refreshStatus()
+})
+</script>
+
+<section class="tray-panel" aria-label="Guardian protection overview">
+  <header class="flex gap-3 items-center justify-between">
+    <div class="flex gap-2.5 items-center">
+      <span aria-hidden="true" class="inline-flex items-center justify-center h-8 w-8 rounded-lg" style="background: var(--accent-soft); color: var(--accent);">
+        <i class="h-4 w-4 i-hugeicons-security-check"></i>
+      </span>
+      <div>
+        <h1 class="font-semibold leading-tight text-sm">Guardian</h1>
+        <span class="text-xs" style="color: var(--muted);" x-text="status()?.hostname || 'This Mac'">This Mac</span>
+      </div>
+    </div>
+    <span data-stat="protection-state" class="tray-pill" :class="status()?.trayState === 'protected' ? 'tray-pill-ok' : 'tray-pill-warn'" x-text="protectionLabel()">Checking protection...</span>
+  </header>
+
+  <div role="status" :if="statusError()" class="text-xs tray-pill tray-pill-danger" x-text="statusError()"></div>
+
+  <div class="space-y-2 text-xs tray-card">
+    <div class="flex items-center justify-between">
+      <span style="color: var(--muted);">Real-time protection</span>
+      <strong data-stat="realtime" x-text="status()?.protection.realtimeEnabled ? 'On' : 'Off'">Off</strong>
+    </div>
+    <div class="flex items-center justify-between">
+      <span style="color: var(--muted);">Full Disk Access</span>
+      <strong data-stat="fda" x-text="status()?.protection.fullDiskAccessGranted ? 'Granted' : 'Required'">Required</strong>
+    </div>
+    <div class="flex items-center justify-between">
+      <span style="color: var(--muted);">Signatures</span>
+      <strong data-stat="sig-age" x-text="signatureAgeLabel()">Unknown</strong>
+    </div>
+    <div class="flex items-center justify-between">
+      <span style="color: var(--muted);">Threats held</span>
+      <strong data-stat="threats" x-text="status() ? String(status()!.threats.quarantinedHeld) : '0'">0</strong>
+    </div>
+  </div>
+
+  <div class="text-xs tray-card">
+    <div style="color: var(--muted);">Last scan</div>
+    <div data-stat="last-scan" class="mt-1 font-medium" x-text="status()?.lastScan ? `${status()!.lastScan!.files} files scanned, ${status()!.lastScan!.infected} threat(s)` : 'No scan completed yet'">No scan completed yet</div>
+  </div>
+
+  <button type="button" data-action="quick-scan" class="tray-btn tray-btn-primary" @click="runQuickScan()" :disabled="scanning()">
+    <span x-text="scanning() ? 'Running Quick Scan...' : 'Quick Scan'">Quick Scan</span>
+  </button>
+
+  <div class="flex gap-2 items-center justify-between text-xs">
+    <a href="/dashboard" class="text-center tray-btn tray-btn-secondary">Open Guardian</a>
+    <button type="button" data-action="refresh" class="tray-btn tray-btn-secondary" @click="refreshStatus()">Refresh</button>
+  </div>
+</section>
+@endsection

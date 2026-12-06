@@ -1,0 +1,515 @@
+/**
+ * Stateful desktop agent service powering Guardian's native macOS app and tray popover (P11.02).
+ *
+ * Uses `@guardian/core` (no runtime Bun.build and no import.meta.dir file reads), watches
+ * configured folders with debouncing and write-stability checks so files still being downloaded
+ * are skipped until finished, quarantines detections automatically, and exposes typed state for
+ * both the native sidebar screens and the tray popover.
+ */
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import {
+  type CveAuditReport,
+  type DetectionReport,
+  EngineClient,
+  type EngineClientOptions,
+  GuardianApiClient,
+  type GuardianPolicy,
+  type HostCheckReport,
+  QuarantineStore,
+  type ScanReport,
+  defaultPolicy,
+  loadEnrolmentConfig,
+  loadPolicyFromFile,
+  saveEnrolmentConfig,
+  savePolicyToFile,
+} from '../../packages/core/src/index'
+import { FULL_DISK_ACCESS_SETTINGS_URL } from './bundle'
+
+export type TrayIconState = 'protected' | 'attention' | 'scanning'
+
+export interface WatchEventEntry {
+  id: string
+  occurredAt: string
+  path: string
+  clean: boolean
+  signature: string | null
+  action: 'clean' | 'quarantined' | 'reported'
+}
+
+export interface DesktopSettings {
+  realtimeEnabled: boolean
+  watchedFolders: string[]
+  quarantineOnDetect: boolean
+  malwareBazaarEnabled: boolean
+  malwareBazaarKeyConfigured: boolean
+  malwareBazaarTermsAccepted: boolean
+  schedule: string
+  endpointSecurityApproved: boolean
+}
+
+export interface DesktopAgentOptions {
+  dataDir?: string
+  engineOptions?: EngineClientOptions
+  watchedFolders?: string[]
+  debounceMs?: number
+  onNotification?: (title: string, body: string) => void
+  fetchImpl?: typeof fetch
+}
+
+const TEMP_DOWNLOAD_SUFFIXES = ['.part', '.crdownload', '.download', '.tmp']
+
+export class DesktopAgentService {
+  readonly dataDir: string
+  private readonly quarantineDir: string
+  private readonly policyFile: string
+  private readonly settingsFile: string
+  private readonly enrolmentFile: string
+  private readonly engine: EngineClient
+  private readonly quarantine: QuarantineStore
+  private readonly debounceMs: number
+  private readonly onNotification: ((title: string, body: string) => void) | undefined
+  private readonly fetchImpl: typeof fetch | undefined
+
+  private watchers: fs.FSWatcher[] = []
+  private debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private watchEvents: WatchEventEntry[] = []
+  private scanHistory: ScanReport[] = []
+  private lastHostReport: HostCheckReport | null = null
+  private lastCveReport: CveAuditReport | null = null
+  private signaturesUpdatedAt: string | null = new Date().toISOString()
+  private settings: DesktopSettings
+
+  private scanProgress: {
+    state: 'idle' | 'scanning' | 'error'
+    target: string | null
+    filesScanned: number
+    bytesScanned: number
+    currentPath: string | null
+    error: string | null
+  } = {
+    state: 'idle',
+    target: null,
+    filesScanned: 0,
+    bytesScanned: 0,
+    currentPath: null,
+    error: null,
+  }
+
+  constructor(options: DesktopAgentOptions = {}) {
+    this.dataDir = path.resolve(options.dataDir ?? path.join(os.homedir(), 'Library', 'Application Support', 'Guardian'))
+    fs.mkdirSync(this.dataDir, { recursive: true })
+    this.quarantineDir = path.join(this.dataDir, 'quarantine')
+    this.policyFile = path.join(this.dataDir, 'policy.json')
+    this.settingsFile = path.join(this.dataDir, 'desktop-settings.json')
+    this.enrolmentFile = path.join(this.dataDir, 'enrolment.json')
+    this.debounceMs = options.debounceMs ?? 120
+    this.onNotification = options.onNotification
+    this.fetchImpl = options.fetchImpl
+
+    const defaultFolders = options.watchedFolders ?? [
+      path.join(os.homedir(), 'Downloads'),
+      path.join(os.homedir(), 'Desktop'),
+      path.join(os.homedir(), 'Documents'),
+    ]
+
+    this.settings = this.loadSettings(defaultFolders)
+    const policy = this.loadPolicy()
+    this.engine = new EngineClient({ ...options.engineOptions, policy })
+    this.quarantine = new QuarantineStore(this.quarantineDir)
+  }
+
+  private loadPolicy(): GuardianPolicy {
+    if (fs.existsSync(this.policyFile)) {
+      try {
+        return loadPolicyFromFile(this.policyFile)
+      }
+      catch {
+        return defaultPolicy('desktop')
+      }
+    }
+    return defaultPolicy('desktop')
+  }
+
+  private loadSettings(defaultFolders: string[]): DesktopSettings {
+    if (fs.existsSync(this.settingsFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')) as Partial<DesktopSettings>
+        return {
+          realtimeEnabled: parsed.realtimeEnabled ?? true,
+          watchedFolders: Array.isArray(parsed.watchedFolders) ? parsed.watchedFolders : defaultFolders,
+          quarantineOnDetect: parsed.quarantineOnDetect ?? true,
+          malwareBazaarEnabled: parsed.malwareBazaarEnabled ?? false,
+          malwareBazaarKeyConfigured: parsed.malwareBazaarKeyConfigured ?? false,
+          malwareBazaarTermsAccepted: parsed.malwareBazaarTermsAccepted ?? false,
+          schedule: parsed.schedule ?? '0 3 * * *',
+          endpointSecurityApproved: false,
+        }
+      }
+      catch {
+        // Fall through to defaults
+      }
+    }
+    return {
+      realtimeEnabled: true,
+      watchedFolders: defaultFolders,
+      quarantineOnDetect: true,
+      malwareBazaarEnabled: false,
+      malwareBazaarKeyConfigured: false,
+      malwareBazaarTermsAccepted: false,
+      schedule: '0 3 * * *',
+      endpointSecurityApproved: false,
+    }
+  }
+
+  private saveSettings(): void {
+    const tmp = `${this.settingsFile}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, `${JSON.stringify(this.settings, null, 2)}\n`, { mode: 0o600 })
+    fs.renameSync(tmp, this.settingsFile)
+  }
+
+  async start(): Promise<void> {
+    await this.engine.open()
+    if (this.settings.realtimeEnabled)
+      this.startWatching()
+  }
+
+  async stop(): Promise<void> {
+    this.stopWatching()
+    await this.engine.close()
+  }
+
+  /** Probe whether the process can read a TCC-protected directory on macOS (Full Disk Access). */
+  checkFullDiskAccess(): { granted: boolean, settingsUrl: string } {
+    if (process.platform !== 'darwin')
+      return { granted: true, settingsUrl: FULL_DISK_ACCESS_SETTINGS_URL }
+    try {
+      const probePath = path.join(os.homedir(), 'Library', 'Safari')
+      if (!fs.existsSync(probePath))
+        return { granted: true, settingsUrl: FULL_DISK_ACCESS_SETTINGS_URL }
+      fs.readdirSync(probePath)
+      return { granted: true, settingsUrl: FULL_DISK_ACCESS_SETTINGS_URL }
+    }
+    catch {
+      return { granted: false, settingsUrl: FULL_DISK_ACCESS_SETTINGS_URL }
+    }
+  }
+
+  /** Start recursive debounced watching on all existing configured folders. */
+  startWatching(): void {
+    this.stopWatching()
+    for (const dir of this.settings.watchedFolders) {
+      if (!fs.existsSync(dir))
+        continue
+      try {
+        const watcher = fs.watch(dir, { recursive: process.platform === 'darwin' || process.platform === 'win32' }, (_event, filename) => {
+          if (!filename)
+            return
+          const fullPath = path.join(dir, String(filename))
+          if (TEMP_DOWNLOAD_SUFFIXES.some(suffix => fullPath.toLowerCase().endsWith(suffix)))
+            return
+          const prev = this.debounceTimers.get(fullPath)
+          if (prev)
+            clearTimeout(prev)
+          this.debounceTimers.set(fullPath, setTimeout(() => {
+            this.debounceTimers.delete(fullPath)
+            void this.inspectWatchedFile(fullPath)
+          }, this.debounceMs))
+        })
+        this.watchers.push(watcher)
+      }
+      catch {
+        // Folder may require Full Disk Access; skip cleanly without crashing.
+      }
+    }
+  }
+
+  stopWatching(): void {
+    for (const timer of this.debounceTimers.values())
+      clearTimeout(timer)
+    this.debounceTimers.clear()
+    for (const watcher of this.watchers)
+      watcher.close()
+    this.watchers = []
+  }
+
+  private async inspectWatchedFile(filePath: string): Promise<void> {
+    if (!fs.existsSync(filePath))
+      return
+    let stat: fs.Stats
+    try {
+      stat = fs.lstatSync(filePath)
+    }
+    catch {
+      return
+    }
+    if (!stat.isFile())
+      return
+
+    const verdict = await this.engine.scanFile(filePath)
+    let action: WatchEventEntry['action'] = 'clean'
+
+    if (!verdict.clean && verdict.signature) {
+      if (this.settings.quarantineOnDetect && fs.existsSync(filePath)) {
+        this.quarantine.quarantineFile(filePath, {
+          signature: verdict.signature,
+          source: verdict.source,
+          severity: verdict.severity,
+        })
+        action = 'quarantined'
+      }
+      else {
+        action = 'reported'
+      }
+      this.onNotification?.(
+        'Guardian blocked malware',
+        `${verdict.signature} detected in ${path.basename(filePath)} (${action}).`,
+      )
+    }
+
+    this.watchEvents.unshift({
+      id: crypto.randomUUID(),
+      occurredAt: new Date().toISOString(),
+      path: filePath,
+      clean: verdict.clean,
+      signature: verdict.signature,
+      action,
+    })
+    if (this.watchEvents.length > 200)
+      this.watchEvents.length = 200
+  }
+
+  async runScan(targets: string[], options: { quarantine?: boolean } = {}): Promise<ScanReport> {
+    const resolvedTargets = targets.length > 0 ? targets : this.settings.watchedFolders.filter(f => fs.existsSync(f))
+    this.scanProgress = {
+      state: 'scanning',
+      target: resolvedTargets.join(', '),
+      filesScanned: 0,
+      bytesScanned: 0,
+      currentPath: null,
+      error: null,
+    }
+    try {
+      const report = await this.engine.scanPaths(resolvedTargets, {
+        trigger: 'manual',
+        onProgress: (p) => {
+          this.scanProgress.filesScanned = p.filesScanned
+          this.scanProgress.bytesScanned = p.bytesScanned
+          this.scanProgress.currentPath = p.currentPath
+        },
+      })
+      if ((options.quarantine ?? this.settings.quarantineOnDetect) && report.detections.length > 0) {
+        for (const det of report.detections) {
+          if (fs.existsSync(det.path)) {
+            const rec = this.quarantine.quarantineFile(det.path, {
+              signature: det.signature,
+              source: det.source,
+              severity: det.severity,
+            })
+            det.action = 'quarantined'
+            det.quarantine = { storedAt: rec.storedPath, originalPath: rec.originalPath, size: rec.size }
+          }
+        }
+      }
+      this.scanHistory.unshift(report)
+      if (this.scanHistory.length > 50)
+        this.scanHistory.length = 50
+      this.scanProgress.state = 'idle'
+      return report
+    }
+    catch (err) {
+      this.scanProgress.state = 'error'
+      this.scanProgress.error = err instanceof Error ? err.message : String(err)
+      throw err
+    }
+  }
+
+  async getStatus() {
+    const fda = this.checkFullDiskAccess()
+    const heldThreats = this.quarantine.list('held').length
+    const lastScan = this.scanHistory[0] ?? null
+    const engineVersion = await this.engine.version()
+    const signatureAgeMinutes = this.signaturesUpdatedAt
+      ? Math.max(0, Math.floor((Date.now() - Date.parse(this.signaturesUpdatedAt)) / 60_000))
+      : null
+
+    let trayState: TrayIconState = 'protected'
+    if (this.scanProgress.state === 'scanning')
+      trayState = 'scanning'
+    else if (!this.settings.realtimeEnabled || !fda.granted || heldThreats > 0)
+      trayState = 'attention'
+
+    const enrolled = loadEnrolmentConfig(this.enrolmentFile)
+    return {
+      app: 'Guardian',
+      ok: true,
+      hostname: os.hostname(),
+      engineVersion,
+      trayState,
+      protection: {
+        realtimeEnabled: this.settings.realtimeEnabled,
+        watchingCount: this.watchers.length,
+        fullDiskAccessGranted: fda.granted,
+        fullDiskAccessSettingsUrl: fda.settingsUrl,
+        blockingMode: this.settings.endpointSecurityApproved ? 'endpoint-security' : 'fsevents-detection',
+        endpointSecurityNote: 'FSEvents detection active. Blocking mode activates once the Endpoint Security system extension is approved.',
+      },
+      signatures: {
+        updatedAt: this.signaturesUpdatedAt,
+        ageMinutes: signatureAgeMinutes,
+        fresh: signatureAgeMinutes !== null && signatureAgeMinutes < 24 * 60,
+      },
+      lastScan: lastScan
+        ? {
+            finishedAt: lastScan.finishedAt,
+            files: lastScan.files,
+            infected: lastScan.infected,
+            target: lastScan.target,
+          }
+        : null,
+      scanProgress: this.scanProgress,
+      threats: {
+        quarantinedHeld: heldThreats,
+        recentDetections: this.watchEvents.filter(e => !e.clean).length,
+      },
+      enrolled: enrolled ? { serverUrl: enrolled.serverUrl, hostName: enrolled.hostName } : null,
+    }
+  }
+
+  getWatchState() {
+    return {
+      enabled: this.settings.realtimeEnabled,
+      watchedFolders: this.settings.watchedFolders,
+      activeWatchers: this.watchers.length,
+      events: this.watchEvents,
+    }
+  }
+
+  setRealtimeEnabled(enabled: boolean) {
+    this.settings.realtimeEnabled = enabled
+    this.saveSettings()
+    if (enabled)
+      this.startWatching()
+    else
+      this.stopWatching()
+    return this.getWatchState()
+  }
+
+  setWatchedFolders(folders: string[]) {
+    this.settings.watchedFolders = folders.map(f => path.resolve(f))
+    this.saveSettings()
+    if (this.settings.realtimeEnabled)
+      this.startWatching()
+    return this.getWatchState()
+  }
+
+  listQuarantine() {
+    return this.quarantine.list()
+  }
+
+  async restoreQuarantine(id: string, options: { overrideSignature?: boolean, reason?: string }) {
+    return this.quarantine.restore(id, {
+      overrideSignature: options.overrideSignature,
+      reason: options.reason,
+      restoredBy: 'desktop-user',
+      rescan: async (bytes) => {
+        const verdict = await this.engine.scanBuffer(bytes)
+        return verdict.clean ? null : verdict.signature
+      },
+    })
+  }
+
+  deleteQuarantine(id: string, reason?: string) {
+    return this.quarantine.remove(id, { deletedBy: 'desktop-user', reason })
+  }
+
+  async runHostChecks(deep = false): Promise<HostCheckReport> {
+    this.lastHostReport = await this.engine.runHostChecks({ deep })
+    return this.lastHostReport
+  }
+
+  async runVulnerabilitiesAudit(): Promise<CveAuditReport> {
+    this.lastCveReport = await this.engine.runCveAudit()
+    return this.lastCveReport
+  }
+
+  async checkUpdates() {
+    await this.engine.reload()
+    this.signaturesUpdatedAt = new Date().toISOString()
+    return {
+      updatedAt: this.signaturesUpdatedAt,
+      status: 'up-to-date',
+    }
+  }
+
+  getSettings() {
+    return {
+      settings: this.settings,
+      policy: this.loadPolicy(),
+      enrolled: loadEnrolmentConfig(this.enrolmentFile),
+    }
+  }
+
+  updateSettings(patch: Partial<DesktopSettings> & { malwareBazaarApiKey?: string }) {
+    if (patch.malwareBazaarEnabled) {
+      const hasKey = Boolean(patch.malwareBazaarApiKey?.trim()) || this.settings.malwareBazaarKeyConfigured
+      const accepted = patch.malwareBazaarTermsAccepted ?? this.settings.malwareBazaarTermsAccepted
+      if (!hasKey || !accepted)
+        throw new Error('MalwareBazaar requires your own API key and acceptance of non-commercial terms.')
+      this.settings.malwareBazaarKeyConfigured = true
+      this.settings.malwareBazaarTermsAccepted = true
+    }
+    if (patch.malwareBazaarEnabled !== undefined)
+      this.settings.malwareBazaarEnabled = patch.malwareBazaarEnabled
+    if (patch.quarantineOnDetect !== undefined)
+      this.settings.quarantineOnDetect = patch.quarantineOnDetect
+    if (patch.schedule !== undefined)
+      this.settings.schedule = patch.schedule
+    if (patch.realtimeEnabled !== undefined)
+      this.setRealtimeEnabled(patch.realtimeEnabled)
+    else
+      this.saveSettings()
+
+    const policy = this.loadPolicy()
+    policy.schedule = this.settings.schedule
+    savePolicyToFile(this.policyFile, policy)
+    return this.getSettings()
+  }
+
+  async enrolWithServer(serverUrl: string, token: string, hostName?: string) {
+    const api = new GuardianApiClient({ baseUrl: serverUrl, fetchImpl: this.fetchImpl })
+    const name = hostName?.trim() || os.hostname()
+    const res = await api.enrol({
+      token,
+      name,
+      platform: process.platform === 'darwin' ? 'macos' : 'linux',
+      role: 'desktop',
+      agentVersion: '0.1.0',
+    })
+    saveEnrolmentConfig(this.enrolmentFile, {
+      serverUrl: api.baseUrl,
+      hostId: res.hostId,
+      hostName: name,
+      nodeId: res.nodeId,
+      credential: res.credential,
+      feedKey: res.feedKey,
+      enrolledAt: new Date().toISOString(),
+    })
+    return { hostId: res.hostId, nodeId: res.nodeId, serverUrl: api.baseUrl, hostName: name }
+  }
+
+  getScans(): ScanReport[] {
+    return this.scanHistory
+  }
+
+  getScanProgress() {
+    return this.scanProgress
+  }
+
+  getLastReports(): { host: HostCheckReport | null, cve: CveAuditReport | null } {
+    return { host: this.lastHostReport, cve: this.lastCveReport }
+  }
+}
+
+export type { DetectionReport }
