@@ -16,6 +16,8 @@ const selectedHostId = state<number>(0)
 const suppressFindingId = state<number | null>(null)
 const suppressReason = state('')
 const suppressExpires = state('')
+const scanTargetPath = state('/var/www')
+const rotatedCredential = state('')
 const message = state('')
 const errorMsg = state('')
 
@@ -77,6 +79,55 @@ async function revokeHost(id: number): Promise<void> {
     errorMsg.set(err instanceof Error ? err.message : 'Revoke failed.')
   }
 }
+
+async function rotateHostKey(id: number): Promise<void> {
+  errorMsg.set('')
+  rotatedCredential.set('')
+  try {
+    const res = await fetch(`/api/hosts/${id}/rotate`, { method: 'POST' })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Rotate failed (${res.status})`)
+    rotatedCredential.set(data.credential || '')
+    message.set(`Rotated credential for host #${id}.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Rotate failed.')
+  }
+}
+
+async function queueHostAction(id: number, kind: 'scan_now' | 'feed_update' | 'policy_sync'): Promise<void> {
+  errorMsg.set('')
+  message.set('')
+  try {
+    const payload: Record<string, unknown> = kind === 'scan_now'
+      ? { paths: [scanTargetPath().trim() || '/var/www'] }
+      : {}
+    const res = await fetch(`/api/operator/hosts/${id}/commands`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, payload, reason: 'Triggered from Hosts workspace' }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Command failed (${res.status})`)
+    message.set(`Queued ${kind} command #${data.command?.id ?? ''} for host #${id}.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to queue host command.')
+  }
+}
+
+async function unsuppressFindingById(fid: number): Promise<void> {
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/findings/${fid}/unsuppress`, { method: 'POST' })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Unsuppress failed (${res.status})`)
+    message.set(`Restored finding #${fid} and queued host policy sync.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unsuppress failed.')
+  }
+}
 </script>
 
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
@@ -93,6 +144,10 @@ async function revokeHost(id: number): Promise<void> {
 <div role="status" :if="mintedToken()" class="mb-6 p-4 gd-panel">
   <div class="font-semibold text-xs">Single-use enrolment token (shown once)</div>
   <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="mintedToken()"></code>
+</div>
+<div role="status" :if="rotatedCredential()" class="mb-6 p-4 gd-panel">
+  <div class="font-semibold text-xs">Rotated host credential (shown once)</div>
+  <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="rotatedCredential()"></code>
 </div>
 <div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
@@ -181,7 +236,14 @@ async function revokeHost(id: number): Promise<void> {
         <h2 class="font-semibold text-base">Host detail: {{ detail?.host.name }}</h2>
         <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail?.risk.formula }}</p>
       </div>
-      <span class="gd-badge {{ detail?.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail?.risk.score }}/100</span>
+      <div class="flex flex-wrap gap-2 items-center">
+        <span class="gd-badge {{ detail?.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail?.risk.score }}/100</span>
+        <input type="text" class="max-w-36 gd-input" placeholder="/var/www" :value="scanTargetPath()" @input="scanTargetPath.set($event.target.value)" aria-label="Remote scan path">
+        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="queueHostAction({{ detail?.host.id }}, 'scan_now')">Scan now</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail?.host.id }}, 'feed_update')">Update feeds</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail?.host.id }}, 'policy_sync')">Sync policy</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail?.host.id }})">Rotate key</button>
+      </div>
     </div>
 
     @if((detail?.risk.penalties.length ?? 0) > 0)
@@ -220,6 +282,8 @@ async function revokeHost(id: number): Promise<void> {
                   @endif
                   @if(!f.suppressed)
                     <button type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})">Suppress finding</button>
+                  @else
+                    <button type="button" class="mt-1 text-xs gd-link" @click="unsuppressFindingById({{ f.id }})">Unsuppress</button>
                   @endif
                 </div>
               @endforeach
@@ -228,6 +292,34 @@ async function revokeHost(id: number): Promise<void> {
         </div>
       @endforeach
     </div>
+
+    @if((detail?.recentCommands.length ?? 0) > 0)
+      <div class="mt-5 pt-4 border-t gd-border">
+        <h3 class="mb-2 font-semibold text-xs gd-muted">Recent remote commands</h3>
+        <div class="overflow-x-auto">
+          <table class="gd-table">
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>Status</th>
+                <th>Issued by</th>
+                <th>Completed</th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach(detail?.recentCommands ?? [] as cmd)
+                <tr>
+                  <td class="font-mono text-xs">{{ cmd.kind }}</td>
+                  <td><span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span></td>
+                  <td class="text-xs gd-muted">{{ cmd.issuedBy || 'system' }}</td>
+                  <td class="font-mono text-xs gd-muted">{{ cmd.completedAt || cmd.createdAt || 'pending' }}</td>
+                </tr>
+              @endforeach
+            </tbody>
+          </table>
+        </div>
+      </div>
+    @endif
   </section>
 @endforeach
 @endsection

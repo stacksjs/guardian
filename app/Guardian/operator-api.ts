@@ -622,7 +622,14 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       blocked: wafEvents.filter(w => w.action === 'blocked').length,
       logged: wafEvents.filter(w => w.action === 'logged').length,
     },
-    recentCommands: commands,
+    recentCommands: commands.map(c => ({
+      id: Number(c.id),
+      kind: String(c.kind),
+      status: String(c.status),
+      issuedBy: c.issued_by ? String(c.issued_by) : null,
+      completedAt: c.completed_at ? String(c.completed_at) : null,
+      createdAt: c.created_at ? String(c.created_at) : null,
+    })),
   }
 }
 
@@ -752,6 +759,96 @@ export function removeHost(hostId: number, actor: string, reason?: string) {
     })
   })
   return { removed: true, hostId }
+}
+
+const REMOTE_COMMAND_KINDS = ['scan_now', 'feed_update', 'policy_sync'] as const
+export type RemoteCommandKind = typeof REMOTE_COMMAND_KINDS[number]
+
+/** Queue an on-demand remote command (`scan_now`, `feed_update`, or `policy_sync`) for an enrolled host (#60). */
+export function queueRemoteHostCommand(
+  hostId: number,
+  input: { kind: RemoteCommandKind, payload?: Record<string, unknown>, reason?: string },
+  actor: string,
+) {
+  const host = db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined
+  if (!host)
+    throw new HttpError(404, 'Host not found')
+  if (String(host.enrolment_state ?? 'active') === 'revoked')
+    throw new HttpError(409, 'Cannot queue commands for a revoked host')
+
+  if (!REMOTE_COMMAND_KINDS.includes(input.kind))
+    throw new HttpError(422, `Command kind must be one of: ${REMOTE_COMMAND_KINDS.join(', ')}`)
+
+  const payload = input.payload && typeof input.payload === 'object' ? { ...input.payload } : {}
+  if (input.kind === 'scan_now') {
+    const paths = Array.isArray(payload.paths)
+      ? payload.paths.map(p => String(p).trim()).filter(Boolean)
+      : typeof payload.path === 'string' && payload.path.trim()
+        ? [payload.path.trim()]
+        : []
+    if (paths.length === 0)
+      throw new HttpError(422, 'scan_now requires payload.path or payload.paths')
+    payload.paths = paths
+  }
+
+  const cmd = HostCommand.create({
+    hostId,
+    kind: input.kind,
+    payload: JSON.stringify(payload),
+    status: 'pending',
+    issuedBy: actor,
+    reason: input.reason?.trim() || null,
+    overrideSignature: false,
+  })
+
+  recordAudit({
+    actor,
+    action: `host.command.${input.kind}`,
+    targetType: 'host',
+    targetId: hostId,
+    reason: input.reason?.trim() || null,
+    metadata: { commandId: Number(cmd.id), kind: input.kind, payload },
+  })
+
+  return {
+    id: Number(cmd.id),
+    hostId,
+    kind: input.kind,
+    payload,
+    status: 'pending' as const,
+    issuedBy: actor,
+    reason: input.reason?.trim() || null,
+    createdAt: new Date().toISOString(),
+  }
+}
+
+/** Return recent host command history with parsed payload and execution results (#60). */
+export function listHostCommands(hostId: number, limit = 30) {
+  const host = db.selectFrom('hosts').select(['id']).where('id', '=', hostId).first()
+  if (!host)
+    throw new HttpError(404, 'Host not found')
+
+  const bounded = Math.max(1, Math.min(200, Math.trunc(limit)))
+  const rows = db.selectFrom('host_commands')
+    .selectAll()
+    .where('host_id', '=', hostId)
+    .orderBy('id', 'desc')
+    .limit(bounded)
+    .get() as Array<Record<string, unknown>>
+
+  return rows.map(r => ({
+    id: Number(r.id),
+    hostId: Number(r.host_id),
+    kind: String(r.kind),
+    status: String(r.status),
+    payload: parseJsonSafe<Record<string, unknown> | null>(r.payload, null),
+    result: parseJsonSafe<Record<string, unknown> | null>(r.result, null),
+    issuedBy: r.issued_by ? String(r.issued_by) : null,
+    reason: r.reason ? String(r.reason) : null,
+    deliveredAt: r.delivered_at ? String(r.delivered_at) : null,
+    completedAt: r.completed_at ? String(r.completed_at) : null,
+    createdAt: r.created_at ? String(r.created_at) : null,
+  }))
 }
 
 /** List CVE exposures across the fleet, strictly KEV first, then CVSS desc (P10.09). */
