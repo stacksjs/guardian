@@ -1,0 +1,12 @@
+{
+  "name": "@guardian/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false"
+  }
+}

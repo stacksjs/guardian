@@ -18,6 +18,21 @@
         "bun-plugin-stx": "0.2.913",
       },
     },
+    "packages/cli": {
+      "name": "@guardian/cli",
+      "version": "0.1.0",
+      "bin": {
+        "guardian": "./bin/guardian.ts",
+      },
+      "dependencies": {
+        "@guardian/core": "workspace:*",
+        "@stacksjs/clapp": "^0.2.16",
+      },
+    },
+    "packages/core": {
+      "name": "@guardian/core",
+      "version": "0.1.0",
+    },
     "storage/framework": {
       "name": "stacks-framework",
       "version": "0.75.624",
@@ -47,6 +62,10 @@
     "@dtsx/bun": ["@dtsx/bun@0.11.55", "", { "dependencies": { "@dtsx/dtsx": "0.11.55" } }, "sha512-5oBjwPM+YxGF8LiREkeg/Fv46AUTtKA+QT3Qtg5URvQ0vCQbrI0s5H1eir7SdNx+fZZDLH3xYYqKvZ0itI11Aw=="],
 
     "@dtsx/dtsx": ["@dtsx/dtsx@0.11.55", "", { "peerDependencies": { "prettier": "^3.10.1" }, "optionalPeers": ["prettier"], "bin": { "dtsx": "./dist/bin/cli.js" } }, "sha512-MsDmaQ7jZscE2vzsoWf6jtsHuLukeJUWAoFlPbN/T9f7ni2qxUy1iN195uuOoKv0CvAGlf34eRMJgmjLOiidyg=="],
+
+    "@guardian/cli": ["@guardian/cli@workspace:packages/cli"],
+
+    "@guardian/core": ["@guardian/core@workspace:packages/core"],
 
     "@iconify-json/f7": ["@iconify-json/f7@1.2.2", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-7+RhvnncD+LRu0smuHOun4emOUu48XUGG6G0tYYbrXS7n4Io2xntx6nxa09/iI41t9hnH2oHHU3Dg7Ee60Ovow=="],
 

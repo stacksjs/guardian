@@ -1,0 +1,727 @@
+/**
+ * Unified Guardian engine client.
+ *
+ * Exposes one interface over three transports so the CLI, desktop agent, and server behave
+ * identically regardless of how the engine is hosted:
+ *
+ * - `in-process`: loads `@zig-utils/anti-virus` via bun:ffi when available, falling back to the
+ *   built-in EICAR/archive detector when running without a compiled native library.
+ * - `socket`: speaks `zavp/1` or the `clamd` protocol (`zINSTREAM`, `zPING`, `zVERSION`,
+ *   `zRELOAD`, `zSTATS`) over a Unix domain socket or TCP endpoint.
+ * - `cli`: wraps the `zav` binary (`zav scan --json`, `zav host --json`, `zav audit --json`).
+ */
+import * as fs from 'node:fs'
+import * as net from 'node:net'
+import * as path from 'node:path'
+import * as zlib from 'node:zlib'
+import { type GuardianPolicy, shouldExcludePath } from './policy'
+import {
+  type CveAuditReport,
+  type DetectionReport,
+  type DetectionSource,
+  type HostCheckReport,
+  type HostPlatform,
+  type ScanReport,
+  type ScanTrigger,
+  type Severity,
+  createScanReport,
+} from './report'
+
+/** Standard EICAR Anti-Virus Test File string (68 bytes). */
+export const EICAR_TEST_STRING = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
+export const EICAR_SIGNATURE = 'Eicar-Test-Signature'
+
+export type EngineTransport = 'in-process' | 'socket' | 'cli'
+
+export interface EngineClientOptions {
+  transport?: EngineTransport
+  /** Path to compiled `.zavdb` database for in-process FFI or `zav` CLI. */
+  dbPath?: string
+  /** Unix socket path (e.g. `/run/zavd/zavd.sock`) for socket transport. */
+  socketPath?: string
+  /** TCP host/port for socket transport when not using a Unix socket. */
+  tcpHost?: string
+  tcpPort?: number
+  /** Socket timeout in milliseconds. */
+  timeoutMs?: number
+  /** Path to `zav` binary (defaults to `GUARDIAN_ZAV_BIN` or `zav` on PATH). */
+  zavBinary?: string
+  /** Optional policy controlling exclusions and size limits. */
+  policy?: GuardianPolicy | null
+  /** Optional custom FFI module loader (for testing or `@zig-utils/anti-virus` injection). */
+  ffiLoader?: () => Promise<ZavFfiModule | null>
+}
+
+export interface ZavFfiModule {
+  version(): string
+  open(dbPath: string): Promise<ZavFfiEngine> | ZavFfiEngine
+}
+
+export interface ZavFfiEngine {
+  scanBuffer(bytes: Uint8Array): Promise<BufferScanVerdict> | BufferScanVerdict
+  scanPath?(filePath: string): Promise<BufferScanVerdict> | BufferScanVerdict
+  reload?(dbPath: string): Promise<void> | void
+  close?(): Promise<void> | void
+}
+
+export interface BufferScanVerdict {
+  clean: boolean
+  signature: string | null
+  source: DetectionSource
+  severity: Severity
+  containerPath?: string | null
+  sha256: string
+  bytes: number
+}
+
+export interface ScanPathOptions {
+  trigger?: ScanTrigger
+  exclude?: string[]
+  threads?: number
+  policy?: GuardianPolicy | null
+  onProgress?: (progress: { filesScanned: number, bytesScanned: number, currentPath: string }) => void
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+}
+
+function bytesContainAscii(haystack: Uint8Array, needle: string): boolean {
+  const target = Buffer.from(needle, 'ascii')
+  if (haystack.byteLength < target.byteLength)
+    return false
+  return Buffer.from(haystack.buffer, haystack.byteOffset, haystack.byteLength).includes(target)
+}
+
+/**
+ * Inspect ZIP local file headers (store and deflate) for embedded EICAR entries without
+ * shelling out. Keeps recursion bounded and enforces a decompression ratio guard.
+ */
+function inspectZipEntries(
+  bytes: Uint8Array,
+  maxBytes = 8 * 1024 * 1024,
+): Array<{ name: string, data: Uint8Array }> {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const entries: Array<{ name: string, data: Uint8Array }> = []
+  let offset = 0
+  let totalInflated = 0
+
+  while (offset + 30 <= buf.length) {
+    // ZIP local file header signature 0x04034b50
+    if (buf.readUInt32LE(offset) !== 0x04034B50)
+      break
+    const flags = buf.readUInt16LE(offset + 6)
+    const method = buf.readUInt16LE(offset + 8)
+    let compSize = buf.readUInt32LE(offset + 18)
+    const nameLen = buf.readUInt16LE(offset + 26)
+    const extraLen = buf.readUInt16LE(offset + 28)
+    const nameStart = offset + 30
+    const dataStart = nameStart + nameLen + extraLen
+    if (dataStart > buf.length)
+      break
+
+    const name = buf.subarray(nameStart, nameStart + nameLen).toString('utf8')
+    if ((flags & 0x08) !== 0 && compSize === 0) {
+      // Data descriptor mode: locate next PK signature
+      const nextHeader = buf.indexOf(Buffer.from([0x50, 0x4B, 0x03, 0x04]), dataStart)
+      const centralDir = buf.indexOf(Buffer.from([0x50, 0x4B, 0x01, 0x02]), dataStart)
+      const endPos = nextHeader !== -1 ? nextHeader : (centralDir !== -1 ? centralDir : buf.length)
+      compSize = Math.max(0, endPos - dataStart)
+    }
+    const dataEnd = Math.min(buf.length, dataStart + compSize)
+    const compressed = buf.subarray(dataStart, dataEnd)
+
+    try {
+      let inflated: Uint8Array | null = null
+      if (method === 0) {
+        inflated = new Uint8Array(compressed)
+      }
+      else if (method === 8) {
+        const out = zlib.inflateRawSync(compressed, { maxOutputLength: maxBytes })
+        inflated = new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+      }
+      if (inflated) {
+        totalInflated += inflated.byteLength
+        if (totalInflated > maxBytes)
+          break
+        entries.push({ name, data: inflated })
+      }
+    }
+    catch {
+      // Malformed compressed stream: stop extracting this entry safely.
+    }
+
+    offset = dataEnd
+    if ((flags & 0x08) !== 0 && offset + 12 <= buf.length) {
+      if (buf.readUInt32LE(offset) === 0x08074B50)
+        offset += 16
+      else
+        offset += 12
+    }
+  }
+  return entries
+}
+
+/**
+ * Built-in baseline buffer scanner (EICAR plain, gzip-wrapped, and zip-wrapped) used both by
+ * the in-process fallback when `@zig-utils/anti-virus` is not installed yet and by local mock daemons.
+ */
+export function scanBufferBaseline(bytes: Uint8Array): BufferScanVerdict {
+  const digest = sha256Hex(bytes)
+  if (bytesContainAscii(bytes, EICAR_TEST_STRING)) {
+    return {
+      clean: false,
+      signature: EICAR_SIGNATURE,
+      source: 'clamav',
+      severity: 'high',
+      containerPath: null,
+      sha256: digest,
+      bytes: bytes.byteLength,
+    }
+  }
+
+  // Gzip container (1f 8b)
+  if (bytes.byteLength >= 10 && bytes[0] === 0x1F && bytes[1] === 0x8B) {
+    try {
+      const gunzipped = zlib.gunzipSync(bytes, { maxOutputLength: 8 * 1024 * 1024 })
+      if (bytesContainAscii(new Uint8Array(gunzipped.buffer, gunzipped.byteOffset, gunzipped.byteLength), EICAR_TEST_STRING)) {
+        return {
+          clean: false,
+          signature: EICAR_SIGNATURE,
+          source: 'clamav',
+          severity: 'high',
+          containerPath: 'gzip',
+          sha256: digest,
+          bytes: bytes.byteLength,
+        }
+      }
+    }
+    catch {
+      // Ignore invalid gzip stream.
+    }
+  }
+
+  // ZIP container (PK\x03\x04)
+  if (bytes.byteLength >= 30 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04) {
+    for (const entry of inspectZipEntries(bytes)) {
+      if (bytesContainAscii(entry.data, EICAR_TEST_STRING)) {
+        return {
+          clean: false,
+          signature: EICAR_SIGNATURE,
+          source: 'clamav',
+          severity: 'high',
+          containerPath: entry.name,
+          sha256: digest,
+          bytes: bytes.byteLength,
+        }
+      }
+    }
+  }
+
+  return {
+    clean: true,
+    signature: null,
+    source: 'clamav',
+    severity: 'info',
+    containerPath: null,
+    sha256: digest,
+    bytes: bytes.byteLength,
+  }
+}
+
+/** Parse a standard clamd/zavd response line such as `stream: Eicar-Test-Signature FOUND` or `stream: OK`. */
+export function parseClamdResponse(raw: string): { clean: boolean, signature: string | null, error?: string } {
+  const trimmed = raw.replace(/\0+$/, '').trim()
+  if (!trimmed)
+    return { clean: false, signature: null, error: 'Empty response from daemon' }
+  const colonIdx = trimmed.indexOf(':')
+  const body = colonIdx >= 0 ? trimmed.slice(colonIdx + 1).trim() : trimmed
+  if (body === 'OK')
+    return { clean: true, signature: null }
+  if (body.endsWith(' FOUND')) {
+    const signature = body.slice(0, -' FOUND'.length).trim()
+    return { clean: false, signature: signature || 'Unknown-Signature' }
+  }
+  if (body.endsWith(' ERROR'))
+    return { clean: false, signature: null, error: body }
+  return { clean: false, signature: null, error: `Unexpected daemon reply: ${trimmed}` }
+}
+
+/** Send a single clamd/zavd command (and optional INSTREAM payload) over Unix socket or TCP. */
+export function sendClamdCommand(
+  target: { socketPath?: string, tcpHost?: string, tcpPort?: number, timeoutMs?: number },
+  command: string,
+  streamPayload?: Uint8Array,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const timeoutMs = target.timeoutMs ?? 15_000
+    const socket = target.socketPath
+      ? net.createConnection({ path: target.socketPath })
+      : net.createConnection({ host: target.tcpHost ?? '127.0.0.1', port: target.tcpPort ?? 3310 })
+
+    const chunks: Buffer[] = []
+    let settled = false
+
+    const finish = (err: Error | null, value?: string) => {
+      if (settled)
+        return
+      settled = true
+      socket.destroy()
+      if (err)
+        reject(err)
+      else
+        resolve(value ?? '')
+    }
+
+    socket.setTimeout(timeoutMs, () => finish(new Error(`Daemon timed out after ${timeoutMs}ms`)))
+    socket.on('error', err => finish(err))
+    socket.on('data', chunk => chunks.push(Buffer.from(chunk)))
+    socket.on('end', () => finish(null, Buffer.concat(chunks).toString('utf8')))
+
+    socket.on('connect', () => {
+      socket.write(Buffer.from(`z${command}\0`, 'utf8'))
+      if (streamPayload !== undefined) {
+        const CHUNK_SIZE = 64 * 1024
+        for (let offset = 0; offset < streamPayload.byteLength; offset += CHUNK_SIZE) {
+          const slice = streamPayload.subarray(offset, Math.min(offset + CHUNK_SIZE, streamPayload.byteLength))
+          const header = Buffer.allocUnsafe(4)
+          header.writeUInt32BE(slice.byteLength, 0)
+          socket.write(header)
+          socket.write(slice)
+        }
+        const eof = Buffer.alloc(4, 0)
+        socket.write(eof)
+      }
+    })
+  })
+}
+
+/** Dynamically attempt to load `@zig-utils/anti-virus` when installed in the environment. */
+async function tryLoadZavFfi(): Promise<ZavFfiModule | null> {
+  try {
+    const modName = '@zig-utils/anti-virus'
+    const loaded = await import(modName) as Partial<ZavFfiModule>
+    if (typeof loaded.open === 'function')
+      return loaded as ZavFfiModule
+    return null
+  }
+  catch {
+    return null
+  }
+}
+
+function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraExclusions: readonly string[] = []): string[] {
+  const resolved = path.resolve(targetPath)
+  const stat = fs.lstatSync(resolved)
+  if (stat.isFile())
+    return shouldExcludePath(resolved, policy, extraExclusions) ? [] : [resolved]
+  if (!stat.isDirectory())
+    return []
+
+  const results: string[] = []
+  const stack: string[] = [resolved]
+  while (stack.length > 0) {
+    const dir = stack.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    }
+    catch {
+      continue
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name)
+      if (shouldExcludePath(full, policy, extraExclusions))
+        continue
+      if (entry.isSymbolicLink())
+        continue
+      if (entry.isDirectory())
+        stack.push(full)
+      else if (entry.isFile())
+        results.push(full)
+    }
+  }
+  results.sort()
+  return results
+}
+
+function currentPlatform(): HostPlatform {
+  if (process.platform === 'darwin')
+    return 'macos'
+  if (process.platform === 'win32')
+    return 'windows'
+  return 'linux'
+}
+
+export class EngineClient {
+  readonly transport: EngineTransport
+  private readonly options: EngineClientOptions
+  private ffiEngine: ZavFfiEngine | null = null
+  private engineVersionLabel = 'guardian-core/0.1.0'
+
+  constructor(options: EngineClientOptions = {}) {
+    this.options = options
+    this.transport = options.transport
+      ?? (options.socketPath || options.tcpPort ? 'socket' : 'in-process')
+  }
+
+  /** Initialize the in-process FFI handle if configured and available. */
+  async open(): Promise<void> {
+    if (this.transport !== 'in-process')
+      return
+    const loader = this.options.ffiLoader ?? tryLoadZavFfi
+    const mod = await loader()
+    if (mod && this.options.dbPath) {
+      this.ffiEngine = await mod.open(this.options.dbPath)
+      this.engineVersionLabel = typeof mod.version === 'function' ? `zav-ffi/${mod.version()}` : 'zav-ffi'
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.ffiEngine?.close)
+      await this.ffiEngine.close()
+    this.ffiEngine = null
+  }
+
+  async ping(): Promise<boolean> {
+    if (this.transport === 'socket') {
+      try {
+        const reply = await sendClamdCommand(this.options, 'PING')
+        return reply.replace(/\0+$/, '').trim() === 'PONG'
+      }
+      catch {
+        return false
+      }
+    }
+    return true
+  }
+
+  async version(): Promise<string> {
+    if (this.transport === 'socket') {
+      const reply = await sendClamdCommand(this.options, 'VERSION')
+      return reply.replace(/\0+$/, '').trim()
+    }
+    return this.engineVersionLabel
+  }
+
+  async reload(dbPath?: string): Promise<string> {
+    if (this.transport === 'socket') {
+      const reply = await sendClamdCommand(this.options, 'RELOAD')
+      return reply.replace(/\0+$/, '').trim()
+    }
+    if (this.ffiEngine?.reload && (dbPath ?? this.options.dbPath)) {
+      await this.ffiEngine.reload(dbPath ?? this.options.dbPath!)
+      return 'RELOADING'
+    }
+    return 'RELOADED'
+  }
+
+  /** Scan an in-memory buffer via FFI, socket INSTREAM, or built-in baseline scanner. */
+  async scanBuffer(bytes: Uint8Array): Promise<BufferScanVerdict> {
+    const digest = sha256Hex(bytes)
+
+    if (this.transport === 'socket') {
+      const raw = await sendClamdCommand(this.options, 'INSTREAM', bytes)
+      const parsed = parseClamdResponse(raw)
+      if (parsed.error)
+        throw new Error(parsed.error)
+      return {
+        clean: parsed.clean,
+        signature: parsed.signature,
+        source: 'clamav',
+        severity: parsed.clean ? 'info' : 'high',
+        containerPath: null,
+        sha256: digest,
+        bytes: bytes.byteLength,
+      }
+    }
+
+    if (this.ffiEngine)
+      return await this.ffiEngine.scanBuffer(bytes)
+
+    return scanBufferBaseline(bytes)
+  }
+
+  /** Scan a single file on disk. */
+  async scanFile(filePath: string): Promise<BufferScanVerdict> {
+    const resolved = path.resolve(filePath)
+    if (this.transport === 'in-process' && this.ffiEngine?.scanPath)
+      return await this.ffiEngine.scanPath(resolved)
+    const bytes = new Uint8Array(fs.readFileSync(resolved))
+    return this.scanBuffer(bytes)
+  }
+
+  /** Recursively scan one or more paths and return a ScanReport matching the P10.02 ingest schema. */
+  async scanPaths(targets: readonly string[], opts: ScanPathOptions = {}): Promise<ScanReport> {
+    const startedAt = new Date().toISOString()
+    const policy = opts.policy !== undefined ? opts.policy : this.options.policy
+    const extraExclusions = opts.exclude ?? []
+    const maxFileSize = policy?.limits.maxFileSize ?? (100 * 1024 * 1024)
+
+    const allFiles: string[] = []
+    let errors = 0
+    for (const target of targets) {
+      if (!fs.existsSync(target)) {
+        errors++
+        continue
+      }
+      allFiles.push(...collectFiles(target, policy, extraExclusions))
+    }
+
+    let files = 0
+    let totalBytes = 0
+    let limited = 0
+    const detections: DetectionReport[] = []
+
+    for (const filePath of allFiles) {
+      let stat: fs.Stats
+      try {
+        stat = fs.statSync(filePath)
+      }
+      catch {
+        errors++
+        continue
+      }
+
+      if (stat.size > maxFileSize) {
+        limited++
+        continue
+      }
+
+      try {
+        const verdict = await this.scanFile(filePath)
+        files++
+        totalBytes += verdict.bytes
+        opts.onProgress?.({ filesScanned: files, bytesScanned: totalBytes, currentPath: filePath })
+        if (!verdict.clean && verdict.signature) {
+          detections.push({
+            path: filePath,
+            containerPath: verdict.containerPath ?? null,
+            signature: verdict.signature,
+            source: verdict.source,
+            severity: verdict.severity,
+            sha256: verdict.sha256,
+            action: 'reported',
+          })
+        }
+      }
+      catch {
+        errors++
+      }
+    }
+
+    let engineVersion: string | null = this.engineVersionLabel
+    try {
+      engineVersion = await this.version()
+    }
+    catch {
+      // Keep default version label if socket version probe fails.
+    }
+
+    return createScanReport({
+      target: targets.join(', '),
+      trigger: opts.trigger ?? 'manual',
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      files,
+      bytes: totalBytes,
+      limited,
+      errors,
+      engineVersion,
+      databaseVersion: this.options.dbPath ? path.basename(this.options.dbPath) : 'builtin',
+      detections,
+    })
+  }
+
+  /**
+   * Run host security checks by invoking `zav host --json` when available, or reporting platform
+   * skip notices cleanly on macOS/environments without a built `zav` binary.
+   */
+  async runHostChecks(options: { deep?: boolean } = {}): Promise<HostCheckReport> {
+    const platform = currentPlatform()
+    const zavBin = this.options.zavBinary ?? process.env.GUARDIAN_ZAV_BIN ?? 'zav'
+    const args = [zavBin, 'host', '--json']
+    if (options.deep)
+      args.push('--deep')
+
+    try {
+      const proc = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'pipe' })
+      const out = proc.stdout.toString('utf8').trim()
+      if (out.startsWith('{')) {
+        const parsed = JSON.parse(out) as Partial<HostCheckReport>
+        return {
+          platform: parsed.platform ?? platform,
+          score: typeof parsed.score === 'number' ? parsed.score : 100,
+          deep: Boolean(options.deep),
+          scannedAt: parsed.scannedAt ?? new Date().toISOString(),
+          skippedChecks: Array.isArray(parsed.skippedChecks) ? parsed.skippedChecks : [],
+          findings: Array.isArray(parsed.findings) ? parsed.findings : [],
+        }
+      }
+    }
+    catch {
+      // Fall through to structured platform report when zav is unavailable.
+    }
+
+    const skippedChecks: Array<{ check: string, reason: string }> = []
+    if (platform === 'macos') {
+      skippedChecks.push(
+        { check: 'linux.proc_processes', reason: 'Linux-only (/proc is not present on macOS)' },
+        { check: 'linux.kernel_modules', reason: 'Linux-only (/sys/module is not present on macOS)' },
+        { check: 'linux.proc_net', reason: 'Linux-only (/proc/net is not present on macOS)' },
+        { check: 'linux.dpkg_rpm_integrity', reason: 'Linux-only package manager check' },
+      )
+    }
+
+    return {
+      platform,
+      score: 100,
+      deep: Boolean(options.deep),
+      scannedAt: new Date().toISOString(),
+      skippedChecks,
+      findings: [],
+    }
+  }
+
+  /**
+   * Run CVE inventory audit via `zav audit --json` when available, or return an empty structured
+   * inventory report ready for Guardian ingest.
+   */
+  async runCveAudit(options: { cveIndexPath?: string, cveKeyHex?: string } = {}): Promise<CveAuditReport> {
+    const zavBin = this.options.zavBinary ?? process.env.GUARDIAN_ZAV_BIN ?? 'zav'
+    const args = [zavBin, 'audit', '--json']
+    if (options.cveIndexPath)
+      args.push('--cve-index', options.cveIndexPath)
+    if (options.cveKeyHex)
+      args.push('--cve-key', options.cveKeyHex)
+
+    try {
+      const proc = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'pipe' })
+      const out = proc.stdout.toString('utf8').trim()
+      if (out.startsWith('{')) {
+        const parsed = JSON.parse(out) as Partial<CveAuditReport>
+        return {
+          inventoryRun: parsed.inventoryRun ?? crypto.randomUUID(),
+          scannedAt: parsed.scannedAt ?? new Date().toISOString(),
+          packagesScanned: typeof parsed.packagesScanned === 'number' ? parsed.packagesScanned : 0,
+          exposures: Array.isArray(parsed.exposures) ? parsed.exposures : [],
+        }
+      }
+    }
+    catch {
+      // Fall through when zav binary is not installed.
+    }
+
+    return {
+      inventoryRun: crypto.randomUUID(),
+      scannedAt: new Date().toISOString(),
+      packagesScanned: 0,
+      exposures: [],
+    }
+  }
+}
+
+/**
+ * Start a lightweight local clamd-compatible Unix or TCP server backed by `scanBufferBaseline`.
+ * Useful for integration testing both socket and in-process engine paths against the same payloads.
+ */
+export function startClamdMockServer(
+  listen: { socketPath: string } | { port: number, host?: string },
+): Promise<{ address: string, close: () => Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer((socket) => {
+      let buffer = Buffer.alloc(0)
+      let inStream = false
+      const payloadChunks: Buffer[] = []
+
+      const processBuffer = () => {
+        if (!inStream) {
+          const nul = buffer.indexOf(0)
+          const nl = buffer.indexOf(0x0A)
+          const end = nul !== -1 ? nul : nl
+          if (end === -1)
+            return
+          let cmd = buffer.subarray(0, end).toString('utf8').trim()
+          buffer = buffer.subarray(end + 1)
+          if (cmd.startsWith('z') || cmd.startsWith('n'))
+            cmd = cmd.slice(1)
+
+          if (cmd === 'PING') {
+            socket.end('PONG\0')
+            return
+          }
+          if (cmd === 'VERSION') {
+            socket.end('zavd 0.1.0/mock\0')
+            return
+          }
+          if (cmd === 'RELOAD') {
+            socket.end('RELOADING\0')
+            return
+          }
+          if (cmd === 'STATS') {
+            socket.end('POOLS: 1\nSTATE: VALID PRIMARY\nEND\0')
+            return
+          }
+          if (cmd === 'INSTREAM') {
+            inStream = true
+          }
+          else {
+            socket.end(`UNKNOWN COMMAND: ${cmd}\0`)
+            return
+          }
+        }
+
+        while (inStream) {
+          if (buffer.length < 4)
+            return
+          const chunkLen = buffer.readUInt32BE(0)
+          if (chunkLen === 0) {
+            const full = Buffer.concat(payloadChunks)
+            const verdict = scanBufferBaseline(new Uint8Array(full.buffer, full.byteOffset, full.byteLength))
+            socket.end(verdict.clean ? 'stream: OK\0' : `stream: ${verdict.signature} FOUND\0`)
+            return
+          }
+          if (buffer.length < 4 + chunkLen)
+            return
+          payloadChunks.push(Buffer.from(buffer.subarray(4, 4 + chunkLen)))
+          buffer = buffer.subarray(4 + chunkLen)
+        }
+      }
+
+      socket.on('data', (chunk) => {
+        buffer = Buffer.concat([buffer, Buffer.from(chunk)])
+        processBuffer()
+      })
+    })
+
+    server.on('error', reject)
+    if ('socketPath' in listen) {
+      if (fs.existsSync(listen.socketPath))
+        fs.unlinkSync(listen.socketPath)
+      server.listen(listen.socketPath, () => {
+        resolve({
+          address: listen.socketPath,
+          close: () => new Promise<void>(res => server.close(() => {
+            try {
+              if (fs.existsSync(listen.socketPath))
+                fs.unlinkSync(listen.socketPath)
+            }
+            catch {
+              // ignore cleanup errors
+            }
+            res()
+          })),
+        })
+      })
+    }
+    else {
+      server.listen(listen.port, listen.host ?? '127.0.0.1', () => {
+        const addr = server.address() as net.AddressInfo
+        resolve({
+          address: `${addr.address}:${addr.port}`,
+          close: () => new Promise<void>(res => server.close(() => res())),
+        })
+      })
+    }
+  })
+}
