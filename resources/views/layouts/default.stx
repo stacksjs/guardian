@@ -14,6 +14,7 @@
         <a class="hidden sm:inline-flex nav-link" href="#overview">Overview</a>
         <a class="nav-link" href="#engines">Engines</a>
         <a class="nav-link" href="#development">Roadmap</a>
+        <a class="font-medium nav-link" href="/dashboard">Dashboard</a>
         <a href="https://github.com/stacksjs/guardian" aria-label="View Guardian on GitHub" class="hidden sm:inline-flex items-center justify-center h-11 w-11 rounded-md source-link"><i aria-hidden="true" class="h-5 w-5 i-hugeicons-github"></i></a>
       </nav>
     </header>

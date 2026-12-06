@@ -1,0 +1,169 @@
+@extends('dashboard')
+@section('content')
+<script server>
+import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
+
+const pageTitle = 'Vulnerabilities'
+const navKey = 'vulnerabilities'
+const cveData = listCveExposures()
+const hosts = listHosts()
+</script>
+<script client>
+const selectedHostId = state('')
+const message = state('')
+const errorMsg = state('')
+const busy = state(false)
+
+async function proposePatches(): Promise<void> {
+  if (!selectedHostId()) return
+  busy.set(true)
+  errorMsg.set('')
+  message.set('')
+  try {
+    const res = await fetch('/api/operator/cves/propose-patches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hostId: Number(selectedHostId()) }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
+    message.set(`Prepared ${(data.patches || []).length} virtual-patch proposal(s) in detection mode.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to propose virtual patches.')
+  }
+  finally {
+    busy.set(false)
+  }
+}
+
+async function approvePatch(id: number): Promise<void> {
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/virtual-patches/${id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Operator approved detection-mode rollout from Vulnerabilities view' }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Approve failed (${res.status})`)
+    message.set(`Rolled out virtual patch #${id} (policy ${data.policyName}, version ${data.policyVersion}).`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to roll out virtual patch.')
+  }
+}
+
+async function rollbackPatch(id: number): Promise<void> {
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/virtual-patches/${id}/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Operator rolled back virtual patch after package upgrade' }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Rollback failed (${res.status})`)
+    message.set(`Rolled back virtual patch #${id}.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to roll back virtual patch.')
+  }
+}
+</script>
+
+<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+  <div>
+    <h1 class="font-semibold text-2xl tracking-tight">CVE exposure</h1>
+    <p class="mt-1 text-sm gd-muted">Ordered with CISA KEV vulnerabilities first, then by CVSS score. Virtual patches always start in detection mode and require operator approval.</p>
+  </div>
+  <div class="flex gap-2 items-center">
+    <select class="max-w-48 gd-input" :value="selectedHostId()" @change="selectedHostId.set($event.target.value)" aria-label="Select host for virtual patch proposals">
+      <option value="">Select host...</option>
+      @foreach(hosts as host)
+        <option value="{{ host.id }}">{{ host.name }}</option>
+      @endforeach
+    </select>
+    <button type="button" class="gd-btn gd-btn-primary" @click="proposePatches()" :disabled="busy() || !selectedHostId()">Propose virtual patches</button>
+  </div>
+</div>
+
+<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
+<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+
+<section class="overflow-hidden mb-6 gd-panel">
+  @if(cveData.items.length === 0)
+    <div class="p-8 text-center">
+      <h2 class="font-semibold text-base">No CVE exposures reported</h2>
+      <p class="mt-1 text-sm gd-muted">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</p>
+    </div>
+  @else
+    <div class="overflow-x-auto">
+      <table class="gd-table">
+        <thead>
+          <tr>
+            <th>CVE</th>
+            <th>Package</th>
+            <th>Ecosystem</th>
+            <th>Installed</th>
+            <th>Fixed in</th>
+            <th>CVSS</th>
+            <th>Hosts</th>
+            <th>KEV due</th>
+          </tr>
+        </thead>
+        <tbody>
+          @foreach(cveData.items as cve)
+            <tr>
+              <td class="font-mono font-semibold text-xs">
+                <span>{{ cve.cveId }}</span>
+                @if(cve.kev)
+                  <span class="ml-1.5 gd-badge gd-badge-critical">KEV</span>
+                @endif
+              </td>
+              <td class="font-medium text-sm">{{ cve.package }}</td>
+              <td class="text-xs gd-muted">{{ cve.ecosystem }}</td>
+              <td class="font-mono text-xs">{{ cve.installedVersions.join(', ') }}</td>
+              <td class="font-mono text-xs">{{ cve.fixedVersion || 'none' }}</td>
+              <td class="font-semibold text-xs">{{ cve.cvss === null ? 'n/a' : cve.cvss.toFixed(1) }}</td>
+              <td class="text-xs">{{ cve.hostsAffected }}</td>
+              <td class="font-mono text-xs gd-muted">{{ cve.kevDueDate || 'n/a' }}</td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+  @endif
+</section>
+
+<section class="p-5 gd-panel">
+  <h2 class="mb-3 font-semibold text-base">Virtual-patch proposals</h2>
+  @if(cveData.virtualPatches.length === 0)
+    <p class="text-sm gd-muted">No virtual patches proposed yet. Select a web-facing host above to generate proposals from its KEV and critical exposures.</p>
+  @else
+    <div class="space-y-3">
+      @foreach(cveData.virtualPatches as vp)
+        <div class="p-4 border rounded-lg gd-border">
+          <div class="flex flex-wrap gap-2 items-center justify-between">
+            <div>
+              <span class="font-mono font-semibold text-xs">{{ vp.cveId }}</span>
+              <span class="ml-2 font-medium text-sm">{{ vp.packageName }} on {{ vp.site }}</span>
+              <span class="gd-badge ml-2 {{ vp.status === 'rolled_out' ? 'gd-badge-ok' : (vp.status === 'rolled_back' ? 'gd-badge-neutral' : 'gd-badge-warn') }}">{{ vp.status }}</span>
+              <span class="ml-1 gd-badge gd-badge-neutral">{{ vp.mode }}</span>
+            </div>
+            <div class="flex gap-2 items-center">
+              @if(vp.status === 'proposed' || vp.status === 'rolled_back')
+                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="approvePatch({{ vp.id }})">Approve and roll out</button>
+              @endif
+              @if(vp.status === 'rolled_out')
+                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackPatch({{ vp.id }})">Roll back</button>
+              @endif
+            </div>
+          </div>
+          <pre class="overflow-x-auto mt-3 p-3 font-mono text-xs rounded gd-surface">{{ vp.secRule }}</pre>
+        </div>
+      @endforeach
+    </div>
+  @endif
+</section>
+@endsection

@@ -1,0 +1,183 @@
+<script server>
+interface InheritedContext {
+  navKey?: string
+}
+
+const activeNav = typeof navKey !== 'undefined' ? navKey : 'overview'
+const navItems = [
+  { key: 'overview', label: 'Overview', href: '/dashboard', icon: 'i-hugeicons-dashboard-square-01' },
+  { key: 'detections', label: 'Detections', href: '/dashboard/detections', icon: 'i-hugeicons-alert-02' },
+  { key: 'quarantine', label: 'Quarantine', href: '/dashboard/quarantine', icon: 'i-hugeicons-shield-01' },
+  { key: 'hosts', label: 'Hosts', href: '/dashboard/hosts', icon: 'i-hugeicons-server-stack-01' },
+  { key: 'vulnerabilities', label: 'Vulnerabilities', href: '/dashboard/vulnerabilities', icon: 'i-hugeicons-bug-01' },
+  { key: 'waf', label: 'Web firewall', href: '/dashboard/waf', icon: 'i-hugeicons-globe-02' },
+  { key: 'incidents', label: 'Incidents', href: '/dashboard/incidents', icon: 'i-hugeicons-hierarchy-square-02' },
+  { key: 'feeds', label: 'Feeds', href: '/dashboard/feeds', icon: 'i-hugeicons-download-04' },
+  { key: 'policies', label: 'Policies', href: '/dashboard/policies', icon: 'i-hugeicons-file-security' },
+  { key: 'settings', label: 'Settings', href: '/dashboard/settings', icon: 'i-hugeicons-settings-01' },
+]
+</script>
+<script client>
+const mobileNavOpen = state(false)
+const colorMode = useColorMode()
+
+function toggleTheme(): void {
+  colorMode.toggle()
+}
+</script>
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    @include('head')
+  </head>
+  <body class="min-h-[100dvh] antialiased gd-body">
+    <a href="#dashboard-main" class="sr-only focus:not-sr-only gd-skip">Skip to content</a>
+    <div class="flex flex-col lg:flex-row min-h-[100dvh]">
+      <header class="flex lg:hidden items-center justify-between px-4 h-16 border-b gd-border gd-surface">
+        <a href="/dashboard" class="flex gap-2.5 items-center font-semibold tracking-tight">
+          <span aria-hidden="true" class="inline-flex items-center justify-center h-8 w-8 rounded-lg gd-brand-mark">
+            <i class="h-4 w-4 i-hugeicons-security-check"></i>
+          </span>
+          <span>Guardian</span>
+        </a>
+        <div class="flex gap-2 items-center">
+          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Toggle color theme">
+            <i aria-hidden="true" class="h-4 w-4 i-hugeicons-moon-02"></i>
+          </button>
+          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="mobileNavOpen.set(!mobileNavOpen())" aria-label="Toggle navigation menu">
+            <i aria-hidden="true" class="h-5 w-5 i-hugeicons-menu-01"></i>
+          </button>
+        </div>
+      </header>
+
+      <aside class="lg:flex lg:flex-col lg:shrink-0 lg:w-60 border-b lg:border-b-0 lg:border-r gd-border gd-surface" :class="mobileNavOpen() ? 'block' : 'hidden lg:flex'">
+        <div class="hidden lg:flex items-center justify-between px-5 h-16 border-b gd-border">
+          <a href="/dashboard" class="flex gap-2.5 items-center font-semibold text-base tracking-tight">
+            <span aria-hidden="true" class="inline-flex items-center justify-center h-8 w-8 rounded-lg gd-brand-mark">
+              <i class="h-4 w-4 i-hugeicons-security-check"></i>
+            </span>
+            <span>Guardian</span>
+          </a>
+          <button type="button" class="inline-flex items-center justify-center h-8 w-8 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Toggle color theme" title="Toggle theme">
+            <i aria-hidden="true" class="h-4 w-4 i-hugeicons-moon-02"></i>
+          </button>
+        </div>
+        <nav aria-label="Guardian navigation" class="flex-1 p-3 space-y-1">
+          @foreach(navItems as item)
+            <a href="{{ item.href }}" class="flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium gd-nav-item {{ activeNav === item.key ? 'gd-nav-active' : '' }}">
+              <i aria-hidden="true" class="h-4 w-4 shrink-0 {{ item.icon }}"></i>
+              <span>{{ item.label }}</span>
+            </a>
+          @endforeach
+        </nav>
+        <div class="flex items-center justify-between p-4 text-xs border-t gd-border gd-muted">
+          <span>Operator console</span>
+          <a href="/" class="gd-link">Home</a>
+        </div>
+      </aside>
+
+      <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0">
+        <div class="mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 max-w-7xl">
+          @yield('content')
+        </div>
+      </main>
+    </div>
+    @stack('scripts')
+  </body>
+</html>
+
+<style>
+  :root {
+    color-scheme: light dark;
+    --canvas: #fdfdfc;
+    --surface: #f5f7f4;
+    --surface-raised: #ffffff;
+    --text: #1c221e;
+    --muted: #5d6760;
+    --border: #e1e6df;
+    --accent: #2f5c3e;
+    --accent-soft: #e7f0e9;
+    --button: #203a29;
+    --button-text: #f8faf7;
+    --danger: #b42318;
+    --danger-soft: #fef3f2;
+    --warn: #a15c07;
+    --warn-soft: #fffaeb;
+    --ok: #1d6f42;
+    --ok-soft: #ecfdf3;
+  }
+  .dark, html.dark {
+    --canvas: #141916;
+    --surface: #1b221e;
+    --surface-raised: #212a24;
+    --text: #e9eee7;
+    --muted: #9ea9a0;
+    --border: #303a32;
+    --accent: #9ec09a;
+    --accent-soft: #263728;
+    --button: #d9e7d4;
+    --button-text: #18261b;
+    --danger: #f97066;
+    --danger-soft: #3a1d1c;
+    --warn: #f7b731;
+    --warn-soft: #352a14;
+    --ok: #5dd39e;
+    --ok-soft: #1a3326;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) {
+      --canvas: #141916;
+      --surface: #1b221e;
+      --surface-raised: #212a24;
+      --text: #e9eee7;
+      --muted: #9ea9a0;
+      --border: #303a32;
+      --accent: #9ec09a;
+      --accent-soft: #263728;
+      --button: #d9e7d4;
+      --button-text: #18261b;
+      --danger: #f97066;
+      --danger-soft: #3a1d1c;
+      --warn: #f7b731;
+      --warn-soft: #352a14;
+      --ok: #5dd39e;
+      --ok-soft: #1a3326;
+    }
+  }
+  .gd-body { margin: 0; background: var(--canvas); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif; }
+  .gd-surface { background: var(--surface); }
+  .gd-panel { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 10px; }
+  .gd-border { border-color: var(--border); }
+  .gd-muted { color: var(--muted); }
+  .gd-brand-mark { background: var(--accent-soft); color: var(--accent); }
+  .gd-nav-item { color: var(--muted); transition: background 140ms ease, color 140ms ease; }
+  .gd-nav-item:hover { background: var(--accent-soft); color: var(--text); }
+  .gd-nav-active { background: var(--accent-soft); color: var(--accent); }
+  .gd-icon-btn { border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); cursor: pointer; }
+  .gd-icon-btn:hover { background: var(--accent-soft); }
+  .gd-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border-radius: 8px; font-size: 0.875rem; font-weight: 500; cursor: pointer; white-space: nowrap; transition: opacity 140ms ease, transform 120ms ease; }
+  .gd-btn:active { transform: translateY(1px); }
+  .gd-btn-primary { background: var(--button); color: var(--button-text); border: 1px solid var(--button); }
+  .gd-btn-primary:hover { opacity: 0.88; }
+  .gd-btn-secondary { background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); }
+  .gd-btn-secondary:hover { background: var(--surface); }
+  .gd-btn-danger { background: var(--danger); color: #ffffff; border: 1px solid var(--danger); }
+  .gd-btn-danger:hover { opacity: 0.9; }
+  .gd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .gd-input { width: 100%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--canvas); color: var(--text); font-size: 0.875rem; }
+  .gd-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .gd-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
+  .gd-badge-critical, .gd-badge-danger { background: var(--danger-soft); color: var(--danger); }
+  .gd-badge-high, .gd-badge-warn, .gd-badge-stale { background: var(--warn-soft); color: var(--warn); }
+  .gd-badge-ok, .gd-badge-healthy { background: var(--ok-soft); color: var(--ok); }
+  .gd-badge-neutral { background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
+  .gd-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  .gd-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+  .gd-table th { text-align: left; padding: 10px 12px; font-weight: 600; font-size: 0.75rem; color: var(--muted); border-bottom: 1px solid var(--border); }
+  .gd-table td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .gd-skip:focus { position: fixed; left: 16px; top: 16px; z-index: 20; padding: 10px 16px; background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
+  @media (prefers-reduced-motion: reduce) {
+    .gd-nav-item, .gd-btn { transition: none; }
+    .gd-btn:active { transform: none; }
+  }
+</style>

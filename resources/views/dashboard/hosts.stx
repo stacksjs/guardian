@@ -1,0 +1,233 @@
+@extends('dashboard')
+@section('content')
+<script server>
+import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
+
+const pageTitle = 'Hosts'
+const navKey = 'hosts'
+const hosts = listHosts()
+const hostDetails = hosts.map(h => getHostDetail(h.id)).filter(Boolean)
+const defaultHostId = (hosts.find(h => h.score < 100) ?? hosts[0])?.id ?? 0
+</script>
+<script client>
+const mintedToken = state('')
+const tokenLabel = state('')
+const selectedHostId = state<number>(0)
+const suppressFindingId = state<number | null>(null)
+const suppressReason = state('')
+const suppressExpires = state('')
+const message = state('')
+const errorMsg = state('')
+
+async function mintToken(): Promise<void> {
+  errorMsg.set('')
+  try {
+    const res = await fetch('/api/hosts/enrolment-tokens', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: tokenLabel() || 'dashboard-token', ttlHours: 24 }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
+    mintedToken.set(data.token)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to mint enrolment token.')
+  }
+}
+
+function selectHost(id: number): void {
+  errorMsg.set('')
+  selectedHostId.set(id)
+}
+
+async function submitSuppression(): Promise<void> {
+  const fid = suppressFindingId()
+  if (!fid) return
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/findings/${fid}/suppress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reason: suppressReason(),
+        expiresAt: suppressExpires() || null,
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
+    message.set('Finding suppressed and policy sync queued for host.')
+    suppressFindingId.set(null)
+    suppressReason.set('')
+    suppressExpires.set('')
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Suppression failed.')
+  }
+}
+
+async function revokeHost(id: number): Promise<void> {
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/hosts/${id}/revoke`, { method: 'POST' })
+    if (!res.ok) throw new Error(`Revoke failed (${res.status})`)
+    message.set(`Revoked credential for host #${id}.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Revoke failed.')
+  }
+}
+</script>
+
+<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+  <div>
+    <h1 class="font-semibold text-2xl tracking-tight">Hosts and findings</h1>
+    <p class="mt-1 text-sm gd-muted">Enrolled servers and desktops, liveness state, categorized host findings, and explainable risk scores.</p>
+  </div>
+  <div class="flex gap-2 items-center">
+    <input type="text" class="max-w-44 gd-input" placeholder="Token label" :value="tokenLabel()" @input="tokenLabel.set($event.target.value)" aria-label="Enrolment token label">
+    <button type="button" class="gd-btn gd-btn-primary" @click="mintToken()">Mint enrolment token</button>
+  </div>
+</div>
+
+<div role="status" :if="mintedToken()" class="mb-6 p-4 gd-panel">
+  <div class="font-semibold text-xs">Single-use enrolment token (shown once)</div>
+  <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="mintedToken()"></code>
+</div>
+<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
+<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+
+<section class="overflow-hidden mb-6 gd-panel">
+  @if(hosts.length === 0)
+    <div class="p-8 text-center">
+      <h2 class="font-semibold text-base">No hosts enrolled</h2>
+      <p class="mt-1 text-sm gd-muted">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; &lt;token&gt;</code>.</p>
+    </div>
+  @else
+    <div class="overflow-x-auto">
+      <table class="gd-table">
+        <thead>
+          <tr>
+            <th>Host</th>
+            <th>Platform</th>
+            <th>Role</th>
+            <th>Protection</th>
+            <th>Last seen</th>
+            <th>Open findings</th>
+            <th>Score</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @foreach(hosts as host)
+            <tr>
+              <td>
+                <button type="button" class="font-medium text-left gd-link" @click="selectHost({{ host.id }})">{{ host.name }}</button>
+                <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || '0.1.0' }} / db {{ host.databaseVersion || 'n/a' }}</div>
+              </td>
+              <td class="text-xs">{{ host.platform }}</td>
+              <td class="text-xs">{{ host.role }}</td>
+              <td>
+                <span class="gd-badge {{ host.stale ? 'gd-badge-stale' : (host.protection.realtime ? 'gd-badge-ok' : 'gd-badge-warn') }}">
+                  {{ host.stale ? 'Stale' : (host.protection.realtime ? 'Real-time on' : 'Real-time off') }}
+                </span>
+              </td>
+              <td class="text-xs gd-muted">{{ host.lastSeenAt || 'Never' }}</td>
+              <td class="text-xs whitespace-nowrap">
+                C:{{ host.findingsBySeverity.critical }} H:{{ host.findingsBySeverity.high }} M:{{ host.findingsBySeverity.medium }}
+              </td>
+              <td>
+                <span class="gd-badge {{ host.status === 'healthy' ? 'gd-badge-ok' : (host.status === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn') }}">
+                  {{ host.score }}
+                </span>
+              </td>
+              <td class="whitespace-nowrap">
+                <div class="flex gap-1.5 items-center">
+                  <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary" @click="selectHost({{ host.id }})">Inspect</button>
+                  <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})">Revoke</button>
+                </div>
+              </td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+  @endif
+</section>
+
+<section :if="suppressFindingId()" class="mb-6 p-5 gd-panel">
+  <h2 class="font-semibold text-base">Suppress host finding</h2>
+  <p class="mt-1 text-xs gd-muted">Suppressions sync to the host policy and are recorded in the audit trail.</p>
+  <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 mt-4 max-w-2xl">
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="sup-reason">Reason</label>
+      <input id="sup-reason" type="text" class="gd-input" placeholder="Document why this check is accepted" :value="suppressReason()" @input="suppressReason.set($event.target.value)">
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="sup-exp">Optional expiry (ISO 8601)</label>
+      <input id="sup-exp" type="text" class="gd-input" placeholder="2027-01-01T00:00:00Z" :value="suppressExpires()" @input="suppressExpires.set($event.target.value)">
+    </div>
+  </div>
+  <div class="flex gap-2 mt-4">
+    <button type="button" class="gd-btn gd-btn-primary" @click="submitSuppression()">Save suppression</button>
+    <button type="button" class="gd-btn gd-btn-secondary" @click="suppressFindingId.set(null)">Cancel</button>
+  </div>
+</section>
+
+@foreach(hostDetails as detail)
+  <section :if="(selectedHostId() || {{ defaultHostId }}) === {{ detail?.host.id }}" class="p-5 gd-panel">
+    <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
+      <div>
+        <h2 class="font-semibold text-base">Host detail: {{ detail?.host.name }}</h2>
+        <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail?.risk.formula }}</p>
+      </div>
+      <span class="gd-badge {{ detail?.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail?.risk.score }}/100</span>
+    </div>
+
+    @if((detail?.risk.penalties.length ?? 0) > 0)
+      <div class="mb-5">
+        <h3 class="mb-2 font-semibold text-xs gd-muted">Score deductions</h3>
+        <div class="space-y-1.5">
+          @foreach(detail?.risk.penalties ?? [] as pen)
+            <div class="flex items-center justify-between p-2 text-xs rounded gd-surface">
+              <a href="{{ pen.href }}" class="gd-link">{{ pen.label }}</a>
+              <span class="font-mono font-semibold">{{ pen.points }}</span>
+            </div>
+          @endforeach
+        </div>
+      </div>
+    @endif
+
+    <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
+      @foreach(Object.entries(detail?.findingsByCategory ?? {}) as entry)
+        <div class="p-3 border rounded-lg gd-border">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-semibold text-xs uppercase">{{ entry[0] }}</h3>
+            <span class="text-xs gd-muted">{{ entry[1].length }}</span>
+          </div>
+          @if(entry[1].length === 0)
+            <p class="text-xs gd-muted">No findings in this category.</p>
+          @else
+            <div class="space-y-2">
+              @foreach(entry[1] as f)
+                <div class="p-2 text-xs rounded gd-surface">
+                  <div class="flex gap-2 items-center justify-between">
+                    <span class="font-medium">{{ f.title }}</span>
+                    <span class="gd-badge {{ f.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn' }}">{{ f.suppressed ? 'Suppressed' : f.severity }}</span>
+                  </div>
+                  @if(f.remediation)
+                    <p class="mt-1 gd-muted">{{ f.remediation }}</p>
+                  @endif
+                  @if(!f.suppressed)
+                    <button type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})">Suppress finding</button>
+                  @endif
+                </div>
+              @endforeach
+            </div>
+          @endif
+        </div>
+      @endforeach
+    </div>
+  </section>
+@endforeach
+@endsection

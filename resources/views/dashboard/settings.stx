@@ -1,0 +1,118 @@
+@extends('dashboard')
+@section('content')
+<script server>
+import { listAuditLogs } from '../../../app/Guardian/operator-api'
+import { getSettingsSnapshot } from '../../../app/Guardian/settings'
+
+const pageTitle = 'Settings'
+const navKey = 'settings'
+const settings = getSettingsSnapshot()
+const auditLogs = listAuditLogs({ limit: 40 })
+</script>
+<script client>
+const staleHostMinutes = state(30)
+const correlationWindowMinutes = state(60)
+const wafControllerUrl = state('')
+const wafControllerToken = state('')
+const saving = state(false)
+const message = state('')
+const errorMsg = state('')
+
+async function saveSettings(): Promise<void> {
+  saving.set(true)
+  errorMsg.set('')
+  message.set('')
+  try {
+    const payload: Record<string, unknown> = {
+      staleHostMinutes: Number(staleHostMinutes()),
+      correlationWindowMinutes: Number(correlationWindowMinutes()),
+      wafControllerUrl: wafControllerUrl().trim(),
+    }
+    if (wafControllerToken().trim())
+      payload.wafControllerToken = wafControllerToken().trim()
+    const res = await fetch('/api/operator/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`)
+    message.set('Guardian settings saved.')
+    wafControllerToken.set('')
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to save settings.')
+  }
+  finally {
+    saving.set(false)
+  }
+}
+</script>
+
+<div class="mb-6">
+  <h1 class="font-semibold text-2xl tracking-tight">Settings and audit log</h1>
+  <p class="mt-1 text-sm gd-muted">Configure stale host detection, correlation windows, and federated zig-waf controller credentials.</p>
+</div>
+
+<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
+<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+
+<section class="mb-6 p-5 max-w-2xl gd-panel">
+  <h2 class="mb-4 font-semibold text-base">Operator configuration</h2>
+  <div class="grid gap-4 grid-cols-1 sm:grid-cols-2">
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="set-stale">Stale host threshold (minutes)</label>
+      <input id="set-stale" type="number" min="1" class="gd-input" placeholder="{{ settings.staleHostMinutes }}" :value="staleHostMinutes()" @input="staleHostMinutes.set(Number($event.target.value))">
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="set-corr">Correlation window (minutes)</label>
+      <input id="set-corr" type="number" min="1" class="gd-input" placeholder="{{ settings.correlationWindowMinutes }}" :value="correlationWindowMinutes()" @input="correlationWindowMinutes.set(Number($event.target.value))">
+    </div>
+    <div class="sm:col-span-2">
+      <label class="block mb-1 font-medium text-xs gd-muted" for="set-waf-url">zig-waf controller URL</label>
+      <input id="set-waf-url" type="url" class="gd-input" placeholder="{{ settings.wafControllerUrl || 'https://waf-controller.internal:8443' }}" :value="wafControllerUrl()" @input="wafControllerUrl.set($event.target.value)">
+    </div>
+    <div class="sm:col-span-2">
+      <label class="block mb-1 font-medium text-xs gd-muted" for="set-waf-tok">zig-waf operator bearer token</label>
+      <input id="set-waf-tok" type="password" class="gd-input" placeholder="{{ settings.wafControllerTokenConfigured ? 'Token configured (enter a new value to rotate)' : 'Paste controller bearer token' }}" :value="wafControllerToken()" @input="wafControllerToken.set($event.target.value)">
+    </div>
+  </div>
+  <div class="mt-4">
+    <button type="button" class="gd-btn gd-btn-primary" @click="saveSettings()" :disabled="saving()">Save settings</button>
+  </div>
+</section>
+
+<section class="overflow-hidden gd-panel">
+  <div class="p-5 border-b gd-border">
+    <h2 class="font-semibold text-base">Operator audit log</h2>
+  </div>
+  @if(auditLogs.length === 0)
+    <div class="p-6 text-sm gd-muted">No operator actions recorded yet.</div>
+  @else
+    <div class="overflow-x-auto">
+      <table class="gd-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Actor</th>
+            <th>Action</th>
+            <th>Target</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          @foreach(auditLogs as log)
+            <tr>
+              <td class="font-mono text-xs gd-muted">{{ log.createdAt }}</td>
+              <td class="font-medium text-xs">{{ log.actor }}</td>
+              <td class="font-mono text-xs">{{ log.action }}</td>
+              <td class="font-mono text-xs">{{ log.targetType }}:{{ log.targetId }}</td>
+              <td class="text-xs gd-muted">{{ log.reason || 'n/a' }}</td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+  @endif
+</section>
+@endsection

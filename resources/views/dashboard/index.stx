@@ -1,0 +1,226 @@
+@extends('dashboard')
+@section('content')
+<script server>
+import { getOverviewData } from '../../../app/Guardian/operator-api'
+
+const pageTitle = 'Overview'
+const navKey = 'overview'
+let initialOverview = null
+let loadError = ''
+try {
+  initialOverview = getOverviewData()
+}
+catch (error) {
+  loadError = error instanceof Error ? error.message : 'Unable to load fleet overview.'
+}
+</script>
+<script client>
+const refreshing = state(false)
+const clientError = state('')
+
+async function refreshOverview(): Promise<void> {
+  if (refreshing())
+    return
+  refreshing.set(true)
+  clientError.set('')
+  try {
+    const res = await fetch('/api/operator/overview')
+    if (!res.ok)
+      throw new Error(`Refresh failed (${res.status})`)
+    navigate('/dashboard')
+  }
+  catch (err) {
+    clientError.set(err instanceof Error ? err.message : 'Could not refresh overview.')
+  }
+  finally {
+    refreshing.set(false)
+  }
+}
+</script>
+
+<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+  <div>
+    <h1 class="font-semibold text-2xl tracking-tight">Fleet overview</h1>
+    <p class="mt-1 text-sm gd-muted">Combined security posture across file scanning, host checks, CVE exposure, and web firewall.</p>
+  </div>
+  <div class="flex gap-2 items-center">
+    <button type="button" class="gd-btn gd-btn-secondary" @click="refreshOverview()" :disabled="refreshing()">
+      <i aria-hidden="true" class="h-4 w-4 i-hugeicons-refresh"></i>
+      <span x-text="refreshing() ? 'Refreshing...' : 'Refresh'">Refresh</span>
+    </button>
+    <a href="/dashboard/hosts" class="gd-btn gd-btn-primary">Enrol host</a>
+  </div>
+</div>
+
+@if(loadError)
+  <div role="alert" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger">{{ loadError }}</div>
+@endif
+<div role="alert" :if="clientError()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="clientError()"></div>
+
+@if(initialOverview)
+  <section aria-label="Key fleet metrics" class="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 mb-6">
+    <a href="/dashboard/hosts" class="block p-5 hover:opacity-95 gd-panel">
+      <div class="font-medium text-xs gd-muted">Fleet score</div>
+      <div class="flex gap-2 items-baseline mt-2">
+        <span class="font-semibold text-3xl tracking-tight">{{ initialOverview.fleetScore }}</span>
+        <span class="text-xs gd-muted">/ 100</span>
+      </div>
+      <div class="mt-2 text-xs gd-muted">{{ initialOverview.totalHosts }} enrolled host(s)</div>
+    </a>
+
+    <a href="/dashboard/detections" class="block p-5 hover:opacity-95 gd-panel">
+      <div class="font-medium text-xs gd-muted">Open detections</div>
+      <div class="mt-2 font-semibold text-3xl tracking-tight">{{ initialOverview.openDetections }}</div>
+      <div class="mt-2 text-xs gd-muted">{{ initialOverview.heldQuarantine }} held in quarantine</div>
+    </a>
+
+    <a href="/dashboard/hosts" class="block p-5 hover:opacity-95 gd-panel">
+      <div class="font-medium text-xs gd-muted">Critical findings</div>
+      <div class="mt-2 font-semibold text-3xl tracking-tight">{{ initialOverview.criticalFindings }}</div>
+      <div class="mt-2 text-xs gd-muted">{{ initialOverview.hostStates.stale }} stale host(s)</div>
+    </a>
+
+    <a href="/dashboard/vulnerabilities?kev=true" class="block p-5 hover:opacity-95 gd-panel">
+      <div class="font-medium text-xs gd-muted">KEV exposures</div>
+      <div class="mt-2 font-semibold text-3xl tracking-tight">{{ initialOverview.kevExposures }}</div>
+      <div class="mt-2 text-xs gd-muted">{{ initialOverview.totalExposures }} total CVE(s)</div>
+    </a>
+
+    <a href="/dashboard/waf" class="block p-5 hover:opacity-95 gd-panel">
+      <div class="font-medium text-xs gd-muted">WAF anomalies (24h)</div>
+      <div class="mt-2 font-semibold text-3xl tracking-tight">{{ initialOverview.wafAnomalies24h }}</div>
+      <div class="mt-2 text-xs gd-muted">{{ initialOverview.wafBlocked24h }} blocked</div>
+    </a>
+  </section>
+
+  @if(initialOverview.totalHosts === 0)
+    <section class="mb-6 p-8 text-center gd-panel">
+      <h2 class="font-semibold text-lg">No hosts enrolled yet</h2>
+      <p class="mt-2 mx-auto max-w-md text-sm gd-muted">Mint an enrolment token on the Hosts page and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; &lt;token&gt;</code> on a server or Mac.</p>
+      <div class="flex gap-3 justify-center mt-5">
+        <a href="/dashboard/hosts" class="gd-btn gd-btn-primary">Open Hosts</a>
+        <a href="/dashboard/feeds" class="gd-btn gd-btn-secondary">Inspect feeds</a>
+      </div>
+    </section>
+  @else
+    <div class="grid gap-6 grid-cols-1 lg:grid-cols-3 mb-6">
+      <section class="lg:col-span-2 p-5 gd-panel">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="font-semibold text-sm">7-day fleet posture and WAF activity</h2>
+          <a href="/dashboard/waf" class="text-xs gd-link">View WAF events</a>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="gd-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Score</th>
+                <th>Detections</th>
+                <th>WAF logged</th>
+                <th>WAF blocked</th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach(initialOverview.trend as day)
+                <tr>
+                  <td class="font-mono text-xs">{{ day.day }}</td>
+                  <td class="font-semibold">{{ day.score }}</td>
+                  <td>{{ day.detections }}</td>
+                  <td>{{ day.wafLogged }}</td>
+                  <td>{{ day.wafBlocked }}</td>
+                </tr>
+              @endforeach
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="p-5 gd-panel">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="font-semibold text-sm">Hosts by state</h2>
+          <a href="/dashboard/hosts" class="text-xs gd-link">All hosts</a>
+        </div>
+        <dl class="space-y-3 text-sm">
+          <div class="flex items-center justify-between">
+            <dt><span class="gd-badge gd-badge-healthy">Healthy</span></dt>
+            <dd class="font-semibold">{{ initialOverview.hostStates.healthy }}</dd>
+          </div>
+          <div class="flex items-center justify-between">
+            <dt><span class="gd-badge gd-badge-warn">Attention</span></dt>
+            <dd class="font-semibold">{{ initialOverview.hostStates.attention }}</dd>
+          </div>
+          <div class="flex items-center justify-between">
+            <dt><span class="gd-badge gd-badge-critical">Critical</span></dt>
+            <dd class="font-semibold">{{ initialOverview.hostStates.critical }}</dd>
+          </div>
+          <div class="flex items-center justify-between">
+            <dt><span class="gd-badge gd-badge-stale">Stale</span></dt>
+            <dd class="font-semibold">{{ initialOverview.hostStates.stale }}</dd>
+          </div>
+          <div class="flex items-center justify-between">
+            <dt><span class="gd-badge gd-badge-neutral">Revoked</span></dt>
+            <dd class="font-semibold">{{ initialOverview.hostStates.revoked }}</dd>
+          </div>
+        </dl>
+      </section>
+    </div>
+  @endif
+
+  <div class="grid gap-6 grid-cols-1 lg:grid-cols-2">
+    <section class="p-5 gd-panel">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-sm">Correlated incidents</h2>
+        <a href="/dashboard/incidents" class="text-xs gd-link">View all incidents</a>
+      </div>
+      @if(initialOverview.recentIncidents.length === 0)
+        <p class="text-sm gd-muted">No correlated multi-engine incidents in the current window.</p>
+      @else
+        <div class="space-y-3">
+          @foreach(initialOverview.recentIncidents as inc)
+            <a href="/dashboard/incidents" class="block p-3 border rounded-lg hover:opacity-90 gd-border">
+              <div class="flex gap-2 items-center justify-between">
+                <span class="font-medium text-sm">{{ inc.title }}</span>
+                <span class="gd-badge {{ inc.severity === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn' }}">{{ inc.severity }}</span>
+              </div>
+              <div class="mt-1 text-xs gd-muted">
+                Engines: {{ inc.engines.join(', ') }} | Events: {{ inc.eventCount }}
+              </div>
+            </a>
+          @endforeach
+        </div>
+      @endif
+    </section>
+
+    <section class="p-5 gd-panel">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-sm">Signature feeds</h2>
+        <a href="/dashboard/feeds" class="text-xs gd-link">Manage feeds</a>
+      </div>
+      @if(initialOverview.feedAges.length === 0)
+        <p class="text-sm gd-muted">No signature feeds recorded yet. Run <code class="font-mono text-xs">./buddy feed:publish-rules</code> to publish the Guardian rule pack.</p>
+      @else
+        <table class="gd-table">
+          <thead>
+            <tr>
+              <th>Feed</th>
+              <th>Version</th>
+              <th>Age</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            @foreach(initialOverview.feedAges as feed)
+              <tr>
+                <td class="font-medium">{{ feed.name }}</td>
+                <td class="font-mono text-xs">{{ feed.version || 'unversioned' }}</td>
+                <td class="text-xs gd-muted">{{ feed.ageHours === null ? 'never' : `${feed.ageHours}h ago` }}</td>
+                <td><span class="gd-badge {{ feed.enabled ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ feed.enabled ? 'Enabled' : 'Off' }}</span></td>
+              </tr>
+            @endforeach
+          </tbody>
+        </table>
+      @endif
+    </section>
+  </div>
+@endif
+@endsection

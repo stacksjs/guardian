@@ -1,0 +1,271 @@
+@extends('dashboard')
+@section('content')
+<script server>
+import { getWafOverview, listFederatedNodes } from '../../../app/Guardian/operator-api'
+
+const pageTitle = 'Web firewall'
+const navKey = 'waf'
+const wafData = getWafOverview()
+const fleet = await listFederatedNodes()
+</script>
+<script client>
+const activeTab = state<'sites' | 'events' | 'wizard' | 'fleet'>('sites')
+const wizardSite = state('')
+const wizardRuleId = state('')
+const wizardPath = state('')
+const wizardReason = state('')
+const generatedPatch = state('')
+const gradReason = state('')
+const message = state('')
+const errorMsg = state('')
+
+function prefillWizard(site: string, ruleId: number, pathPattern: string): void {
+  wizardSite.set(site)
+  wizardRuleId.set(String(ruleId))
+  wizardPath.set(pathPattern)
+  wizardReason.set('')
+  activeTab.set('wizard')
+}
+
+async function submitExclusion(): Promise<void> {
+  errorMsg.set('')
+  message.set('')
+  try {
+    const site = wizardSite().trim()
+    if (!site) throw new Error('Site is required.')
+    const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/exclusions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ruleId: Number(wizardRuleId()),
+        pathPattern: wizardPath().trim() || undefined,
+        reason: wizardReason().trim(),
+      }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
+    generatedPatch.set(data.patch?.securityTsSnippet || '')
+    message.set(`Exclusion recorded for ${site}. Apply the reviewed config/security.ts patch below.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to create exclusion.')
+  }
+}
+
+async function graduateSite(site: string): Promise<void> {
+  errorMsg.set('')
+  message.set('')
+  try {
+    const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/graduate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: gradReason() || 'All graduation checklist items verified' }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Graduation refused (${res.status})`)
+    message.set(`Site ${site} graduated to blocking mode.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Graduation failed.')
+  }
+}
+
+async function rollbackSite(site: string): Promise<void> {
+  errorMsg.set('')
+  message.set('')
+  try {
+    const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/rollback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: gradReason() || 'Operator rollback to detection mode' }),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Rollback failed (${res.status})`)
+    message.set(`Site ${site} rolled back to detection mode.`)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Rollback failed.')
+  }
+}
+</script>
+
+<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+  <div>
+    <h1 class="font-semibold text-2xl tracking-tight">Web firewall (zig-waf)</h1>
+    <p class="mt-1 text-sm gd-muted">Detection-to-enforcement workspace uniting Guardian WafEvent history with the federated zig-waf controller.</p>
+  </div>
+  <div class="flex flex-wrap gap-2" role="tablist" aria-label="WAF sections">
+    <button type="button" class="gd-btn" :class="activeTab() === 'sites' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('sites')">Sites and graduation</button>
+    <button type="button" class="gd-btn" :class="activeTab() === 'events' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('events')">Live events</button>
+    <button type="button" class="gd-btn" :class="activeTab() === 'wizard' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('wizard')">Exclusion wizard</button>
+    <button type="button" class="gd-btn" :class="activeTab() === 'fleet' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('fleet')">Federated fleet</button>
+  </div>
+</div>
+
+<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
+<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+
+<div :if="activeTab() === 'sites'">
+  @if(wafData.sites.length === 0)
+    <section class="p-8 text-center gd-panel">
+      <h2 class="font-semibold text-base">No WAF events ingested yet</h2>
+      <p class="mt-1 text-sm gd-muted">Configure zig-waf OCSF forwarding in ts-cloud to ship site events to Guardian.</p>
+    </section>
+  @else
+    <div class="space-y-6">
+      @foreach(wafData.sites as site)
+        <section class="p-5 gd-panel">
+          <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
+            <div>
+              <h2 class="font-semibold text-base">{{ site.site }}</h2>
+              <p class="mt-0.5 text-xs gd-muted">Paranoia level {{ site.paranoiaLevel }} | Inbound threshold {{ site.inboundThreshold }} | {{ site.totalEvents }} events ({{ site.blocked }} blocked, {{ site.logged }} logged)</p>
+            </div>
+            <div class="flex gap-2 items-center">
+              <span class="gd-badge {{ site.mode === 'blocking' ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ site.mode }}</span>
+              @if(site.mode === 'detection')
+                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="graduateSite('{{ site.site }}')" :disabled="{{ !site.checklist.eligible }}">Graduate to blocking</button>
+              @else
+                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackSite('{{ site.site }}')">Roll back to detection</button>
+              @endif
+            </div>
+          </div>
+
+          <div class="grid gap-4 grid-cols-1 lg:grid-cols-2">
+            <div class="p-4 rounded-lg gd-surface">
+              <h3 class="mb-2 font-semibold text-xs">Mode graduation checklist</h3>
+              <ul class="space-y-2 text-xs">
+                @foreach(site.checklist.items as item)
+                  <li class="flex gap-2 items-center justify-between">
+                    <span>{{ item.label }}</span>
+                    <span class="gd-badge {{ item.passed ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ item.detail }}</span>
+                  </li>
+                @endforeach
+              </ul>
+              <div class="mt-3">
+                <label class="block mb-1 text-xs gd-muted">Graduation or rollback reason</label>
+                <input type="text" class="text-xs gd-input" placeholder="Record why this mode transition is approved" :value="gradReason()" @input="gradReason.set($event.target.value)">
+              </div>
+            </div>
+
+            <div class="p-4 rounded-lg gd-surface">
+              <h3 class="mb-2 font-semibold text-xs">False-positive candidates and top rules</h3>
+              @if(site.topRules.length === 0)
+                <p class="text-xs gd-muted">No matched rules recorded for this site.</p>
+              @else
+                <div class="space-y-2">
+                  @foreach(site.topRules as rule)
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="font-mono">Rule {{ rule.ruleId }} ({{ rule.count }} hits, avg {{ rule.avgScore }})</span>
+                      <button type="button" class="text-xs gd-link" @click="prefillWizard('{{ site.site }}', {{ rule.ruleId }}, '{{ rule.samplePaths[0] || '' }}')">Exclude</button>
+                    </div>
+                  @endforeach
+                </div>
+              @endif
+            </div>
+          </div>
+        </section>
+      @endforeach
+    </div>
+  @endif
+</div>
+
+<section :if="activeTab() === 'events'" class="overflow-hidden gd-panel">
+  @if(wafData.recentEvents.length === 0)
+    <div class="p-8 text-center text-sm gd-muted">No recent WAF events.</div>
+  @else
+    <div class="overflow-x-auto">
+      <table class="gd-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Site</th>
+            <th>Rule</th>
+            <th>Score</th>
+            <th>Action</th>
+            <th>Request</th>
+            <th>Client IP</th>
+          </tr>
+        </thead>
+        <tbody>
+          @foreach(wafData.recentEvents as ev)
+            <tr>
+              <td class="font-mono text-xs gd-muted">{{ ev.occurredAt }}</td>
+              <td class="font-medium text-xs">{{ ev.site }}</td>
+              <td class="font-mono text-xs">{{ ev.ruleId || 'n/a' }}</td>
+              <td class="font-semibold text-xs">{{ ev.anomalyScore }}</td>
+              <td><span class="gd-badge {{ ev.action === 'blocked' ? 'gd-badge-critical' : 'gd-badge-warn' }}">{{ ev.action }}</span></td>
+              <td class="font-mono text-xs">{{ ev.method }} {{ ev.path }}</td>
+              <td class="font-mono text-xs gd-muted">{{ ev.clientIp }}</td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+  @endif
+</section>
+
+<section :if="activeTab() === 'wizard'" class="p-5 gd-panel">
+  <h2 class="font-semibold text-base">Event-driven exclusion wizard</h2>
+  <p class="mt-1 text-xs gd-muted">Produces validated WafRuleExclusion entries (checked with isSafePattern and escapeSecLang) as a reviewed config/security.ts change.</p>
+  <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 mt-4 max-w-2xl">
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="wiz-site">Site</label>
+      <input id="wiz-site" type="text" class="gd-input" placeholder="app.example" :value="wizardSite()" @input="wizardSite.set($event.target.value)">
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="wiz-rule">CRS rule ID</label>
+      <input id="wiz-rule" type="number" class="gd-input" placeholder="941100" :value="wizardRuleId()" @input="wizardRuleId.set($event.target.value)">
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="wiz-path">Optional path regex</label>
+      <input id="wiz-path" type="text" class="gd-input" placeholder="^/api/editor/" :value="wizardPath()" @input="wizardPath.set($event.target.value)">
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="wiz-reason">Required review reason</label>
+      <input id="wiz-reason" type="text" class="gd-input" placeholder="Rich HTML payload on editor endpoint" :value="wizardReason()" @input="wizardReason.set($event.target.value)">
+    </div>
+  </div>
+  <div class="mt-4">
+    <button type="button" class="gd-btn gd-btn-primary" @click="submitExclusion()">Generate reviewed exclusion patch</button>
+  </div>
+  <pre :if="generatedPatch()" class="overflow-x-auto mt-4 p-4 font-mono text-xs rounded-lg gd-surface" x-text="generatedPatch()"></pre>
+</section>
+
+<section :if="activeTab() === 'fleet'" class="p-5 gd-panel">
+  <div class="flex items-center justify-between mb-4">
+    <div>
+      <h2 class="font-semibold text-base">Federated zig-waf nodes</h2>
+      <p class="mt-0.5 text-xs gd-muted">Live inventory from zig-waf api-v1.json mapped to Guardian hosts by shared node_id.</p>
+    </div>
+    <a href="/dashboard/settings" class="text-xs gd-btn gd-btn-secondary">Configure controller</a>
+  </div>
+  @if(!fleet.configured)
+    <p class="text-sm gd-muted">No zig-waf controller URL configured yet. Set it on the Settings page to enable live federation.</p>
+  @elseif(fleet.error)
+    <div role="alert" class="p-3 text-xs rounded gd-badge-danger">{{ fleet.error }}</div>
+  @elseif(fleet.nodes.length === 0)
+    <p class="text-sm gd-muted">Connected to zig-waf controller; no WAF nodes are enrolled yet.</p>
+  @else
+    <table class="gd-table">
+      <thead>
+        <tr>
+          <th>Node ID</th>
+          <th>Hostname</th>
+          <th>WAF status</th>
+          <th>Linked Guardian host</th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach(fleet.nodes as node)
+          <tr>
+            <td class="font-mono text-xs">{{ node.nodeId }}</td>
+            <td class="font-medium text-sm">{{ node.hostname }}</td>
+            <td><span class="gd-badge gd-badge-ok">{{ node.wafStatus }}</span></td>
+            <td class="text-xs">{{ node.guardianHost ? node.guardianHost.name : 'Not linked' }}</td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  @endif
+</section>
+@endsection
