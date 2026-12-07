@@ -24,6 +24,7 @@ interface DesktopStatus {
   }
 }
 
+useColorMode()
 const status = state<DesktopStatus | null>(null)
 const scanning = state(false)
 const statusError = state('')
