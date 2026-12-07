@@ -33,6 +33,35 @@ if (compile.exitCode !== 0) {
 }
 fs.chmodSync(outBinary, 0o755)
 
+// Generate Contents/Info.plist from app/Desktop/Info.plist.json + package.json version
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version?: string }
+const plistBase = JSON.parse(fs.readFileSync(path.join(root, 'app', 'Desktop', 'Info.plist.json'), 'utf8')) as Record<string, unknown>
+const plistData = {
+  CFBundleName: 'Guardian',
+  CFBundleDisplayName: 'Guardian',
+  CFBundleIdentifier: 'com.stacksjs.guardian',
+  CFBundleExecutable: 'Guardian',
+  CFBundlePackageType: 'APPL',
+  CFBundleShortVersionString: pkg.version || '0.1.0',
+  CFBundleVersion: pkg.version || '0.1.0',
+  NSHighResolutionCapable: true,
+  ...plistBase,
+}
+const plistJsonPath = path.join(contentsDir, 'Info.plist.json')
+const plistPath = path.join(contentsDir, 'Info.plist')
+fs.writeFileSync(plistJsonPath, JSON.stringify(plistData, null, 2))
+if (process.platform === 'darwin') {
+  const plutil = Bun.spawnSync(['plutil', '-convert', 'xml1', plistJsonPath, '-o', plistPath], {
+    stdout: 'inherit',
+    stderr: 'inherit',
+  })
+  fs.rmSync(plistJsonPath, { force: true })
+  if (plutil.exitCode !== 0) {
+    console.error('Failed to generate Info.plist via plutil.')
+    process.exit(plutil.exitCode ?? 1)
+  }
+}
+
 // Copy PrivacyInfo.xcprivacy into Contents/Resources
 fs.copyFileSync(
   path.join(root, 'app', 'Desktop', 'PrivacyInfo.xcprivacy'),
