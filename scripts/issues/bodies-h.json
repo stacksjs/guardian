@@ -658,5 +658,62 @@
    "zav and zavd's PT_TLS segment shrinks to match the chosen signal stack",
    "A crash in a worker thread still prints a stack trace in Debug and ReleaseSafe builds, and the SIGBUS guard tests in rt/fault.zig and engine/scan.zig pass"
   ]
+ },
+ {
+  "key": "P6.40",
+  "goal": "A probe of the persisted scan cache answers CLEAN only for the same bytes, scanned clean under the same database, options and engine build, and the cache file is opened only when it is the user's own. This hardens what P6.04 (#62) and P6.05 (#63) shipped, keeping their file format, seqlock and CRC, and applies the four maintainer decisions taken for P6.04: Linux only; admission by writer lease, then dirty pages, then a writeback window derived from the kernel settings, on ext4, XFS and btrfs; keys only for files on fixed internal block devices, checked at probe and at admission; and a build-time engine identity in the fingerprint.",
+  "refs": [
+   "src/engine/cache.zig",
+   "src/engine/scan_cache.zig",
+   "src/engine/scan.zig",
+   "src/db/reader.zig",
+   "src/host/cache.zig",
+   "src/compile/delta.zig",
+   "src/rt/fault.zig",
+   "bench/e10_cache.zig",
+   "docs/experiments/E10-scan-cache.md",
+   "docs/DESIGN.md"
+  ],
+  "scope": [
+   "Key from the open descriptor's own statx: birth time, the btrfs subvolume folded into the device, a mount id (Linux 5.8 or newer), no key for non-regular or DAX files, and the cache used only when the caller's stat is the same version of the file",
+   "Database identity (`db_version` with the section table hash) in place of `db_version` alone, and P6.05's stale lookup and delta chain run on identities rather than version order",
+   "An `admit` hook asked before the first byte is read: whole-second ctimes refused, the racy-timestamp rule against a clock read at that point, then a read lease, then `cachestat`, then the derived writeback window (inserts off when it is over 600 s)",
+   "Mount class: only ext4, XFS and btrfs on fixed internal block devices get queries, memoised per mount and checked at probe and at admission; this replaces the coarse-filesystem deny list",
+   "The cache opens on Linux only, with a test seam for the file layer elsewhere",
+   "The cache file: opened without following links, owner, mode and link count checked on it and its directory, created through a temporary file and `linkat`, the header validated with `pread` before mapping, never resized or wiped while live, a newer format never touched, a file of another geometry kept, a replaced file retired through a reserved header word",
+   "The mapping under a process-wide detachable fault range, and private dirty pages bounded by `sync_file_range` or `fadvise` every 1 MiB of inserts in place of `msync(MS_ASYNC)`",
+   "The seqlock hardened in place: a compare-and-swap claim, release payload stores and acquire loads, a non-blocking `flock`, an open count and a sweep of abandoned slots; host and malware entries for one inode stop evicting each other",
+   "A build-time engine identity (the engine sources and the package version) mixed into the fingerprint seed",
+   "Host reuse (P7.10): keys from the opened file, and integrity recorded only after the digest matches",
+   "Delta builds: PUA variant files included, and no delta when the target removes an allowlist or ignore entry or changes file typing, so the chain falls back to a full scan",
+   "Linux evidence: a syscall trace of a warm rescan with a cold control, `Private_Dirty` sampled with a control run, E10 re-run on Linux, write-notify tests on ext4, XFS and btrfs; DESIGN updated"
+  ],
+  "out_of_scope": [
+   "Wiring the cache into `zav scan`, zavd or the C API (P6.34, #121)",
+   "A scan cache on macOS or Windows: follow-ups for a proven writer check on macOS and the file id with change-journal number on Windows",
+   "Changing the entry layout, CRC or seqlock word, or bumping `format_version`",
+   "Admitting ZFS, F2FS, bcachefs, overlayfs, network or FUSE filesystems for scanned files",
+   "Privileged forgery: clock steps, raw device writes, offline edits of an internal disk"
+  ],
+  "notes": [
+   "Planned as 13 commits of 3 to 5 files: the key port first, then Linux only and the file's open path, since those touch what `zav host` runs today",
+   "The format stays at version 1: a bump would make every older binary wipe the file in place on open. New header fields go in the reserved bytes, which older binaries neither read nor check, and the new fingerprint seed makes the cache start cold once"
+  ],
+  "accept": [
+   "A name replaced between the caller's stat and its open is never probed and scans FOUND",
+   "Two databases with one `db_version` keep separate entries, and a delta chain from another database lineage never promotes an entry",
+   "An entry written by one engine build misses under another",
+   "A file whose content changes after the read starts, inside one timestamp tick, is not inserted",
+   "A held shared writable mapping or an open writer keeps a file out of the cache on ext4, XFS and btrfs, and a payload stored through it afterwards scans FOUND",
+   "tmpfs, FUSE, removable media, loop devices, btrfs without subvolume ids and Linux before 5.8 get no queries",
+   "On macOS and Windows the cache file is never created",
+   "A link at the cache path is refused and its target unchanged; a group-writable, foreign-owned or multiply-linked cache file, or one in a shared writable directory, is refused, and scans are byte-identical to an uncached scan",
+   "A damaged header is never mapped, a newer format is never modified, a file of another geometry keeps its entries, and truncating the mapped file does not kill the process",
+   "Interleaved writers on one slot never give a malware hit for a key only a host entry was written for; every single-bit flip of an entry misses; forked kills at every write step leave a cache that opens and never answers a stale CLEAN",
+   "A warm rescan of 10,000 unchanged files on Linux reads, maps and opens none of them, by syscall trace with a cold control",
+   "`Private_Dirty` of the mapping stays under 2 MB on Linux, and the control run exceeds 6 MiB",
+   "A digest mismatch is never recorded as integrity ok, and a delta that would disagree with a full scan is not built",
+   "P6.05 delta parity, host and malware flag isolation, and `scanFile`'s results without a cache all still pass"
+  ]
  }
 ]
