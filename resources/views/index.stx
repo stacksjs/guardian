@@ -293,7 +293,7 @@ const macosPillars = [
       <p class="mt-3.5 max-w-lg leading-relaxed text-[var(--muted)] text-base">Inspect the full reproducible qualification report, review every line of source code on GitHub, or read our local-first privacy and permissions policy.</p>
     </div>
     <div class="flex flex-wrap gap-3 items-center md:col-span-2 md:justify-end">
-      <a href="/privacy" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-secondary">Privacy &amp; Security</a>
+      <a href="/privacy" data-no-router class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-secondary">Privacy &amp; Security</a>
       <a href="https://github.com/stacksjs/guardian/blob/main/docs/QUALIFICATION.md" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-primary">Qualification report</a>
     </div>
   </div>

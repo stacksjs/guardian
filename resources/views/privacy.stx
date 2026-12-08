@@ -42,7 +42,7 @@ const canonicalPath = '/privacy'
   </section>
 
   <div class="mt-10 pt-8 section-border">
-    <a href="/" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm rounded-md button-secondary">&larr; Back to Guardian overview</a>
+    <a href="/" data-no-router class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm rounded-md button-secondary">&larr; Back to Guardian overview</a>
   </div>
 </article>
 
