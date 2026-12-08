@@ -16,7 +16,7 @@ jobs:
   p640-linux-evidence:
     name: P6.40 Linux 6.5+ Scan Cache Kernel Evidence
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout zig-utils/zig-anti-virus
         uses: actions/checkout@v4
@@ -40,9 +40,9 @@ jobs:
           findmnt -T . -o TARGET,SOURCE,FSTYPE,OPTIONS
           lsblk -o NAME,TYPE,RM,RO,FSTYPE,MOUNTPOINT
 
-      - name: Run full zig-anti-virus test suite on Linux 6.8+
+      - name: Run full zig-anti-virus test suite on Linux 6.8+ (ReleaseSafe)
         run: |
-          zig build test -j2 --summary all
+          zig build test -Doptimize=ReleaseSafe -j2 --summary all
 
       - name: Run E10 scan-cache fault injection and warm/delta benchmark on Linux
         run: |
