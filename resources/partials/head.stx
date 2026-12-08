@@ -16,28 +16,75 @@ interface InheritedContext {
   canonicalPath?: string
 }
 
-const appName = config.app.name || 'My App'
+const appName = config.app.name || 'Guardian'
 
-// APP_URL is often a bare host (`my-app.localhost`), which is not a valid
+// APP_URL is often a bare host (`guardian.stacksjs.com`), which is not a valid
 // canonical href on its own.
 const rawUrl = String(config.app.url || '').replace(/\/+$/, '')
 const siteUrl = rawUrl && !/^https?:\/\//.test(rawUrl) ? `https://${rawUrl}` : rawUrl
 
 const headTitle = typeof pageTitle !== 'undefined' && pageTitle ? `${pageTitle} - ${appName}` : appName
-const headDescription = typeof pageDescription !== 'undefined' && pageDescription ? pageDescription : 'Guardian is an open source operator surface for malware scanning, host protection, and web application security. Currently under development.'
+const headDescription = typeof pageDescription !== 'undefined' && pageDescription
+  ? pageDescription
+  : 'Guardian by Stacks.js, Inc. Low-memory anti-malware scanning, native macOS Endpoint Security protection, host hardening, and web firewall management.'
 const headPath = typeof canonicalPath !== 'undefined' && canonicalPath ? canonicalPath : '/'
 const canonicalUrl = siteUrl ? `${siteUrl}${headPath}` : ''
+const ogImageUrl = siteUrl ? `${siteUrl}/og-image.png` : '/og-image.png'
+
+const structuredData = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'Organization',
+      'name': 'Stacks.js, Inc.',
+      'url': 'https://stacksjs.com',
+      'sameAs': ['https://github.com/stacksjs'],
+    },
+    {
+      '@type': 'SoftwareApplication',
+      'name': 'Guardian',
+      'applicationCategory': 'SecurityApplication',
+      'operatingSystem': 'macOS 13+, Linux',
+      'url': siteUrl || 'https://guardian.stacksjs.com',
+      'description': headDescription,
+      'author': {
+        '@type': 'Organization',
+        'name': 'Stacks.js, Inc.',
+        'url': 'https://stacksjs.com',
+      },
+      'offers': {
+        '@type': 'Offer',
+        'price': '0',
+        'priceCurrency': 'USD',
+      },
+    },
+  ],
+})
 </script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ headTitle }}</title>
 <meta name="description" content="{{ headDescription }}">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171c19" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{{ appName }}">
 <meta property="og:title" content="{{ headTitle }}">
 <meta property="og:description" content="{{ headDescription }}">
-<meta name="twitter:card" content="summary">
 @if(canonicalUrl)
+  <meta property="og:url" content="{{ canonicalUrl }}">
   <link rel="canonical" href="{{ canonicalUrl }}">
 @endif
+<meta property="og:image" content="{{ ogImageUrl }}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Guardian by Stacks.js, Inc. Low-memory malware scanning, macOS protection, and web firewall">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ headTitle }}">
+<meta name="twitter:description" content="{{ headDescription }}">
+<meta name="twitter:image" content="{{ ogImageUrl }}">
+<script type="application/ld+json">{!! structuredData !!}</script>

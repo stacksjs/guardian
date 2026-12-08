@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171c19"/>
+      <stop offset="100%" stop-color="#202c23"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect x="48" y="48" width="1104" height="534" rx="24" fill="none" stroke="#343e35" stroke-width="2"/>
+  <rect x="96" y="100" width="64" height="64" rx="14" fill="#2b3b2b" stroke="#4c5c4e" stroke-width="1.5"/>
+  <path d="M128 113L113 119.5V131.2C113 140.8 119.4 149.2 128 151.5C136.6 149.2 143 140.8 143 131.2V119.5L128 113Z" fill="#396447" stroke="#d9e7d4" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M121.5 132L126 136.5L135.5 127" fill="none" stroke="#f8faf7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="180" y="143" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">Guardian</text>
+  <text x="1080" y="140" text-anchor="end" fill="#abc5a7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="22" font-weight="500">Stacks.js, Inc.</text>
+  <text x="96" y="255" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="56" font-weight="700" letter-spacing="-1.6">Low-memory malware scanning,</text>
+  <text x="96" y="322" fill="#abc5a7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="56" font-weight="700" letter-spacing="-1.6">macOS protection, and a web firewall.</text>
+  <text x="96" y="388" fill="#aeb9af" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="25" font-weight="400">Native macOS app, Endpoint Security helper, zav scan engine, and zig-waf.</text>
+  <rect x="96" y="440" width="236" height="96" rx="14" fill="#1e2520" stroke="#343e35" stroke-width="1.5"/>
+  <text x="120" y="482" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">4.09 MiB</text>
+  <text x="120" y="514" fill="#aeb9af" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="16">Idle daemon private-dirty</text>
+  <rect x="356" y="440" width="236" height="96" rx="14" fill="#1e2520" stroke="#343e35" stroke-width="1.5"/>
+  <text x="380" y="482" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">100.0%</text>
+  <text x="380" y="514" fill="#aeb9af" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="16">ClamAV parity, 0 FP</text>
+  <rect x="616" y="440" width="236" height="96" rx="14" fill="#1e2520" stroke="#343e35" stroke-width="1.5"/>
+  <text x="640" y="482" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">714.8 MB/s</text>
+  <text x="640" y="514" fill="#aeb9af" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="16">macOS scan throughput</text>
+  <rect x="876" y="440" width="228" height="96" rx="14" fill="#1e2520" stroke="#343e35" stroke-width="1.5"/>
+  <text x="900" y="482" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="30" font-weight="700">13.3 ms</text>
+  <text x="900" y="514" fill="#aeb9af" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif" font-size="16">Warm daemon startup</text>
+</svg>

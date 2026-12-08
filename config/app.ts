@@ -12,7 +12,7 @@ export default {
   name: env.APP_NAME ?? 'Guardian',
   // Shown on the starter page, the coming-soon page, and any page that sets
   // no description of its own.
-  description: '',
+  description: 'Guardian by Stacks.js, Inc. Low-memory anti-malware scanning, native macOS Endpoint Security protection, host hardening, and web firewall management.',
   env: env.APP_ENV ?? 'local',
   url: env.APP_URL ?? 'stacks.localhost',
   redirectUrls: [],
@@ -39,11 +39,11 @@ export default {
     sitemap: {
       // Concrete URLs for dynamic routes, e.g. '/products/blue-mug'.
       include: [],
-      exclude: [],
+      exclude: ['/dashboard', '/dashboard/**', '/app/**'],
     },
     robots: {
       // Added to the default '/api/'.
-      disallow: [],
+      disallow: ['/dashboard/', '/app/'],
     },
   },
 } satisfies AppConfig

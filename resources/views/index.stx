@@ -1,119 +1,333 @@
 @extends('default')
 @section('content')
 <script server>
-const pageTitle = 'Malware scanning, host checks, and a web firewall'
-const pageDescription = 'Guardian is an open-source project for malware scanning, host checks, and web application firewall management.'
+const pageTitle = 'Low-memory malware scanning, macOS protection, and web firewall'
+const pageDescription = 'Guardian by Stacks.js, Inc. pairs the 4.09 MiB zav scan engine and zig-waf firewall with a native macOS app, Endpoint Security extension, CLI, and operator console.'
+const canonicalPath = '/'
+
+const headlineMetrics = [
+  {
+    value: '4.09 MiB',
+    label: 'Idle daemon private-dirty',
+    detail: '3.64M ClamAV signatures in production vs 1,187 MiB for clamd (244x lower).',
+  },
+  {
+    value: '100.0%',
+    label: 'ClamAV detection parity',
+    detail: 'Verified across 129 differential cases and 3,562 checks with 0 false positives.',
+  },
+  {
+    value: '714.8 MB/s',
+    label: 'macOS scan throughput',
+    detail: '13.5 MiB agent RSS and 103 ms live EICAR detection and quarantine on Apple Silicon.',
+  },
+  {
+    value: '170.1x',
+    label: 'Warm rescan speedup',
+    detail: 'Linux persisted scan cache drops 10,000-file syscalls from 50,023 down to 20.',
+  },
+]
+
+const benchmarkRows = [
+  { metric: 'Production Linux daemon (3.64M ClamAV signatures)', zav: '4.09 MiB idle / 4.87 MiB post-scan', clamd: '1,187.15 MiB (same host)' },
+  { metric: 'Warm startup to PING', zav: '13.3 ms', clamd: '8,000 to 25,000 ms' },
+  { metric: 'INSTREAM latency (p50 / p99)', zav: '0.95 ms / 9.06 ms', clamd: '20 to 150 ms' },
+  { metric: '1,000 concurrent 1 MiB streams', zav: '1,000/1,000 OK (31.41 MiB)', clamd: '> 1 GiB / drops' },
+  { metric: '100 consecutive live RELOADs under load', zav: '+1.45 MiB delta, 0 errors', clamd: '2x memory spike (2.5 to 8 GiB)' },
+  { metric: 'Differential parity (libclamav 1.5.4)', zav: '100.0% (0 false positives)', clamd: 'Baseline' },
+]
+
+const macosPillars = [
+  {
+    title: 'Native macOS app and menu bar',
+    body: 'Developer ID signed Guardian.app (com.stacksjs.guardian) with hardened runtime, menu bar companion, reversible GDQR quarantine vault, and live FSEvents detection at 13.5 MiB idle RSS.',
+  },
+  {
+    title: 'Endpoint Security blocking architecture',
+    body: 'Embedded system extension (com.stacksjs.guardian.endpoint-security) subscribes to ES_EVENT_TYPE_AUTH_EXEC, ES_EVENT_TYPE_AUTH_OPEN, and ES_EVENT_TYPE_NOTIFY_CLOSE to stop malicious executables before launch.',
+  },
+  {
+    title: 'Kernel caching and liveness guard',
+    body: 'Clean verdicts respond with cache=true so Apple kernel caching serves repeat opens with zero userspace round-trips. Strict es_message_t deadline margins fail open before expiry so the Mac never stalls.',
+  },
+  {
+    title: '100% local scanning, zero telemetry',
+    body: 'Every file scan runs locally against Ed25519-verified .zavdb signature bundles. No user files, paths, or hashes are uploaded to external servers.',
+  },
+]
 </script>
 
-
-<section aria-labelledby="hero-heading" class="grid gap-12 grid-cols-1 items-center lg:gap-10 lg:grid-cols-2 mx-auto pb-20 pt-12 px-5 md:pb-24 md:pt-16 md:px-8 max-w-6xl hero">
+<section aria-labelledby="hero-heading" class="grid gap-12 grid-cols-1 items-center lg:gap-10 lg:grid-cols-2 mx-auto pb-16 pt-10 px-5 md:pb-24 md:pt-14 md:px-8 max-w-6xl">
   <div>
-    <p class="flex gap-2 items-center mb-6 font-medium text-[var(--muted)] text-sm"><i aria-hidden="true" class="h-4 w-4 text-[var(--accent)] i-hugeicons-source-code"></i>Open source, in development</p>
-    <h1 id="hero-heading" class="font-semibold tracking-tight hero-title">Malware scanning,<span class="block text-[var(--muted)]">host checks, and a web firewall.</span></h1>
-    <p class="mt-6 max-w-md leading-relaxed text-[var(--muted)] text-lg">Guardian is being built to give Stacks operators one workspace for scan results, host findings, and firewall controls.</p>
+    <p class="inline-flex gap-2 items-center mb-6 px-3 py-1.5 rounded-full text-xs font-medium eyebrow-pill">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 2.5L4.5 5.8v5.9c0 5 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.8 7.5-10.8V5.8L12 2.5z"/>
+        <path d="M8.7 12.4l2.3 2.3 4.5-4.5"/>
+      </svg>
+      Open source security by Stacks.js, Inc.
+    </p>
+    <h1 id="hero-heading" class="font-semibold tracking-tight hero-title">Low-memory malware scanning,<span class="block text-[var(--muted)]">macOS protection, and a web firewall.</span></h1>
+    <p class="mt-6 max-w-lg leading-relaxed text-[var(--muted)] text-lg">Guardian unites the native <code class="inline-code">zav</code> anti-malware engine and <code class="inline-code">zig-waf</code> HTTP firewall with a native macOS app, Endpoint Security extension, CLI, and operator console.</p>
     <div class="flex flex-wrap gap-3 items-center mt-8">
-      <a href="https://github.com/stacksjs/guardian" class="inline-flex gap-2.5 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-primary">View on GitHub</a>
-      <a href="https://github.com/stacksjs/guardian/blob/main/docs/PLAN.md" class="inline-flex gap-2.5 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-secondary">Read the plan</a>
+      <a href="https://github.com/stacksjs/guardian" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-primary">View on GitHub</a>
+      <a href="https://github.com/stacksjs/guardian/blob/main/docs/QUALIFICATION.md" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-secondary">Qualification report</a>
     </div>
   </div>
+
   <figure class="p-5 sm:p-8 rounded-xl architecture" aria-labelledby="architecture-caption">
-    <div class="flex gap-4 items-center justify-between text-[var(--muted)] text-xs"><span>Program architecture</span><i aria-hidden="true" class="h-4 w-4 i-hugeicons-hierarchy-square-02"></i></div>
-    <div class="flex flex-col items-center mt-9 mx-auto px-5 py-7 max-w-xs rounded-xl architecture-hub">
-      <span aria-hidden="true" class="inline-flex items-center justify-center h-14 w-14 rounded-xl hub-mark"><i class="h-8 w-8 i-hugeicons-security-check"></i></span>
-      <p class="mt-4 font-semibold text-2xl tracking-tight">Guardian</p>
-      <p class="mt-1 text-[var(--muted)] text-xs">Operator console</p>
+    <div class="flex gap-4 items-center justify-between text-[var(--muted)] text-xs font-medium">
+      <span>System architecture</span>
+      <span>macOS 13+ &middot; Linux 6.5+</span>
+    </div>
+    <div class="flex flex-col items-center mt-7 mx-auto px-5 py-6 max-w-xs rounded-xl architecture-hub">
+      <span aria-hidden="true" class="inline-flex items-center justify-center h-12 w-12 rounded-xl hub-mark">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2.5L4.5 5.8v5.9c0 5 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.8 7.5-10.8V5.8L12 2.5z"/>
+          <path d="M8.7 12.4l2.3 2.3 4.5-4.5"/>
+        </svg>
+      </span>
+      <p class="mt-3.5 font-semibold text-xl tracking-tight">Guardian</p>
+      <p class="mt-1 text-[var(--muted)] text-xs text-center">macOS app &middot; CLI &middot; Operator console</p>
     </div>
     <div aria-hidden="true" class="architecture-branches"></div>
     <div class="grid gap-2 grid-cols-3 sm:gap-3">
-      <div class="flex flex-col gap-2 items-center px-1 py-4 text-center rounded-lg engine-node"><i aria-hidden="true" class="h-5 w-5 text-[var(--accent)] i-hugeicons-file-security"></i><span class="font-semibold text-sm">zav</span><span class="text-[var(--muted)] text-xs">Scan engine</span></div>
-      <div class="flex flex-col gap-2 items-center px-1 py-4 text-center rounded-lg engine-node"><i aria-hidden="true" class="h-5 w-5 text-[var(--accent)] i-hugeicons-shield-01"></i><span class="font-semibold text-sm">zig-waf</span><span class="text-[var(--muted)] text-xs">HTTP protection</span></div>
-      <div class="flex flex-col gap-2 items-center px-1 py-4 text-center rounded-lg engine-node"><i aria-hidden="true" class="h-5 w-5 text-[var(--accent)] i-hugeicons-code-square"></i><span class="font-semibold text-sm">Stacks</span><span class="text-[var(--muted)] text-xs">App integration</span></div>
+      <div class="flex flex-col gap-1 items-center px-2 py-4 text-center rounded-lg engine-node">
+        <span class="font-semibold text-sm">zav</span>
+        <span class="text-[var(--muted)] text-xs">4.09 MiB scanner</span>
+      </div>
+      <div class="flex flex-col gap-1 items-center px-2 py-4 text-center rounded-lg engine-node">
+        <span class="font-semibold text-sm">zig-waf</span>
+        <span class="text-[var(--muted)] text-xs">HTTP firewall</span>
+      </div>
+      <div class="flex flex-col gap-1 items-center px-2 py-4 text-center rounded-lg engine-node">
+        <span class="font-semibold text-sm">Stacks</span>
+        <span class="text-[var(--muted)] text-xs">App middleware</span>
+      </div>
     </div>
-    <figcaption id="architecture-caption" class="mt-6 leading-relaxed text-[var(--muted)] text-center text-xs">Guardian connects zav, zig-waf, and the Stacks integration.</figcaption>
+    <figcaption id="architecture-caption" class="mt-6 leading-relaxed text-[var(--muted)] text-center text-xs">Three standalone engines coordinated under one local-first operator surface by Stacks.js, Inc.</figcaption>
   </figure>
 </section>
 
-<section id="overview" aria-labelledby="overview-heading" class="mx-auto px-5 py-20 md:px-8 md:py-24 max-w-6xl section-border">
+<section id="benchmarks" aria-labelledby="benchmarks-heading" class="mx-auto px-5 py-16 md:px-8 md:py-22 max-w-6xl section-border">
   <div class="max-w-2xl">
-    <h2 id="overview-heading" class="font-semibold text-3xl tracking-tight md:text-4xl section-title">Web dashboard, macOS, and CLI</h2>
+    <h2 id="benchmarks-heading" class="font-semibold text-3xl tracking-tight md:text-4xl section-title">Measured in production, not estimated</h2>
+    <p class="mt-4 leading-relaxed text-[var(--muted)] text-base">Every figure below comes from live Linux 6.8 production hosts running 3,641,390 compiled ClamAV signatures and verified Apple Silicon macOS runs recorded in the <a href="https://github.com/stacksjs/guardian/blob/main/docs/QUALIFICATION.md" class="text-link">program qualification report</a>.</p>
   </div>
-  <div class="grid gap-5 grid-cols-1 md:grid-cols-5 mt-10">
-    <article class="md:col-span-3 p-7 md:p-9 rounded-xl workspace-panel">
-      <div aria-hidden="true" class="flex gap-3 items-center pb-12 pt-3 surface-symbols">
-        <span class="inline-flex items-center justify-center h-16 w-16 rounded-xl symbol-tile"><i class="h-8 w-8 i-hugeicons-server-stack-01"></i></span><span class="connection-rule"></span>
-        <span class="inline-flex items-center justify-center h-16 w-16 rounded-xl symbol-tile"><i class="h-8 w-8 i-hugeicons-security-check"></i></span><span class="connection-rule"></span>
-        <span class="inline-flex items-center justify-center h-16 w-16 rounded-xl symbol-tile"><i class="h-8 w-8 i-hugeicons-globe-02"></i></span>
+
+  <dl class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 mt-10">
+    @foreach(headlineMetrics as m)
+      <div class="p-6 rounded-xl stat-card">
+        <dt class="text-xs font-medium text-[var(--muted)]">{{ m.label }}</dt>
+        <dd class="mt-2 font-semibold text-3xl tracking-tight text-[var(--text)]">{{ m.value }}</dd>
+        <dd class="mt-2 text-xs leading-relaxed text-[var(--muted)]">{{ m.detail }}</dd>
       </div>
-      <h3 class="font-semibold text-xl tracking-tight">Web dashboard</h3>
-      <p class="mt-3 max-w-md leading-relaxed text-[var(--muted)] text-base">The dashboard is being built to show enrolled hosts, scan findings, CVE exposure, and firewall events.</p>
-    </article>
-    <article class="md:col-span-2 p-7 md:p-9 rounded-xl desktop-panel">
-      <div aria-hidden="true" class="pb-12 pt-3"><span class="inline-flex items-center justify-center h-16 w-16 rounded-xl desktop-symbol"><i class="h-8 w-8 i-hugeicons-computer"></i></span></div>
-      <h3 class="font-semibold text-xl tracking-tight">Native macOS app and CLI</h3>
-      <p class="mt-3 leading-relaxed text-[var(--muted)] text-base">A native Mac app, a menu bar companion, and a terminal CLI are planned.</p>
-    </article>
+    @endforeach
+  </dl>
+
+  <div class="mt-8 overflow-x-auto rounded-xl table-shell">
+    <table class="w-full text-left text-sm bench-table">
+      <caption class="sr-only">Measured zavd versus clamd memory, latency, and parity benchmarks</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="px-5 py-3.5 font-semibold">Workload</th>
+          <th scope="col" class="px-5 py-3.5 font-semibold">Guardian zavd</th>
+          <th scope="col" class="px-5 py-3.5 font-semibold">clamd baseline</th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach(benchmarkRows as row)
+          <tr>
+            <td class="px-5 py-3.5 font-medium">{{ row.metric }}</td>
+            <td class="px-5 py-3.5 font-semibold text-[var(--accent)]">{{ row.zav }}</td>
+            <td class="px-5 py-3.5 text-[var(--muted)]">{{ row.clamd }}</td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
   </div>
 </section>
 
-<section id="engines" aria-labelledby="engines-heading" class="mx-auto px-5 py-20 md:px-8 md:py-24 max-w-6xl section-border">
+<section id="overview" aria-labelledby="overview-heading" class="mx-auto px-5 py-16 md:px-8 md:py-22 max-w-6xl section-border">
   <div class="max-w-2xl">
-    <h2 id="engines-heading" class="font-semibold text-3xl tracking-tight md:text-4xl section-title">Engines and integration</h2>
-    <p class="mt-5 max-w-xl leading-relaxed text-[var(--muted)]">zav and zig-waf can run independently of Guardian.</p>
+    <h2 id="overview-heading" class="font-semibold text-3xl tracking-tight md:text-4xl section-title">Native macOS app, operator console, and CLI</h2>
+    <p class="mt-4 leading-relaxed text-[var(--muted)] text-base">Run Guardian standalone on a Mac, across Linux servers via <code class="inline-code">zavd</code>, or across a fleet from a single self-hosted console.</p>
   </div>
-  <div class="mt-10">
-    <a href="https://github.com/zig-utils/zig-anti-virus" class="grid gap-3 grid-cols-1 md:gap-6 md:grid-cols-12 md:items-center py-6 rounded-lg engine-row">
-      <div class="flex gap-4 items-center md:col-span-4"><span aria-hidden="true" class="inline-flex items-center justify-center shrink-0 h-11 w-11 rounded-lg engine-icon"><i class="h-5 w-5 i-hugeicons-file-security"></i></span><h3 class="font-semibold text-lg tracking-tight">zav</h3></div>
-      <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-base">Zig malware scanning, a clamd-compatible daemon, host checks, and CVE automation.</p>
-      <span class="inline-flex gap-2 items-center md:col-span-2 md:justify-end font-medium text-sm">Source</span>
+  <div class="grid gap-5 grid-cols-1 md:grid-cols-3 mt-10">
+    <article class="p-7 rounded-xl desktop-panel">
+      <div aria-hidden="true" class="pb-7">
+        <span class="inline-flex items-center justify-center h-12 w-12 rounded-xl desktop-symbol">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="14" rx="2"/>
+            <path d="M8 20h8M12 18v2"/>
+          </svg>
+        </span>
+      </div>
+      <h3 class="font-semibold text-xl tracking-tight">Native macOS app</h3>
+      <p class="mt-3 leading-relaxed text-[var(--muted)] text-sm">Developer ID signed <code class="inline-code">Guardian.app</code> with a menu bar popover, live folder watching, reversible quarantine, and Endpoint Security blocking support.</p>
+    </article>
+
+    <article class="p-7 rounded-xl workspace-panel">
+      <div aria-hidden="true" class="pb-7">
+        <span class="inline-flex items-center justify-center h-12 w-12 rounded-xl symbol-tile">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="6" rx="1.5"/>
+            <rect x="3" y="14" width="18" height="6" rx="1.5"/>
+            <circle cx="7" cy="7" r="0.8" fill="currentColor"/>
+            <circle cx="7" cy="17" r="0.8" fill="currentColor"/>
+          </svg>
+        </span>
+      </div>
+      <h3 class="font-semibold text-xl tracking-tight">Fleet operator console</h3>
+      <p class="mt-3 leading-relaxed text-[var(--muted)] text-sm">Self-hosted web workspace for enrolled hosts, malware findings, CVE exposure audits, signed signature feeds, SARIF/STIX exports, and <code class="inline-code">zig-waf</code> rule management.</p>
+    </article>
+
+    <article class="p-7 rounded-xl workspace-panel">
+      <div aria-hidden="true" class="pb-7">
+        <span class="inline-flex items-center justify-center h-12 w-12 rounded-xl symbol-tile">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 17 10 11 4 5"/>
+            <line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+        </span>
+      </div>
+      <h3 class="font-semibold text-xl tracking-tight">CLI and clamd daemon</h3>
+      <p class="mt-3 leading-relaxed text-[var(--muted)] text-sm">Drop-in <code class="inline-code">zavd</code> Unix/TCP socket protocol already protecting production SMTP/IMAP mail and package registry uploads with fail-closed scanning.</p>
+    </article>
+  </div>
+</section>
+
+<section id="macos" aria-labelledby="macos-heading" class="mx-auto px-5 py-16 md:px-8 md:py-22 max-w-6xl section-border">
+  <div class="grid gap-10 grid-cols-1 lg:grid-cols-12">
+    <div class="lg:col-span-5">
+      <p class="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">macOS Security Architecture</p>
+      <h2 id="macos-heading" class="mt-3 font-semibold text-3xl tracking-tight md:text-4xl section-title">Built for macOS privacy and Endpoint Security</h2>
+      <p class="mt-4 leading-relaxed text-[var(--muted)] text-base">Guardian for macOS is engineered around Apple platform security boundaries: hardened runtime signing, least-privilege permissions, local-only signature evaluation, and strict kernel response deadlines.</p>
+      <dl class="mt-6 space-y-3 text-sm spec-list">
+        <div class="flex justify-between gap-4 py-2.5 spec-row">
+          <dt class="text-[var(--muted)]">Publisher</dt>
+          <dd class="font-medium text-right">Stacks.js, Inc.</dd>
+        </div>
+        <div class="flex justify-between gap-4 py-2.5 spec-row">
+          <dt class="text-[var(--muted)]">App bundle ID</dt>
+          <dd class="font-mono text-xs text-right">com.stacksjs.guardian</dd>
+        </div>
+        <div class="flex justify-between gap-4 py-2.5 spec-row">
+          <dt class="text-[var(--muted)]">System extension ID</dt>
+          <dd class="font-mono text-xs text-right">com.stacksjs.guardian.endpoint-security</dd>
+        </div>
+        <div class="flex justify-between gap-4 py-2.5 spec-row">
+          <dt class="text-[var(--muted)]">Minimum OS</dt>
+          <dd class="font-medium text-right">macOS 13.0 (Ventura) or later</dd>
+        </div>
+        <div class="flex justify-between gap-4 py-2.5 spec-row">
+          <dt class="text-[var(--muted)]">Distribution</dt>
+          <dd class="font-medium text-right">Developer ID signed (hardened runtime)</dd>
+        </div>
+      </dl>
+    </div>
+    <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:col-span-7">
+      @foreach(macosPillars as item)
+        <article class="p-6 rounded-xl stat-card">
+          <h3 class="font-semibold text-base tracking-tight">{{ item.title }}</h3>
+          <p class="mt-2.5 leading-relaxed text-[var(--muted)] text-sm">{{ item.body }}</p>
+        </article>
+      @endforeach
+    </div>
+  </div>
+</section>
+
+<section id="engines" aria-labelledby="engines-heading" class="mx-auto px-5 py-16 md:px-8 md:py-22 max-w-6xl section-border">
+  <div class="max-w-2xl">
+    <h2 id="engines-heading" class="font-semibold text-3xl tracking-tight md:text-4xl section-title">Standalone open-source engines</h2>
+    <p class="mt-4 max-w-xl leading-relaxed text-[var(--muted)] text-base">Every engine ships independently under an open-source license and can be deployed without the Guardian console.</p>
+  </div>
+  <div class="mt-8">
+    <a href="https://github.com/zig-utils/zig-anti-virus" class="grid gap-3 grid-cols-1 md:gap-6 md:grid-cols-12 md:items-center px-3 py-6 rounded-lg engine-row">
+      <div class="flex gap-3.5 items-center md:col-span-4">
+        <span aria-hidden="true" class="inline-flex items-center justify-center shrink-0 h-11 w-11 rounded-lg engine-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5L4.5 5.8v5.9c0 5 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.8 7.5-10.8V5.8L12 2.5z"/></svg>
+        </span>
+        <div>
+          <h3 class="font-semibold text-lg tracking-tight">zav</h3>
+          <span class="text-xs text-[var(--muted)]">v0.5.3 &middot; 6 targets</span>
+        </div>
+      </div>
+      <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-sm">Low-memory Zig anti-malware scanner, clamd-compatible daemon, host integrity checks, CVE lockfile auditor, C ABI (<code class="inline-code">libzav</code>), and TypeScript bindings.</p>
+      <span class="inline-flex gap-2 items-center md:col-span-2 md:justify-end font-medium text-sm">View source &rarr;</span>
     </a>
-    <a href="https://github.com/zig-utils/zig-waf" class="grid gap-3 grid-cols-1 md:gap-6 md:grid-cols-12 md:items-center py-6 rounded-lg engine-row">
-      <div class="flex gap-4 items-center md:col-span-4"><span aria-hidden="true" class="inline-flex items-center justify-center shrink-0 h-11 w-11 rounded-lg engine-icon"><i class="h-5 w-5 i-hugeicons-shield-01"></i></span><h3 class="font-semibold text-lg tracking-tight">zig-waf</h3></div>
-      <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-base">A standalone web application firewall. Its console is planned to become Guardian's HTTP protection workspace.</p>
-      <span class="inline-flex gap-2 items-center md:col-span-2 md:justify-end font-medium text-sm">Source</span>
+
+    <a href="https://github.com/zig-utils/zig-waf" class="grid gap-3 grid-cols-1 md:gap-6 md:grid-cols-12 md:items-center px-3 py-6 rounded-lg engine-row">
+      <div class="flex gap-3.5 items-center md:col-span-4">
+        <span aria-hidden="true" class="inline-flex items-center justify-center shrink-0 h-11 w-11 rounded-lg engine-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/></svg>
+        </span>
+        <div>
+          <h3 class="font-semibold text-lg tracking-tight">zig-waf</h3>
+          <span class="text-xs text-[var(--muted)]">OWASP CRS &middot; WAF-73</span>
+        </div>
+      </div>
+      <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-sm">Standalone web application firewall in Zig with OWASP Core Rule Set compatibility, virtual patching, and an embedded operator console synced directly into Guardian.</p>
+      <span class="inline-flex gap-2 items-center md:col-span-2 md:justify-end font-medium text-sm">View source &rarr;</span>
     </a>
-    <a href="https://github.com/stacksjs/guardian/blob/main/docs/PLAN.md" class="grid gap-3 grid-cols-1 md:gap-6 md:grid-cols-12 md:items-center py-6 rounded-lg engine-row">
-      <div class="flex gap-4 items-center md:col-span-4"><span aria-hidden="true" class="inline-flex items-center justify-center shrink-0 h-11 w-11 rounded-lg engine-icon"><i class="h-5 w-5 i-hugeicons-code-square"></i></span><h3 class="font-semibold text-base tracking-tight">@stacksjs/malware</h3></div>
-      <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-base">The planned framework integration for scanning untrusted files in Stacks applications.</p>
-      <span class="inline-flex gap-2 items-center md:col-span-2 md:justify-end font-medium text-sm">Plan</span>
+
+    <a href="https://github.com/stacksjs/stacks" class="grid gap-3 grid-cols-1 md:gap-6 md:grid-cols-12 md:items-center px-3 py-6 rounded-lg engine-row">
+      <div class="flex gap-3.5 items-center md:col-span-4">
+        <span aria-hidden="true" class="inline-flex items-center justify-center shrink-0 h-11 w-11 rounded-lg engine-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        </span>
+        <div>
+          <h3 class="font-semibold text-base tracking-tight">@stacksjs/malware &amp; @stacksjs/waf</h3>
+          <span class="text-xs text-[var(--muted)]">Stacks framework</span>
+        </div>
+      </div>
+      <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-sm">First-party TypeScript middleware and upload scan hooks for Stacks applications, SFTP, backups, Git LFS, image pipelines, and reverse proxies.</p>
+      <span class="inline-flex gap-2 items-center md:col-span-2 md:justify-end font-medium text-sm">View Stacks &rarr;</span>
     </a>
   </div>
 </section>
 
-<section id="development" aria-labelledby="development-heading" class="mx-auto pb-20 px-5 md:pb-24 md:px-8 max-w-6xl">
-  <div class="grid gap-9 grid-cols-1 md:grid-cols-5 md:items-center p-7 md:p-12 rounded-xl development-panel">
+<section id="verification" aria-labelledby="verification-heading" class="mx-auto pb-20 px-5 md:pb-24 md:px-8 max-w-6xl">
+  <div class="grid gap-8 grid-cols-1 md:grid-cols-5 md:items-center p-7 md:p-12 rounded-xl development-panel">
     <div class="md:col-span-3">
-      <h2 id="development-heading" class="font-semibold text-3xl tracking-tight">Development roadmap</h2>
-      <p class="mt-4 max-w-md leading-relaxed text-[var(--muted)] text-base">See what has shipped and which features are still in development on GitHub.</p>
+      <h2 id="verification-heading" class="font-semibold text-2xl md:text-3xl tracking-tight">Transparent benchmarks and privacy guarantees</h2>
+      <p class="mt-3.5 max-w-lg leading-relaxed text-[var(--muted)] text-base">Inspect the full reproducible qualification report, review every line of source code on GitHub, or read our local-first privacy and permissions policy.</p>
     </div>
-    <div class="flex flex-col gap-4 items-start md:col-span-2 md:items-end">
-      <a href="https://github.com/stacksjs/guardian/issues" class="inline-flex gap-2.5 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-primary">Explore the issues</a>
+    <div class="flex flex-wrap gap-3 items-center md:col-span-2 md:justify-end">
+      <a href="/privacy" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-secondary">Privacy &amp; Security</a>
+      <a href="https://github.com/stacksjs/guardian/blob/main/docs/QUALIFICATION.md" class="inline-flex gap-2 items-center justify-center px-5 py-3 min-h-11 font-medium text-sm whitespace-nowrap rounded-md button-primary">Qualification report</a>
     </div>
   </div>
 </section>
-
 
 <style>
-  .hero-title { font-size: clamp(2.5rem, 4.8vw, 3.65rem); line-height: 1.08; letter-spacing: -0.055em; }
+  .hero-title { font-size: clamp(2.25rem, 4.6vw, 3.55rem); line-height: 1.08; letter-spacing: -0.045em; }
   .section-title { line-height: 1.16; letter-spacing: -0.035em; }
-  .button-primary { color: var(--button-text); background: var(--button); border: 1px solid var(--button); transition: transform 160ms ease, opacity 160ms ease; }
-  .button-primary:hover { opacity: 0.85; }
+  .eyebrow-pill { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border); }
+  .inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.88em; white-space: nowrap; padding: 0.1em 0.38em; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+  .button-primary, .button-primary:link, .button-primary:visited { color: var(--button-text); background: var(--button); border: 1px solid var(--button); transition: transform 160ms ease, opacity 160ms ease; text-decoration: none; }
+  .button-primary:hover { opacity: 0.88; }
   .button-primary:active, .button-secondary:active { transform: translateY(1px); }
-  .button-secondary { border: 1px solid var(--border); background: var(--canvas); transition: background 160ms ease, transform 160ms ease; }
+  .button-secondary, .button-secondary:link, .button-secondary:visited { border: 1px solid var(--border); background: var(--canvas); color: var(--text); transition: background 160ms ease, transform 160ms ease; text-decoration: none; }
   .button-secondary:hover { background: var(--surface); }
   .hub-mark { background: var(--accent-soft); color: var(--accent); }
   .architecture { background: var(--diagram); border: 1px solid var(--border); }
   .architecture-hub { background: var(--canvas); border: 1px solid var(--border); }
-  .architecture-branches { position: relative; height: 45px; margin: 0 16.667%; border-top: 1px solid var(--connector); transform: translateY(23px); }
-  .architecture-branches::before { content: ''; position: absolute; left: 50%; bottom: 100%; height: 24px; border-left: 1px solid var(--connector); }
-  .architecture-branches::after { content: ''; position: absolute; inset: 0; height: 22px; border-left: 1px solid var(--connector); border-right: 1px solid var(--connector); }
+  .architecture-branches { position: relative; height: 42px; margin: 0 16.667%; border-top: 1px solid var(--connector); transform: translateY(21px); }
+  .architecture-branches::before { content: ''; position: absolute; left: 50%; bottom: 100%; height: 22px; border-left: 1px solid var(--connector); }
+  .architecture-branches::after { content: ''; position: absolute; inset: 0; height: 20px; border-left: 1px solid var(--connector); border-right: 1px solid var(--connector); }
   .engine-node { position: relative; background: var(--canvas); border: 1px solid var(--border); }
-  .engine-node:nth-child(2)::before { content: ''; position: absolute; left: 50%; bottom: 100%; height: 22px; border-left: 1px solid var(--connector); }
+  .engine-node:nth-child(2)::before { content: ''; position: absolute; left: 50%; bottom: 100%; height: 20px; border-left: 1px solid var(--connector); }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); }
+  .table-shell { border: 1px solid var(--border); background: var(--canvas); }
+  .bench-table { border-collapse: collapse; }
+  .bench-table thead { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .bench-table tbody tr + tr { border-top: 1px solid var(--border); }
+  .spec-row { border-bottom: 1px solid var(--border); }
   .workspace-panel { background: var(--surface); border: 1px solid var(--border); }
   .desktop-panel { background: var(--accent-soft); border: 1px solid var(--border); }
-  .symbol-tile { flex-shrink: 0; background: var(--canvas); color: var(--muted); border: 1px solid var(--border); }
-  .connection-rule { height: 1px; max-width: 42px; flex: 1; background: var(--connector); }
+  .symbol-tile { flex-shrink: 0; background: var(--canvas); color: var(--accent); border: 1px solid var(--border); }
   .desktop-symbol { background: var(--canvas); color: var(--accent); border: 1px solid var(--border); }
-  .engine-row { border-bottom: 1px solid var(--border); transition: background 160ms ease; }
+  .engine-row { border-bottom: 1px solid var(--border); transition: background 160ms ease; text-decoration: none; }
   .engine-row:hover { background: var(--surface); }
   .engine-icon { color: var(--accent); background: var(--accent-soft); }
   .development-panel { background: var(--surface); border: 1px solid var(--border); }
