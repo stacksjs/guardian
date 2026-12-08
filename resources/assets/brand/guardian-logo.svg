@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -200 1935 520" width="1935" height="520" role="img" aria-label="Guardian">
+  <!-- Horizontal lockup: mark plus the drawn wordmark (strokes, no font dependency). -->
+  <g transform="translate(-74.700,-217.400) scale(0.9115)">
+    <path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 V250" fill="none" stroke="#263728" stroke-width="60" stroke-linejoin="miter"/>
+    <rect x="264" y="232" width="166" height="60" fill="#5dd39e"/>
+  </g>
+  <g transform="translate(447,0)">
+    <g fill="none" stroke="#263728" stroke-width="40"><circle cx="70" cy="70" r="70"/><path d="M140,-20 V180 a70,70 0 0 1 -70,70 H20"/><path d="M214,-20 V80 a60,60 0 0 0 120,0 V-20 M334,60 V160"/><circle cx="478" cy="70" r="70"/><path d="M548,-20 V160"/><path d="M622,160 V-20 M622,70 a70,70 0 0 1 70,-70 h14"/><circle cx="816" cy="70" r="70"/><path d="M886,-130 V160"/><path d="M960,-20 V160"/><circle cx="1104" cy="70" r="70"/><path d="M1174,-20 V160"/><path d="M1248,160 V-20 M1248,60 a60,60 0 0 1 120,0 V160"/></g>
+    <circle cx="960" cy="-86" r="27" fill="#263728"/>
+  </g>
+</svg>

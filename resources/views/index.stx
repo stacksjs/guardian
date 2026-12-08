@@ -60,10 +60,7 @@ const macosPillars = [
 <section aria-labelledby="hero-heading" class="grid gap-12 grid-cols-1 items-center lg:gap-10 lg:grid-cols-2 mx-auto pb-16 pt-10 px-5 md:pb-24 md:pt-14 md:px-8 max-w-6xl">
   <div>
     <p class="inline-flex gap-2 items-center mb-6 px-3 py-1.5 rounded-full text-xs font-medium eyebrow-pill">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 2.5L4.5 5.8v5.9c0 5 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.8 7.5-10.8V5.8L12 2.5z"/>
-        <path d="M8.7 12.4l2.3 2.3 4.5-4.5"/>
-      </svg>
+      <svg width="14" height="14" viewBox="26 37 460 460" fill="none" stroke="currentColor" stroke-width="60" aria-hidden="true"><path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 H264"/></svg>
       Open source security by Stacks.js, Inc.
     </p>
     <h1 id="hero-heading" class="font-semibold tracking-tight hero-title">Low-memory malware scanning,<span class="block text-[var(--muted)]">macOS protection, and a web firewall.</span></h1>
@@ -81,10 +78,7 @@ const macosPillars = [
     </div>
     <div class="flex flex-col items-center mt-7 mx-auto px-5 py-6 max-w-xs rounded-xl architecture-hub">
       <span aria-hidden="true" class="inline-flex items-center justify-center h-12 w-12 rounded-xl hub-mark">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M12 2.5L4.5 5.8v5.9c0 5 3.2 9.4 7.5 10.8 4.3-1.4 7.5-5.8 7.5-10.8V5.8L12 2.5z"/>
-          <path d="M8.7 12.4l2.3 2.3 4.5-4.5"/>
-        </svg>
+        <svg width="26" height="26" viewBox="26 37 460 460" fill="none" stroke="currentColor" stroke-width="60" aria-hidden="true"><path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 H264"/></svg>
       </span>
       <p class="mt-3.5 font-semibold text-xl tracking-tight">Guardian</p>
       <p class="mt-1 text-[var(--muted)] text-xs text-center">macOS app &middot; CLI &middot; Operator console</p>

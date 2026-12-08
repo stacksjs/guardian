@@ -79,7 +79,7 @@ function toggleTheme(): void {
       <header class="flex lg:hidden items-center justify-between px-4 h-16 border-b gd-border gd-surface">
         <a href="/dashboard" class="flex gap-2.5 items-center font-semibold tracking-tight">
           <span aria-hidden="true" class="inline-flex items-center justify-center h-8 w-8 rounded-lg gd-brand-mark">
-            <i class="h-4 w-4 i-hugeicons-security-check"></i>
+            <svg width="16" height="16" viewBox="26 37 460 460" fill="none" stroke="currentColor" stroke-width="60" aria-hidden="true"><path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 H264"/></svg>
           </span>
           <span>Guardian</span>
         </a>
@@ -97,7 +97,7 @@ function toggleTheme(): void {
         <div class="hidden lg:flex items-center justify-between px-5 h-16 border-b gd-border">
           <a href="/dashboard" class="flex gap-2.5 items-center font-semibold text-base tracking-tight">
             <span aria-hidden="true" class="inline-flex items-center justify-center h-8 w-8 rounded-lg gd-brand-mark">
-              <i class="h-4 w-4 i-hugeicons-security-check"></i>
+              <svg width="16" height="16" viewBox="26 37 460 460" fill="none" stroke="currentColor" stroke-width="60" aria-hidden="true"><path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 H264"/></svg>
             </span>
             <span>Guardian</span>
           </a>

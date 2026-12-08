@@ -4,12 +4,17 @@
       <stop offset="0%" stop-color="#171c19"/>
       <stop offset="100%" stop-color="#202c23"/>
     </linearGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6045"/><stop offset="1" stop-color="#11231a"/></linearGradient>
   </defs>
   <rect width="1200" height="630" fill="url(#bg)"/>
   <rect x="48" y="48" width="1104" height="534" rx="24" fill="none" stroke="#343e35" stroke-width="2"/>
-  <rect x="96" y="100" width="64" height="64" rx="14" fill="#2b3b2b" stroke="#4c5c4e" stroke-width="1.5"/>
-  <path d="M128 113L113 119.5V131.2C113 140.8 119.4 149.2 128 151.5C136.6 149.2 143 140.8 143 131.2V119.5L128 113Z" fill="#396447" stroke="#d9e7d4" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M121.5 132L126 136.5L135.5 127" fill="none" stroke="#f8faf7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(96,100)">
+    <rect width="64" height="64" rx="14" fill="url(#plate)"/>
+    <g transform="translate(5.120,4.380) scale(0.105)">
+      <path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 V250" fill="none" stroke="#f1f6ee" stroke-width="60"/>
+      <rect x="264" y="232" width="166" height="60" fill="#5dd39e"/>
+    </g>
+  </g>
   <text x="180" y="143" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">Guardian</text>
   <text x="1080" y="140" text-anchor="end" fill="#abc5a7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="22" font-weight="500">Stacks.js, Inc.</text>
   <text x="96" y="255" fill="#e9eee7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif" font-size="56" font-weight="700" letter-spacing="-1.6">Low-memory malware scanning,</text>

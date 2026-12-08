@@ -12,6 +12,8 @@ export default {
     appName: 'Guardian',
     bundleId: 'com.stacksjs.guardian',
     agent: true,
+    // The square 1024px source; the build makes the `.icns` from it.
+    icon: 'resources/assets/images/app-icon.png',
     nativeScreens: ['Main'],
     window: { width: 1120, height: 740, minWidth: 780, minHeight: 520 },
   },

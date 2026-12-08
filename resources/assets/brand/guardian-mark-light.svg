@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Guardian">
+  <!-- Guardian mark: a shield drawn as the letter G. The bar is the live "protected" signal. -->
+  <path d="M400,178 V144 A40,40 0 0 0 360,104 H152 A40,40 0 0 0 112,144 V262 C112,334 170,390 256,428 C342,390 400,334 400,262 V250" fill="none" stroke="#f1f6ee" stroke-width="60" stroke-linejoin="miter"/>
+  <rect x="264" y="232" width="166" height="60" fill="#5dd39e"/>
+</svg>
