@@ -62,6 +62,9 @@ jobs:
 
           # 1. 10,000-file cold vs warm strace proof on real non-loop ext4
           ./zig-out/bin/p640-probe setup "$WORK/corpus" "$WORK/test.zavdb" 10000
+          # Flush newly created corpus files to disk so Linux cachestat(2) sees nr_dirty=0, nr_writeback=0
+          sync
+          echo "dirty_expire_centisecs=$(cat /proc/sys/vm/dirty_expire_centisecs) dirty_writeback_centisecs=$(cat /proc/sys/vm/dirty_writeback_centisecs)"
           echo "=== COLD STRACE (10,000 files) ==="
           strace -c -e trace=openat,read,pread64,mmap ./zig-out/bin/p640-probe cold "$WORK/corpus" "$WORK/cache.zavc" "$WORK/test.zavdb" 10000
           echo "=== WARM STRACE (10,000 unchanged files) ==="
