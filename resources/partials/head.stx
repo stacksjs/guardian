@@ -29,8 +29,11 @@ const headDescription = typeof pageDescription !== 'undefined' && pageDescriptio
   : 'Guardian by Stacks.js, Inc. Low-memory anti-malware scanning, native macOS Endpoint Security protection, host hardening, and web firewall management.'
 const headPath = typeof canonicalPath !== 'undefined' && canonicalPath ? canonicalPath : '/'
 const canonicalUrl = siteUrl ? `${siteUrl}${headPath}` : ''
-// These three are cached for a year at one URL (browsers and the CDN), so a
-// redesign needs a new URL to be seen. Bump this when any of them changes.
+// stx versions the icon links below in production (`/favicon.stx-<hash>.svg`),
+// and a URL that carries its own query is left alone, so they take none. The
+// social image names a full address, which the installed stx does not version
+// yet: crawlers and the CDN keep their copy of one URL, so bump this when
+// og-image.png changes.
 const brandAssetVersion = '2'
 const ogImageUrl = `${siteUrl}/og-image.png?v=${brandAssetVersion}`
 
@@ -71,9 +74,9 @@ const structuredData = JSON.stringify({
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#171c19" media="(prefers-color-scheme: dark)">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg?v={{ brandAssetVersion }}">
-<link rel="icon" href="/favicon.ico?v={{ brandAssetVersion }}" sizes="32x32">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ brandAssetVersion }}">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{{ appName }}">
 <meta property="og:title" content="{{ headTitle }}">
