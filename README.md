@@ -39,4 +39,10 @@ Guardian signs and serves its rule pack and CVE index to enrolled hosts. Setup (
 the `GUARDIAN_FEED_*` and `NVD_API_KEY` variables, the zav binary), the endpoints, how hosts pin
 the key, and why ClamAV databases are never served: [docs/FEEDS.md](docs/FEEDS.md).
 
+## Program qualification
+
+Measured `zavd` vs `clamd` memory and throughput benchmarks, live production mail and package
+registry cutover verification, desktop Developer ID verification, and release candidate readiness:
+[docs/QUALIFICATION.md](docs/QUALIFICATION.md).
+
 Read more at [stacksjs.com/docs](https://stacksjs.com/docs).

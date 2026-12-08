@@ -1,0 +1,74 @@
+# Guardian Program Qualification Report (`P13.01`)
+
+This report consolidates measured memory, throughput, latency, parity, live production cutover, desktop, and ecosystem gate evidence for the Guardian program (`stacksjs/guardian#45`).
+
+> **Release status:** Release candidates are prepared and verified below. Per project policy (`AGENTS.md`), **no public 1.0 release has been cut**; maintainer approval is required before publishing any 1.0 release.
+
+## 1. Engine Performance and Memory Qualification (`zavd` vs `clamd`)
+
+All engine figures come from committed result files in `zig-utils/zig-anti-virus` (`bench/results/`, `docs/experiments/`) and live production measurements taken directly from `/proc/<pid>/smaps_rollup` and `systemd` cgroup accounting on Linux 6.8 (`x86_64`) before and after cutover.
+
+| Metric | Program Target | `zavd` Measured | `clamd` Baseline / Live | Gate | Evidence |
+|---|---:|---:|---:|---|---|
+| Live Linux 6.8 production daemon (3,641,390 compiled ClamAV signatures, 294 MiB `.zavdb`) | <= 24 MiB idle | **4.09 MiB** idle / **4.87 MiB** post-scan `Private_Dirty` (17.87 MiB RSS, 16.33 MiB PSS, 0 kB swap) | **1,187.15 MiB** (`clamav-daemon`, same host) | **PASS** (244x lower private-dirty; > 1.15 GiB RAM reclaimed) | `pantry-pm/pantry#364`, `mail-os/mail#24`, `stacksjs/guardian#44` |
+| Idle private-dirty memory (16 workers, macOS arm64, `ReleaseFast`) | <= 24 MiB | **5.22 MiB** (5.95 MiB RSS) | 1,200 to 4,000 MiB | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
+| Nominal mixed-load private-dirty (8 clients, 8,892 scans, 0 errors) | <= 64 MiB | **22.11 MiB** (23.08 MiB RSS) | 1,500 to 4,500 MiB | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
+| Peak 16-worker pressure (16 clients x 2 MiB streams, 445 scans, 0 errors) | bounded | **30.88 MiB** (49.53 MiB RSS) | > 2 GiB | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
+| 100 consecutive live `RELOAD`s under sustained load (delta) | <= 2 MiB | **+1.45 MiB** (30.86 -> 32.31 MiB, 100/100 ok, 0 scan errors) | 2x spike (2.5 to 8 GiB) | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
+| 1,000 concurrent 1 MiB `INSTREAM`s (1 GiB total in flight) | 0 failures | **1000/1000 OK**, **31.41 MiB** private-dirty (32.38 MiB RSS) | > 1 GiB / drops | **PASS** | `zig-anti-virus/docs/experiments/E14-concurrency.md` |
+| `INSTREAM` single-stream latency (p50 / p99, mixed corpus) | bounded | **0.95 ms** p50 / **9.06 ms** p99 | 20 to 150 ms | **PASS** | `zig-anti-virus/docs/experiments/E14-concurrency.md` |
+| Startup to `PING` (warm cache) | < 50 ms | **13.3 ms** | 8,000 to 25,000 ms | **PASS** | `zig-anti-virus/bench/harness.zig` |
+| Full ClamAV CVD compile time (`main.cvd` + `daily.cld` + `bytecode.cvd`) | offline | **26.3 s** (3,641,109 sigs -> 294 MiB `.zavdb`) | N/A (parsed in RAM every start) | **PASS** | Live Linux 6.8 host (`v0.5.3`) |
+| Differential parity vs `clamscan --bytecode=no` (libclamav 1.5.4) | >= 99.5%, 0 FP | **100.0%** (129 cases, 3,562 checks, 0 FP) | baseline | **PASS** | `zig-anti-virus/docs/experiments/E9-parity.md` |
+| Warm rescan speedup (`ScanCache`) | >= 20x, flat dirty | **67.5x** warm speedup (249.71 ms -> 3.70 ms), **+0.00 MiB** over 500k inserts, 0 stale CLEAN | N/A | **PASS** | `zig-anti-virus/docs/experiments/E10-scan-cache.md`, `E5-memory.md` |
+| Linux `fanotify` permission overhead (uncached / cached, p99) | <= 100 us / <= 20 us | **+0.25 us** / **+0.00 us** | N/A | **PASS** | `zig-anti-virus/docs/experiments/E11-fanotify-latency.md` |
+| Desktop macOS agent (`Guardian.app` + FSEvents) | live detection, low RAM | **13.5 MiB** startup / **26.8 MiB** post-scan RSS; **714.8 MB/s** scan throughput (25 MiB, 100 files, 0 FP); **103 ms** plain / **102 ms** zipped EICAR quarantine | N/A | **PASS** | `stacksjs/guardian#42` |
+
+## 2. Live Production Cutover Verification (`P12.07`, `P12.08`, `P12.15`)
+
+A single unprivileged `guardian-zavd.service` (`v0.5.3`, `User=zav`, `Group=zav`, `/run/zav/zavd.sock`, `LocalSocketMode 0660`, `RuntimeDirectoryMode=0750`, hourly `guardian-zav-update.timer`) serves both production services on Linux 6.8:
+
+- **Pantry Registry (`pantry-pm/pantry#364`, closed):**
+  - `GET https://registry.pantry.dev/ready` reports `status: "ready"`, `malwareScanning.ready: true`, `version: "zav 0.1.1/1161257861633920988"`.
+  - Live EICAR tarball publish (`POST /publish`): rejected with **HTTP 422** `MALWARE_DETECTED` (`verdict: "blocked"`, `signature: "Eicar-Test-Signature"`, **21 ms**), zero stored metadata/tarball (`404`/`404`).
+  - Live scanner-outage fail-closed rehearsal (socket temporarily hidden): rejected with **HTTP 503** `MALWARE_SCAN_UNAVAILABLE` (`retryable: true`, **5 ms**), zero writes (`404`/`404`), immediate recovery to `ready: true`.
+  - `clamav-daemon.service` and `clamav-daemon.socket` stopped and disabled, reclaiming > 1.15 GiB of host memory.
+- **Mail Server (`mail-os/mail#24`, closed):**
+  - `mail.service` runs with `SupplementaryGroups=zav`, `SMTP_CLAMAV_TRANSPORT=unix:/run/zav/zavd.sock`, `SMTP_CLAMAV_FAIL_MODE=closed`.
+  - Authenticated SMTP submission (STARTTLS 587) with EICAR attachment: rejected (`554 5.7.1 Message rejected by malware scanner: Eicar-Test-Signature`).
+  - Authenticated SMTP submission (STARTTLS 587) with clean message: accepted and verified delivered to `INBOX` over IMAPS (993).
+  - Authenticated IMAP `APPEND` (IMAPS 993) with EICAR attachment: refused (`NO Message rejected by malware scanner`), `INBOX` unchanged.
+  - Zero daemon restarts (`NRestarts=0`) after eliminating a `ReleaseFast` stack overflow in `fmt.scan.walkFormat` (`837.9 KiB -> 21.8 KiB`, 38.4x reduction, `zig-utils/zig-anti-virus#129`).
+
+## 3. Phase Gate Inventory
+
+| Phase / Key | Repository and Issue | Summary | Status |
+|---|---|---|---|
+| `P2.20` | `zig-utils/zig-mime#8` | `zig-mime` `v0.1.2` released without `zig-bench` in consumer fetches | Closed |
+| `P3.15` | `zig-utils/zig-anti-virus#17` | Full ClamAV hash signature compilation and raw file scanning | Closed |
+| `P5.18` | `zig-utils/zig-anti-virus#56` | CAB, CHM, NSIS, ISO9660, and DMG container parsers | Closed |
+| `P5.19` | `zig-utils/zig-anti-virus#57` | UPX unpacker (PE/ELF/Mach-O) and container coverage | Closed |
+| `P6.23` | `zig-utils/zig-anti-virus#81` | `zav` / `zavd` daemon, C ABI, and `@zig-utils/anti-virus` TypeScript package | Closed |
+| `P6.40` | `zig-utils/zig-anti-virus#127` | Persisted scan cache hardening (descriptor keys, engine identity, CAS seqlock, mount-class gate, writer admission) | Hardening landed (`30c1c71`, `24a2dbb`); Linux 6.8+ kernel runtime evidence in progress |
+| `P7.19` | `zig-utils/zig-anti-virus#100` | Host, CVE, and watch layers verified on Linux and macOS | Closed |
+| `P8.13` to `P8.25` | `stacksjs/stacks#3335`, `#3336`; `ts-broadcasting#159`; `ts-sftp#22`; `ts-git-lfs#1`; `ts-backups#1890`; `ts-images#1955`; `rpx#2278`; `zig-sftp#1`; `ts-heic#22`; `ts-avif#35`; `ts-videos#1004` | Framework `@stacksjs/malware` and ecosystem scan hooks | All Closed |
+| `P9.32`, `P9.35` | `stacksjs/stacks#3338`, `zig-utils/zig-waf#74` | `@stacksjs/waf` middleware and WAF-73 v1.0 qualification | Closed |
+| `P10.16` | `stacksjs/guardian#37` | Guardian dashboard tests (149/149), typecheck, lint (280 files), browser QA | Closed |
+| `P11.05` | `craft-native/craft#567` | Atomic `.part` downloads, scan hook, and `com.apple.quarantine` Gatekeeper verification | Closed |
+| `P11.08` | `stacksjs/guardian#42` | Signed Developer ID `Guardian.app` (hardened runtime), live plain/zipped EICAR FSEvents quarantine, 16/16 Light/Dark UI verification | Closed |
+| `P12.07`, `P12.08`, `P12.11`, `P12.13`, `P12.15` | `mail-os/mail#24`, `pantry-pm/pantry#364`, `stacksjs/attic#5`, `bughq/bughq#32`, `stacksjs/guardian#44` | Live mail and registry cutovers, Attic and bughq integrations, live EICAR rollout gate | All Closed |
+| `P7.17`, `P11.09` | `zig-utils/zig-anti-virus#98`, `stacksjs/guardian#43` | macOS Endpoint Security (`ES_EVENT_TYPE_AUTH_OPEN`) blocking + System Extension signing | Open (`needs-human`: awaits Apple approval of `com.apple.developer.endpoint-security.client` entitlement on team `3JJRNQW6B7`) |
+
+## 4. Release Candidates Ready for Maintainer Review
+
+1. **`zig-utils/zig-anti-virus` `v0.5.3`:**
+   - GitHub Release published with 13 assets covering all 6 targets (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, `freebsd-x64`) for both `zav`/`zavd` binaries and `libzav` C ABI + `zav.h`, plus `checksums.txt`.
+   - Includes `v0.5.3` stack-overflow fix (`#129`), 20x SIMD static TLS reduction, Zig 0.17.1 Linux `aarch64` `AT.HWCAP` compatibility, unverified `.cld` compilation fix, and `-Dbench` guard (`#128`).
+2. **`zig-utils/zig-mime` `v0.1.2`:**
+   - Released and pinned cleanly in both `zig-anti-virus` and `mail-os/mail` with zero `zig-bench` fetch in consumer builds.
+3. **Guardian Web Dashboard, CLI (`guardian`), and Native macOS App (`Guardian.app`):**
+   - Full test suite: `149/149` passing (1,312 assertions).
+   - Lint (`./buddy lint`): 280 files, 0 errors, 0 warnings.
+   - Typecheck (`bun run typecheck`): 0 errors across app, `@stacksjs/guardian-core`, and CLI.
+   - Desktop bundle: `storage/framework/desktop/macos/Guardian.app` built via `bun scripts/build-desktop-app.ts`, signed with Developer ID Application (`TeamIdentifier=3JJRNQW6B7`, hardened runtime `flags=0x10000(runtime)`), verified via `codesign --verify --deep --strict --verbose=2`.
+   - Ready for maintainer review and explicit go/no-go approval before any public 1.0 release.
