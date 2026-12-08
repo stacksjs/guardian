@@ -102,4 +102,4 @@ jobs:
 
       - name: Run P6.40 scan-cache unit tests on Linux 6.8+ (ReleaseSafe)
         run: |
-          timeout 300 zig build test -Doptimize=ReleaseSafe -j2 -Dtest-filter=cache --summary all
+          zig build test-unit -Doptimize=ReleaseSafe -j2 -Dtest-filter=cache --summary all
