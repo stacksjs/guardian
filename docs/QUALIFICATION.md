@@ -20,7 +20,7 @@ All engine figures come from committed result files in `zig-utils/zig-anti-virus
 | Startup to `PING` (warm cache) | < 50 ms | **13.3 ms** | 8,000 to 25,000 ms | **PASS** | `zig-anti-virus/bench/harness.zig` |
 | Full ClamAV CVD compile time (`main.cvd` + `daily.cld` + `bytecode.cvd`) | offline | **26.3 s** (3,641,109 sigs -> 294 MiB `.zavdb`) | N/A (parsed in RAM every start) | **PASS** | Live Linux 6.8 host (`v0.5.3`) |
 | Differential parity vs `clamscan --bytecode=no` (libclamav 1.5.4) | >= 99.5%, 0 FP | **100.0%** (129 cases, 3,562 checks, 0 FP) | baseline | **PASS** | `zig-anti-virus/docs/experiments/E9-parity.md` |
-| Warm rescan speedup (`ScanCache`) | >= 20x, flat dirty | **67.5x** warm speedup (249.71 ms -> 3.70 ms), **+0.00 MiB** over 500k inserts, 0 stale CLEAN | N/A | **PASS** | `zig-anti-virus/docs/experiments/E10-scan-cache.md`, `E5-memory.md` |
+| Warm rescan speedup and hardened Linux cache (`ScanCache`, `P6.40`) | >= 20x, < 2 MiB dirty, 0 stale CLEAN | **170.1x** Linux 7.0 `ext4` (`335.90 -> 1.97 ms`) / **67.5x** macOS APFS; 10k-file `strace` **`50,023 -> 20` syscalls** (`10,000/10,000` hits); **`+2,044 KiB` (< 2 MiB)** `Private_Dirty` vs `+16,388 KiB` control; `ext4`/`XFS`/`btrfs` write-notify **PASS**; **58/58** `ReleaseSafe` cache tests **PASS** | N/A | **PASS** | `zig-anti-virus/docs/experiments/E10-scan-cache.md`, `zig-utils/zig-anti-virus#127` |
 | Linux `fanotify` permission overhead (uncached / cached, p99) | <= 100 us / <= 20 us | **+0.25 us** / **+0.00 us** | N/A | **PASS** | `zig-anti-virus/docs/experiments/E11-fanotify-latency.md` |
 | Desktop macOS agent (`Guardian.app` + FSEvents) | live detection, low RAM | **13.5 MiB** startup / **26.8 MiB** post-scan RSS; **714.8 MB/s** scan throughput (25 MiB, 100 files, 0 FP); **103 ms** plain / **102 ms** zipped EICAR quarantine | N/A | **PASS** | `stacksjs/guardian#42` |
 
@@ -49,7 +49,7 @@ A single unprivileged `guardian-zavd.service` (`v0.5.3`, `User=zav`, `Group=zav`
 | `P5.18` | `zig-utils/zig-anti-virus#56` | CAB, CHM, NSIS, ISO9660, and DMG container parsers | Closed |
 | `P5.19` | `zig-utils/zig-anti-virus#57` | UPX unpacker (PE/ELF/Mach-O) and container coverage | Closed |
 | `P6.23` | `zig-utils/zig-anti-virus#81` | `zav` / `zavd` daemon, C ABI, and `@zig-utils/anti-virus` TypeScript package | Closed |
-| `P6.40` | `zig-utils/zig-anti-virus#127` | Persisted scan cache hardening (descriptor keys, engine identity, CAS seqlock, mount-class gate, writer admission) | Hardening landed (`30c1c71`, `24a2dbb`); Linux 6.8+ kernel runtime evidence in progress |
+| `P6.40` | `zig-utils/zig-anti-virus#127` | Hardened persisted scan cache (descriptor keys, engine identity, CAS seqlock, mount-class gate, writer admission, `< 2 MiB` `Private_Dirty`, 10k `strace` `50,023 -> 20`, `ext4`/`XFS`/`btrfs` write-notify, 58/58 Linux `ReleaseSafe` tests) | Closed |
 | `P7.19` | `zig-utils/zig-anti-virus#100` | Host, CVE, and watch layers verified on Linux and macOS | Closed |
 | `P8.13` to `P8.25` | `stacksjs/stacks#3335`, `#3336`; `ts-broadcasting#159`; `ts-sftp#22`; `ts-git-lfs#1`; `ts-backups#1890`; `ts-images#1955`; `rpx#2278`; `zig-sftp#1`; `ts-heic#22`; `ts-avif#35`; `ts-videos#1004` | Framework `@stacksjs/malware` and ecosystem scan hooks | All Closed |
 | `P9.32`, `P9.35` | `stacksjs/stacks#3338`, `zig-utils/zig-waf#74` | `@stacksjs/waf` middleware and WAF-73 v1.0 qualification | Closed |
