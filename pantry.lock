@@ -5,11 +5,11 @@
     "": {
       "name": "guardian",
       "dependencies": {
-        "@stacksjs/actions": "^0.75.803",
-        "@stacksjs/env": "^0.75.803",
-        "@stacksjs/path": "^0.75.803",
+        "@stacksjs/actions": "^0.75.805",
+        "@stacksjs/env": "^0.75.805",
+        "@stacksjs/path": "^0.75.805",
         "@stacksjs/stx": "0.2.1021",
-        "stacks": "^0.75.803"
+        "stacks": "^0.75.805"
       },
       "devDependencies": {
         "@actions/expressions": "0.3.61",

@@ -7,6 +7,7 @@ export type { AnalyticsOverview, TrafficDataPoint, AnalyticsMetricPoint, PageDat
 export { resolveApiBaseUrl } from '@stacksjs/defaults/functions/api-url.ts'
 export { get, post, put, patch, del, createResource, useApi, DashboardApiEnvironmentError } from '@stacksjs/defaults/functions/api.ts'
 export type { ApiResponse, ApiError } from '@stacksjs/defaults/functions/api.ts'
+export { safeAuthReturn, requestedAuthReturn, withAuthReturn, socialSignInHref } from '@stacksjs/defaults/functions/auth-return.ts'
 export { authGuard, isTwoFactorChallenge, isLoginResponse, safeAuthRedirect, clearDashboardClientCaches, useAuth, describeAuthError } from '@stacksjs/defaults/functions/auth.ts'
 export type { AuthComposable } from '@stacksjs/defaults/functions/auth.ts'
 export { fetchBillingOverview } from '@stacksjs/defaults/functions/billing/dashboard.ts'
