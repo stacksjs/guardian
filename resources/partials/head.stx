@@ -29,13 +29,10 @@ const headDescription = typeof pageDescription !== 'undefined' && pageDescriptio
   : 'Guardian by Stacks.js, Inc. Low-memory anti-malware scanning, native macOS Endpoint Security protection, host hardening, and web firewall management.'
 const headPath = typeof canonicalPath !== 'undefined' && canonicalPath ? canonicalPath : '/'
 const canonicalUrl = siteUrl ? `${siteUrl}${headPath}` : ''
-// stx versions the icon links below in production (`/favicon.stx-<hash>.svg`),
-// and a URL that carries its own query is left alone, so they take none. The
-// social image names a full address, which the installed stx does not version
-// yet: crawlers and the CDN keep their copy of one URL, so bump this when
-// og-image.png changes.
-const brandAssetVersion = '2'
-const ogImageUrl = `${siteUrl}/og-image.png?v=${brandAssetVersion}`
+// In production stx versions the icon links and this social image by content
+// (`/og-image.stx-<hash>.png`), so a changed file gets a new URL on its own.
+// A URL that carries its own query is left alone, so none of these take one.
+const ogImageUrl = `${siteUrl}/og-image.png`
 
 const structuredData = JSON.stringify({
   '@context': 'https://schema.org',

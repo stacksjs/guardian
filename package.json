@@ -64,11 +64,11 @@
     "build:desktop": "./buddy build:desktop"
   },
   "dependencies": {
-    "@stacksjs/actions": "^0.75.800",
-    "@stacksjs/env": "^0.75.800",
-    "@stacksjs/path": "^0.75.800",
-    "@stacksjs/stx": "0.2.1020",
-    "stacks": "^0.75.800"
+    "@stacksjs/actions": "^0.75.803",
+    "@stacksjs/env": "^0.75.803",
+    "@stacksjs/path": "^0.75.803",
+    "@stacksjs/stx": "0.2.1021",
+    "stacks": "^0.75.803"
   },
   "workspaces": [
     "packages/*",
@@ -86,9 +86,9 @@
   },
   "devDependencies": {
     "@actions/expressions": "0.3.61",
-    "@stacksjs/components": "0.2.1020",
+    "@stacksjs/components": "0.2.1021",
     "better-dx": "^0.2.39",
-    "bun-plugin-stx": "0.2.1020"
+    "bun-plugin-stx": "0.2.1021"
   },
   "overrides": {
     "ts-images": "0.2.36",
