@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@guardian/core": "workspace:*",
-    "@stacksjs/clapp": "^0.2.16"
+    "@stacksjs/clapp": "^0.2.17"
   },
   "scripts": {
     "typecheck": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false"
