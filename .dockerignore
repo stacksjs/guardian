@@ -11,3 +11,24 @@ storage/framework/**/storage/logs
 coverage
 *.log
 .DS_Store
+
+# Secrets and machine-local state never go into an image. Both Dockerfiles copy
+# from the repository root (`COPY . .`, `COPY ./storage`), so anything left here
+# would ship. The encrypted .env.production stays: it is decrypted at run time
+# with DOTENV_PRIVATE_KEY_PRODUCTION, which is not in the build context.
+.env
+.env.keys
+.env.local
+.env.*.local
+*.pem
+*.key
+storage/cloud
+storage/keys
+storage/framework/runtime
+storage/framework/stx
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.sqlite.snapshot
+**/*.sqlite.snapshot-wal
+**/*.sqlite.snapshot-shm
