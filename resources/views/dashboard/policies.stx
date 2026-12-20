@@ -4,6 +4,9 @@
 import { listPoliciesWithAssignments } from '../../../app/Guardian/operator-api'
 import { loadPageData } from '../../../app/Guardian/page-load'
 
+// Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
+definePageMeta({ middleware: ['auth', 'viewer'] })
+
 const pageTitle = 'Policies'
 const navKey = 'policies'
 const { data, loadError } = loadPageData('policies', () => listPoliciesWithAssignments())

@@ -6,6 +6,9 @@ import { listAuditLogs } from '../../../app/Guardian/operator-api'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { getSettingsSnapshot } from '../../../app/Guardian/settings'
 
+// Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
+definePageMeta({ middleware: ['auth', 'viewer'] })
+
 const pageTitle = 'Settings'
 const navKey = 'settings'
 const { data: page, loadError } = loadPageData('settings', () => ({

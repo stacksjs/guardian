@@ -5,6 +5,9 @@ import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryFlag, queryText } from '../../../app/Guardian/page-query'
 
+// Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
+definePageMeta({ middleware: ['auth', 'viewer'] })
+
 const pageTitle = 'Vulnerabilities'
 const navKey = 'vulnerabilities'
 // `?cve=` and `?kev=true` narrow the list, as the overview and risk deductions link to it.

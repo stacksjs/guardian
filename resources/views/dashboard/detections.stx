@@ -5,6 +5,9 @@ import { getDetectionDetail, listDetections } from '../../../app/Guardian/operat
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
+// Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
+definePageMeta({ middleware: ['auth', 'viewer'] })
+
 const pageTitle = 'Detections'
 const navKey = 'detections'
 const { data: initial, loadError } = loadPageData('detections', () => listDetections())

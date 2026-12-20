@@ -5,6 +5,9 @@ import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
+// Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
+definePageMeta({ middleware: ['auth', 'viewer'] })
+
 const pageTitle = 'Hosts'
 const navKey = 'hosts'
 const { data: page, loadError } = loadPageData('hosts', () => {
