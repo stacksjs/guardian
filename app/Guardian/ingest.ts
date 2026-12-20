@@ -582,7 +582,6 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
   return { created, replayed }
 }
 
-/** Upsert host findings by their stable key. */
 /** Checks and keys in a findings report's coverage: as many as a report can name, no more. */
 const MAX_COVERAGE_ENTRIES = 2000
 
