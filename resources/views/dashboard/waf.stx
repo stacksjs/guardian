@@ -96,6 +96,12 @@ async function graduateSite(siteIndex: number): Promise<void> {
     errorMsg.set(`Enter why ${site} is ready to block before graduating it.`)
     return
   }
+  const ok = await stxConfirm(`The WAF on ${site} starts blocking every request its rules match, instead of only logging it. A false positive then turns a real visitor away until the site is rolled back.`, {
+    title: 'Graduate to blocking?',
+    confirmText: 'Start blocking',
+    type: 'warning',
+  })
+  if (!ok) return
   try {
     const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/graduate`, {
       method: 'POST',

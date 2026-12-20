@@ -8,6 +8,9 @@ const navKey = 'hosts'
 const hosts = listHosts()
 const hostDetails = hosts.map(h => getHostDetail(h.id)).filter(Boolean)
 const defaultHostId = (hosts.find(h => h.score < 100) ?? hosts[0])?.id ?? 0
+// Host names are chosen by the agent, so confirmations read them from the escaped payload.
+const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
+defineClientPayload({ hostNames })
 </script>
 <script client>
 const mintedToken = state('')
@@ -69,6 +72,12 @@ async function submitSuppression(): Promise<void> {
 }
 
 async function revokeHost(id: number): Promise<void> {
+  const ok = await stxConfirm(`${hostNames[id] ?? `Host #${id}`} stops being trusted at once: its credential stops working, so it can no longer report or take commands. Enrolling it again under the same name takes a new enrolment token.`, {
+    title: 'Revoke this host?',
+    confirmText: 'Revoke',
+    type: 'error',
+  })
+  if (!ok) return
   errorMsg.set('')
   try {
     const res = await fetch(`/api/hosts/${id}/revoke`, { method: 'POST' })
@@ -81,6 +90,12 @@ async function revokeHost(id: number): Promise<void> {
 }
 
 async function rotateHostKey(id: number): Promise<void> {
+  const ok = await stxConfirm(`The current credential of ${hostNames[id] ?? `host #${id}`} stops working at once. The new one is shown here once, and the host cannot report until it is installed there.`, {
+    title: 'Rotate this host\'s key?',
+    confirmText: 'Rotate key',
+    type: 'warning',
+  })
+  if (!ok) return
   errorMsg.set('')
   rotatedCredential.set('')
   try {

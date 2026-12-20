@@ -136,7 +136,7 @@ async function deletePolicy(policyId: number): Promise<void> {
   const ok = await stxConfirm(`"${policyName}" is deleted for good. It is assigned to nothing, so no host changes.`, {
     title: 'Delete this policy?',
     confirmText: 'Delete policy',
-    type: 'warning',
+    type: 'error',
   })
   if (!ok) return
   errorMsg.set('')

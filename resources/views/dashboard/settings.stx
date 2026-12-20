@@ -72,6 +72,12 @@ async function saveRetention(): Promise<void> {
 }
 
 async function runPruneNow(): Promise<void> {
+  const ok = await stxConfirm('Telemetry older than each saved retention window is deleted for good, now. Held quarantine items and the audit log are kept.', {
+    title: 'Prune telemetry now?',
+    confirmText: 'Prune now',
+    type: 'error',
+  })
+  if (!ok) return
   retentionBusy.set(true)
   errorMsg.set('')
   message.set('')

@@ -54,6 +54,12 @@ async function approvePatch(id: number): Promise<void> {
     errorMsg.set(`Enter why virtual patch #${id} should roll out before approving it.`)
     return
   }
+  const ok = await stxConfirm(`A new policy version with patch #${id} is published to the WAF controller and assigned to every node serving its site. It starts in detection mode.`, {
+    title: 'Roll out this virtual patch?',
+    confirmText: 'Roll out',
+    type: 'warning',
+  })
+  if (!ok) return
   try {
     const res = await fetch(`/api/operator/virtual-patches/${id}/approve`, {
       method: 'POST',
