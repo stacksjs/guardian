@@ -22,5 +22,6 @@ export default {
     // 'global.anthropic.claude-sonnet-5-5',
   ],
 
-  deploy: true, // deploys AI endpoints
+  // Guardian calls no model, so a deploy should provision no AI endpoint for it.
+  deploy: false,
 } satisfies AiConfig
