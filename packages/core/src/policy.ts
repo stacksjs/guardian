@@ -58,6 +58,10 @@ export function defaultPolicy(name = 'default'): GuardianPolicy {
 
 /** Limits on what a policy may list, so one policy stays cheap to store, push and apply. */
 export const POLICY_LIMITS = {
+  // The name, description and schedule are kept in the dashboard's policies table at these lengths.
+  nameLength: 120,
+  descriptionLength: 1000,
+  scheduleLength: 120,
   exclusions: 256,
   patternLength: 512,
   paths: 256,
@@ -91,8 +95,10 @@ export function validatePolicy(policy: unknown): string[] {
   if (!policy || typeof policy !== 'object')
     return ['Policy must be an object']
   const p = policy as Partial<GuardianPolicy>
-  if (!p.name || typeof p.name !== 'string' || p.name.length > 120)
-    errors.push('name must be a string between 1 and 120 characters')
+  if (!p.name || typeof p.name !== 'string' || p.name.length > POLICY_LIMITS.nameLength)
+    errors.push(`name must be a string between 1 and ${POLICY_LIMITS.nameLength} characters`)
+  if (p.description !== undefined && p.description !== null && (typeof p.description !== 'string' || p.description.length > POLICY_LIMITS.descriptionLength))
+    errors.push(`description must be at most ${POLICY_LIMITS.descriptionLength} characters`)
   if (!Array.isArray(p.surfaces)) {
     errors.push('surfaces must be an array')
   }
@@ -121,8 +127,8 @@ export function validatePolicy(policy: unknown): string[] {
         errors.push('limits.timeoutMs must be at least 100 ms')
     }
   }
-  if (p.schedule !== undefined && p.schedule !== null && typeof p.schedule !== 'string')
-    errors.push('schedule must be a cron string or null')
+  if (p.schedule !== undefined && p.schedule !== null && (typeof p.schedule !== 'string' || p.schedule.length > POLICY_LIMITS.scheduleLength))
+    errors.push(`schedule must be a cron string of at most ${POLICY_LIMITS.scheduleLength} characters, or null`)
   if (p.suppressions !== undefined) {
     if (!Array.isArray(p.suppressions)) {
       errors.push('suppressions must be an array')

@@ -8,6 +8,7 @@ import {
   EICAR_TEST_STRING,
   EngineClient,
   GuardianApiClient,
+  POLICY_LIMITS,
   QuarantineStore,
   defaultPolicy,
   diffPolicies,
@@ -250,6 +251,16 @@ describe('@guardian/core policy, reports, and API client', () => {
     finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('refuses a description or schedule longer than a saved policy keeps, and a description that is not text', () => {
+    const base = defaultPolicy('production')
+    expect(validatePolicy({ ...base, description: 'x'.repeat(POLICY_LIMITS.descriptionLength) })).toEqual([])
+    expect(validatePolicy({ ...base, description: 'x'.repeat(POLICY_LIMITS.descriptionLength + 1) })).toEqual([`description must be at most ${POLICY_LIMITS.descriptionLength} characters`])
+    expect(validatePolicy({ ...base, description: 42 as never })).toEqual([`description must be at most ${POLICY_LIMITS.descriptionLength} characters`])
+    expect(validatePolicy({ ...base, description: null as never })).toEqual([])
+    expect(validatePolicy({ ...base, schedule: '0 3 * * *' })).toEqual([])
+    expect(validatePolicy({ ...base, schedule: '*'.repeat(POLICY_LIMITS.scheduleLength + 1) })).toEqual([`schedule must be a cron string of at most ${POLICY_LIMITS.scheduleLength} characters, or null`])
   })
 
   it('maps severity to CLI exit codes', () => {
