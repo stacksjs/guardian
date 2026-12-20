@@ -140,7 +140,7 @@ function toggleTheme(): void {
       <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0">
         <div class="mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 max-w-7xl">
           @if(readOnly)
-            <div class="flex items-center justify-between mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
+            <div class="flex items-center justify-between gap-3 mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
               <span>Signed in with read-only access. Controls that change something are turned off; only a Guardian operator can use them.</span>
               <span class="gd-badge gd-badge-neutral">Read-only</span>
             </div>
@@ -236,7 +236,7 @@ function toggleTheme(): void {
   .gd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .gd-input { width: 100%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--canvas); color: var(--text); font-size: 0.875rem; }
   .gd-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .gd-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
+  .gd-badge { display: inline-flex; align-items: center; flex-shrink: 0; white-space: nowrap; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
   .gd-badge-danger { background: var(--danger-soft); color: var(--danger); }
   .gd-badge-warn, .gd-badge-stale { background: var(--warn-soft); color: var(--warn); }
   /* Severity, most to least: a filled critical, then high and medium in the warning colour, then
