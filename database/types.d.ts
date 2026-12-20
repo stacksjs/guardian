@@ -580,7 +580,7 @@ declare module '@stacksjs/database' {
       updated_at: string | null
       inventory_run: string
       package: string
-      ecosystem: "dpkg" | "rpm" | "apk" | "homebrew" | "pantry" | "npm" | "pypi" | "go" | "cargo" | "macos-app"
+      ecosystem: "dpkg" | "rpm" | "apk" | "homebrew" | "pantry" | "npm" | "pypi" | "go" | "cargo" | "maven" | "rubygems" | "nuget" | "packagist" | "macos-app" | "other"
       installed_version: string
       fixed_version: string
       cve_id: string
@@ -841,7 +841,7 @@ declare module '@stacksjs/database' {
       updated_at: string | null
       finding_key: string
       check: string
-      category: "malware" | "network" | "kernel" | "persistence" | "privilege" | "hardening" | "integrity"
+      category: "malware" | "process" | "network" | "kernel" | "boot" | "persistence" | "access" | "credential" | "privilege" | "hardening" | "container" | "integrity" | "vulnerability"
       severity: "info" | "low" | "medium" | "high" | "critical"
       title: string
       remediation: string
