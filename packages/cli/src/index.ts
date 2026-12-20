@@ -221,6 +221,7 @@ export function createCLI(ctx: CliContext = {}) {
 }
 
 export * from './commands'
+export * from './daemon-instance'
 export * from './daemon-loop'
 export * from './service'
 export * from './duration'

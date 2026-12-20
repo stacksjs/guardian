@@ -40,6 +40,7 @@ import {
   severityRank,
   ZavToolError,
 } from '@guardian/core'
+import { claimDaemonInstance, DaemonRunningError, type ProcessStartedAt, runningDaemon, stopDaemonInstance } from './daemon-instance'
 import { GuardianDaemonAgent } from './daemon-loop'
 import { type HostFeedResult, feedInstallPath, updateHostFeeds } from './feeds'
 import { hostPolicyFiles, loadHostPolicy } from './host-policy'
@@ -55,6 +56,10 @@ export interface CliContext {
   env?: Record<string, string | undefined>
   /** Reads standard input to its end; defaults to reading `process.stdin`. */
   readStdin?: () => Promise<string>
+  /** How to ask when a process started, for telling the daemon from a process reusing its pid. */
+  processStartedAt?: ProcessStartedAt
+  /** How `daemon stop` signals the daemon; defaults to SIGTERM. */
+  signalDaemon?: (pid: number) => void
 }
 
 /** The variable `guardian enrol` reads its token from when none is given otherwise. */
@@ -835,53 +840,77 @@ export async function runDaemonCommand(
   }
 
   if (action === 'status') {
-    const pid = fs.existsSync(paths.pidFile) ? Number(fs.readFileSync(paths.pidFile, 'utf8').trim()) : null
-    let running = false
-    if (pid && Number.isInteger(pid) && pid > 0) {
-      try {
-        process.kill(pid, 0)
-        running = true
-      }
-      catch {
-        running = false
-      }
-    }
+    const daemon = runningDaemon(paths.pidFile, ctx.processStartedAt)
     const engine = new EngineClient(ctx.engineOptions)
     const healthy = await engine.ping()
     return {
       exitCode: 0,
-      data: { running, pid: running ? pid : null, engineHealthy: healthy },
-      humanText: running
-        ? `Guardian daemon running (pid ${pid}), engine ${healthy ? 'healthy' : 'unreachable'}.`
+      data: { running: daemon !== null, pid: daemon?.pid ?? null, engineHealthy: healthy },
+      humanText: daemon
+        ? `Guardian daemon running (pid ${daemon.pid}), engine ${healthy ? 'healthy' : 'unreachable'}.`
         : `Guardian daemon is stopped. Engine ${healthy ? 'available' : 'unreachable'}.`,
     }
   }
 
   if (action === 'stop') {
-    if (!fs.existsSync(paths.pidFile))
-      return { exitCode: 0, data: { stopped: false, reason: 'not running' }, humanText: 'Guardian daemon is not running.' }
-    const pid = Number(fs.readFileSync(paths.pidFile, 'utf8').trim())
-    try {
-      if (Number.isInteger(pid) && pid > 0)
-        process.kill(pid, 'SIGTERM')
+    const outcome = await stopDaemonInstance(paths.pidFile, { startedAt: ctx.processStartedAt, signal: ctx.signalDaemon })
+    switch (outcome.state) {
+      case 'not-running':
+        return {
+          exitCode: 0,
+          data: { stopped: false, reason: 'not running', removedStalePidFile: outcome.removedStale },
+          humanText: outcome.removedStale
+            ? 'Guardian daemon is not running; removed a pid file that named no running daemon, and signalled nothing.'
+            : 'Guardian daemon is not running.',
+        }
+      case 'stopped':
+        return { exitCode: 0, data: { stopped: true, pid: outcome.pid }, humanText: `Stopped Guardian daemon (pid ${outcome.pid}).` }
+      case 'not-permitted':
+        return {
+          exitCode: 4,
+          data: { stopped: false, pid: outcome.pid, error: 'not permitted to signal the daemon' },
+          humanText: `Error: the daemon (pid ${outcome.pid}) belongs to another user; stop it as that user, or through its service manager.`,
+        }
+      case 'still-running':
+        return {
+          exitCode: 4,
+          data: { stopped: false, pid: outcome.pid, error: 'the daemon did not stop' },
+          humanText: `Error: the daemon (pid ${outcome.pid}) was asked to stop but is still running.`,
+        }
     }
-    catch {
-      // Already stopped
-    }
-    fs.unlinkSync(paths.pidFile)
-    return { exitCode: 0, data: { stopped: true, pid }, humanText: `Stopped Guardian daemon (pid ${pid}).` }
   }
 
   // action === 'start': run autonomous daemon loop (`--foreground`), single tick (`--once`),
   // or quick startup/PID registration for non-blocking CLI invocation.
   if (options.once) {
+    // One tick at a time per data directory: a tick beside the running daemon's would poll the
+    // same commands and flush the same spool.
+    let release: () => void
+    try {
+      release = claimDaemonInstance(paths.pidFile, ctx.processStartedAt)
+    }
+    catch (error) {
+      if (!(error instanceof DaemonRunningError))
+        throw error
+      return {
+        exitCode: 4,
+        data: { started: false, error: error.message, pid: error.pid },
+        humanText: `Error: ${error.message}; its next tick does the same work.`,
+      }
+    }
     const agent = new GuardianDaemonAgent({
       dataDir: paths.dir,
       engineOptions: ctx.engineOptions,
       fetchImpl: ctx.fetchImpl,
     })
-    const summary = await agent.runTick()
-    await agent.stop()
+    let summary: Awaited<ReturnType<GuardianDaemonAgent['runTick']>>
+    try {
+      summary = await agent.runTick()
+      await agent.stop()
+    }
+    finally {
+      release()
+    }
     return {
       exitCode: 0,
       data: { started: true, mode: 'once', tick: summary },
@@ -895,8 +924,17 @@ export async function runDaemonCommand(
       intervalMs: options.intervalMs,
       engineOptions: ctx.engineOptions,
       fetchImpl: ctx.fetchImpl,
+      processStartedAt: ctx.processStartedAt,
     })
-    await agent.start()
+    try {
+      await agent.start()
+    }
+    catch (error) {
+      if (!(error instanceof DaemonRunningError))
+        throw error
+      await agent.stop()
+      return { exitCode: 4, data: { started: false, error: error.message, pid: error.pid }, humanText: `Error: ${error.message}.` }
+    }
     await new Promise<void>((resolve) => {
       const shutdown = () => {
         process.off('SIGTERM', shutdown)
@@ -1132,22 +1170,12 @@ export async function runDoctorCommand(
     }
   }
 
-  // 6. Daemon PID liveness
-  const pid = fs.existsSync(paths.pidFile) ? Number(fs.readFileSync(paths.pidFile, 'utf8').trim()) : null
-  let daemonRunning = false
-  if (pid && Number.isInteger(pid) && pid > 0) {
-    try {
-      process.kill(pid, 0)
-      daemonRunning = true
-    }
-    catch {
-      daemonRunning = false
-    }
-  }
+  // 6. Daemon liveness: the recorded process, not merely some process with its pid.
+  const daemon = runningDaemon(paths.pidFile, ctx.processStartedAt)
   checks.push({
     name: 'daemon',
-    status: daemonRunning ? 'pass' : 'warn',
-    detail: daemonRunning ? `Daemon active (pid ${pid})` : 'Daemon is not currently running',
+    status: daemon ? 'pass' : 'warn',
+    detail: daemon ? `Daemon active (pid ${daemon.pid})` : 'Daemon is not currently running',
   })
 
   const hasFail = checks.some(c => c.status === 'fail')

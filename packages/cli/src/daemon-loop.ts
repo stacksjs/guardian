@@ -12,6 +12,7 @@
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { claimDaemonInstance, type ProcessStartedAt } from './daemon-instance'
 import {
   EngineClient,
   type EngineClientOptions,
@@ -42,6 +43,8 @@ export interface DaemonLoopOptions {
   fetchImpl?: typeof fetch
   spoolBaseBackoffMs?: number
   onTick?: (summary: DaemonTickSummary) => void
+  /** How to ask when a process started; tests replace it. */
+  processStartedAt?: ProcessStartedAt
 }
 
 export interface DaemonCommandExecution {
@@ -304,6 +307,7 @@ export class GuardianDaemonAgent {
   private timer: ReturnType<typeof setTimeout> | null = null
   private inFlight: Promise<DaemonTickSummary> | null = null
   private stopped = false
+  private releaseInstance: (() => void) | null = null
 
   constructor(options: DaemonLoopOptions) {
     this.options = options
@@ -476,10 +480,13 @@ export class GuardianDaemonAgent {
     }
   }
 
+  /**
+   * Run the loop until `stop`. Throws `DaemonRunningError` when another daemon is already running
+   * for this data directory: two would poll the same commands and flush the same spool.
+   */
   async start(): Promise<void> {
+    this.releaseInstance ??= claimDaemonInstance(this.pidFile, this.options.processStartedAt)
     this.stopped = false
-    fs.mkdirSync(path.dirname(this.pidFile), { recursive: true })
-    fs.writeFileSync(this.pidFile, `${process.pid}\n`, { mode: 0o600 })
     const intervalMs = normalizeIntervalMs(this.options.intervalMs)
     // Each wait is the interval give or take 10%, so a fleet restarted together spreads out
     // instead of polling the server in lockstep. The next tick is scheduled only after this one
@@ -509,13 +516,7 @@ export class GuardianDaemonAgent {
       }
     }
     await this.engine.close()
-    if (fs.existsSync(this.pidFile)) {
-      try {
-        fs.unlinkSync(this.pidFile)
-      }
-      catch {
-        // Ignore race
-      }
-    }
+    this.releaseInstance?.()
+    this.releaseInstance = null
   }
 }

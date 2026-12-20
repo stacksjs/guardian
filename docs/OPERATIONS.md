@@ -73,6 +73,12 @@ It refuses a server reached over plaintext http, which would carry the token and
 credential in the clear, unless the server is on the same machine or `--allow-insecure-http` is
 passed. The desktop app has no such override.
 
+One daemon runs per data directory: `daemon start` and `daemon start --once` refuse while another
+is running. `daemon.pid` records the daemon's pid and when it started, and `daemon stop` signals
+that process only while the system still reports that start time, so it never signals a process
+that has since been given the pid. It waits for the daemon to exit, and a daemon owned by another
+user is left for that user or its service manager to stop.
+
 ### Reports sent while the server is away
 
 `--report` sends a scan, host check or audit to the server. When the server cannot take it, because
