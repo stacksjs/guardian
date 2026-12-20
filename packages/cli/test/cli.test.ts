@@ -100,6 +100,29 @@ describe('@guardian/cli commands', () => {
     expect(validateScanReportForIngest(res.data)).toEqual([])
   })
 
+  it.skipIf(process.getuid?.() === 0)('does not call a scan clean when a file could not be read', async () => {
+    const dir = path.join(tmpDir, 'partly-unreadable')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'readable.txt'), 'fine\n')
+    const locked = path.join(dir, 'locked.txt')
+    fs.writeFileSync(locked, 'unreadable\n')
+    fs.chmodSync(locked, 0o000)
+    try {
+      const partial = await runScanCommand([dir], { json: true }, { dataDir })
+      expect(partial.data).toMatchObject({ files: 1, errors: 1, infected: 0 })
+      expect(partial.exitCode).toBe(4)
+
+      // A detection says more than the error, so its severity stays the exit code.
+      fs.writeFileSync(path.join(dir, 'eicar.com'), EICAR_TEST_STRING, 'ascii')
+      const found = await runScanCommand([dir], { json: true }, { dataDir })
+      expect(found.data).toMatchObject({ errors: 1, infected: 1 })
+      expect(found.exitCode).toBe(2)
+    }
+    finally {
+      fs.chmodSync(locked, 0o600)
+    }
+  })
+
   it('refuses --report on a host that is not enrolled before scanning or quarantining anything', async () => {
     const sample = path.join(tmpDir, 'unenrolled', 'dropper.bin')
     fs.mkdirSync(path.dirname(sample), { recursive: true })

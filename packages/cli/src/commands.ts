@@ -348,8 +348,10 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
 
     const matchingDetections = report.detections.filter(d => severityRank(d.severity) >= severityRank(minSev))
     const worst = maxSeverity(matchingDetections.map(d => d.severity))
-    // A report that was asked for and not delivered is an error, whatever the scan found.
-    const exitCode = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(worst, report.errors > 0 && report.files === 0)
+    // A report that was asked for and not delivered is an error, whatever the scan found. So is a
+    // file that could not be read when nothing was found, since the scan cannot call it clean; a
+    // detection's severity still says more than the error does.
+    const exitCode = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(worst, report.errors > 0 && worst === null)
 
     if (options.format === 'sarif') {
       if (delivery?.status === 'failed')

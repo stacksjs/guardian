@@ -41,7 +41,8 @@ Provision an operator or read-only analyst using the CLI:
 All commands work identically through the standalone `guardian` binary and `./buddy guardian:*`:
 
 ```bash
-# Scan paths or piped stdin (exit codes: 0 clean, 1 low/info, 2 med/high, 3 critical, 4 error)
+# Scan paths or piped stdin (exit codes: 0 clean, 1 low/info, 2 med/high, 3 critical,
+# 4 error, including a file it could not read when it found nothing)
 guardian scan /var/www/uploads --quarantine --report
 guardian scan /var/www/uploads --format sarif
 cat upload.bin | guardian scan - --json
