@@ -3,6 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
+import { tryLoadZavFfi } from '../../packages/core/src/engine'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, EngineClient } from '../../packages/core/src/index'
 
 const REPO_ROOT = path.resolve(import.meta.dir, '../..')
@@ -12,9 +13,13 @@ const ZAV_CHECKOUT = process.env.GUARDIAN_ZAV_REPO
     : path.resolve(REPO_ROOT, '../../Libraries/zig-anti-virus'))
 const ZAV_BIN = process.env.GUARDIAN_ZAV_BIN || path.join(ZAV_CHECKOUT, 'zig-out/bin/zav')
 const HAVE_ZAV = fs.existsSync(ZAV_BIN)
+// Both tests drive the native library through bun:ffi, not just the CLI. A
+// checkout can hold a built `zav` without `libzav` (a partial `zig build`),
+// so the precondition is the module actually loading, not the binary existing.
+const HAVE_NATIVE = HAVE_ZAV && (await tryLoadZavFfi()) !== null
 
 describe('native @zig-utils/anti-virus FFI and macOS FSEvents integration (#51)', () => {
-  it.skipIf(!HAVE_ZAV)('scans real compiled .zavdb buffers, files, and reloads cleanly via bun:ffi', async () => {
+  it.skipIf(!HAVE_NATIVE)('scans real compiled .zavdb buffers, files, and reloads cleanly via bun:ffi', async () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-ffi-e2e-')))
     try {
       const db1 = path.join(dir, 'v1.zavdb')
@@ -66,7 +71,7 @@ describe('native @zig-utils/anti-virus FFI and macOS FSEvents integration (#51)'
     }
   })
 
-  it.skipIf(!HAVE_ZAV || process.platform !== 'darwin')('runs DesktopAgentService on native macOS zav FSEvents and quarantines EICAR', async () => {
+  it.skipIf(!HAVE_NATIVE || process.platform !== 'darwin')('runs DesktopAgentService on native macOS zav FSEvents and quarantines EICAR', async () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-fsevents-')))
     const dataDir = path.join(dir, 'data')
     const watchedDir = path.join(dir, 'Downloads')
