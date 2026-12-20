@@ -135,6 +135,38 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
     expect(third[0].attempts).toBe(1)
   })
 
+  it('coalesces a concurrent burst into one alert, and keeps no cooldown for an alert nobody received', async () => {
+    const ch = upsertAlertChannel({ name: 'Burst Webhook', kind: 'webhook', url: 'https://burst.example.test/hook', secret: 'whsec_burst', enabled: true }, 'alert-op@example.test')
+    upsertAlertRule({ id: 'default-critical', name: 'Burst', enabled: true, eventKinds: ['detection'], minSeverity: 'high', cooldownMinutes: 10, channelIds: [ch.id] }, 'alert-op@example.test')
+    const event = (n: number) => ({ kind: 'detection' as const, severity: 'critical' as const, title: `Burst ${n}`, summary: 'burst', dedupKey: 'det:burst-host:Sig.Burst' })
+
+    let calls = 0
+    const slowFetch = (async () => {
+      calls++
+      await Bun.sleep(30)
+      return new Response('ok', { status: 200 })
+    }) as unknown as typeof fetch
+    const t0 = Date.parse('2026-12-07T09:00:00Z')
+    // Fifty events of one detection arriving together, as one ingest batch sends them.
+    const results = await Promise.all(Array.from({ length: 50 }, (_, n) => dispatchAlertEvent(event(n), { nowMs: t0, fetchImpl: slowFetch, baseDelayMs: 0 })))
+    expect(calls).toBe(1)
+    expect(results.flat().filter(d => d.status === 'delivered').length).toBe(1)
+
+    // A receiver that is down: the failure does not start a cooldown, so the next event tries again.
+    const down = (async () => new Response('down', { status: 503 })) as unknown as typeof fetch
+    const failed = await dispatchAlertEvent({ ...event(51), dedupKey: 'det:burst-host:Sig.Down' }, { nowMs: t0, fetchImpl: down, maxRetries: 1, baseDelayMs: 0 })
+    expect(failed[0]!.status).toBe('failed')
+    calls = 0
+    const retried = await dispatchAlertEvent({ ...event(52), dedupKey: 'det:burst-host:Sig.Down' }, { nowMs: t0 + 60_000, fetchImpl: slowFetch, baseDelayMs: 0 })
+    expect(retried[0]!.status).toBe('delivered')
+    expect(calls).toBe(1)
+
+    // Long-expired cooldowns are dropped instead of kept forever.
+    await dispatchAlertEvent({ ...event(53), dedupKey: 'det:burst-host:Sig.Later' }, { nowMs: t0 + 3 * 24 * 60 * 60_000, fetchImpl: slowFetch, baseDelayMs: 0 })
+    const stored = JSON.parse(db.selectFrom('guardian_settings').selectAll().where('key', '=', 'alert_cooldowns').first()!.value as string) as Record<string, number>
+    expect(Object.keys(stored)).toEqual(['default-critical:det:burst-host:Sig.Later'])
+  })
+
   it('dispatches live signed webhooks on critical detection and KEV ingest and exposes operator API', async () => {
     // The receiver listens on loopback, which outbound delivery refuses unless
     // the deployment opts in to private webhook destinations.

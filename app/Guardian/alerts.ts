@@ -9,6 +9,7 @@
 import * as crypto from 'node:crypto'
 import { mail } from '@stacksjs/email'
 import { HttpError } from '@stacksjs/error-handling'
+import { log } from '@stacksjs/logging'
 import { recordAudit } from './audit'
 import { getSettingRaw, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
@@ -105,6 +106,8 @@ const CHANNELS_KEY = 'alert_channels'
 const RULES_KEY = 'alert_rules'
 const DELIVERIES_KEY = 'alert_deliveries'
 const COOLDOWNS_KEY = 'alert_cooldowns'
+/** Cooldown entries are kept at least this long, and otherwise as long as the longest rule's. */
+const COOLDOWN_RECORD_MIN_MS = 24 * 60 * 60_000
 
 const FORBIDDEN_METADATA_KEYS = new Set([
   'bytes',
@@ -560,29 +563,30 @@ export async function dispatchAlertEvent(
     return []
 
   const rules = readJsonSetting<AlertRuleRecord[]>(RULES_KEY, defaultRules()).filter(r => r.enabled)
-  const cooldowns = readJsonSetting<Record<string, number>>(COOLDOWNS_KEY, {})
-  const deliveries: AlertDeliveryRecord[] = []
-  let cooldownsChanged = false
-
+  const matching: Array<{ rule: AlertRuleRecord, targets: AlertChannelRecord[] }> = []
   for (const rule of rules) {
     if (!rule.eventKinds.includes(event.kind))
       continue
     if (severityRank(event.severity) < severityRank(rule.minSeverity))
       continue
-
-    const targetChannels = rule.channelIds.length > 0
+    const targets = rule.channelIds.length > 0
       ? channels.filter(c => rule.channelIds.includes(c.id))
       : channels
+    if (targets.length > 0)
+      matching.push({ rule, targets })
+  }
+  if (matching.length === 0)
+    return []
 
-    if (targetChannels.length === 0)
-      continue
+  // Claim each rule's cooldown before the first await. Claiming after delivering let every event
+  // of a burst read the same empty cooldown and alert, each one, while the first was being sent.
+  const claimed = claimCooldowns(matching.map(m => m.rule), event.dedupKey, nowMs)
 
-    const cooldownKey = `${rule.id}:${event.dedupKey}`
-    const cooldownMs = rule.cooldownMinutes * 60_000
-    const lastFired = cooldowns[cooldownKey] ?? 0
-
-    if (cooldownMs > 0 && nowMs - lastFired < cooldownMs) {
-      for (const ch of targetChannels) {
+  const deliveries: AlertDeliveryRecord[] = []
+  for (const { rule, targets } of matching) {
+    const claim = claimed.get(rule.id)
+    if (!claim) {
+      for (const ch of targets) {
         deliveries.push({
           id: `del_${crypto.randomUUID().slice(0, 8)}`,
           channelId: ch.id,
@@ -598,18 +602,65 @@ export async function dispatchAlertEvent(
       }
       continue
     }
-
-    cooldowns[cooldownKey] = nowMs
-    cooldownsChanged = true
-
-    for (const ch of targetChannels)
-      deliveries.push(await deliverToChannel(ch, rule.id, event, options))
+    const sent: AlertDeliveryRecord[] = []
+    for (const ch of targets)
+      sent.push(await deliverToChannel(ch, rule.id, event, options))
+    deliveries.push(...sent)
+    // Nothing reached anyone: give the cooldown back, so the next event is not suppressed for an
+    // alert that was never seen.
+    if (sent.every(d => d.status === 'failed'))
+      releaseCooldown(claim)
   }
 
-  if (cooldownsChanged)
-    writeJsonSetting(COOLDOWNS_KEY, cooldowns, 'system:alerts')
   appendDeliveries(deliveries)
   return deliveries
+}
+
+interface CooldownClaim {
+  key: string
+  stampedAt: number
+  previous: number | undefined
+}
+
+/**
+ * Take the cooldown of every rule not already in one, in one write, and drop entries whose every
+ * cooldown has long run out so the record stays small. Returns the claims by rule id.
+ */
+function claimCooldowns(rules: AlertRuleRecord[], dedupKey: string, nowMs: number): Map<string, CooldownClaim> {
+  const claims = new Map<string, CooldownClaim>()
+  db.transaction(() => {
+    const cooldowns = readJsonSetting<Record<string, number>>(COOLDOWNS_KEY, {})
+    for (const rule of rules) {
+      const key = `${rule.id}:${dedupKey}`
+      const cooldownMs = rule.cooldownMinutes * 60_000
+      const lastFired = cooldowns[key]
+      if (cooldownMs > 0 && lastFired !== undefined && nowMs - lastFired < cooldownMs)
+        continue
+      claims.set(rule.id, { key, stampedAt: nowMs, previous: lastFired })
+      cooldowns[key] = nowMs
+    }
+    const longestMs = Math.max(COOLDOWN_RECORD_MIN_MS, ...readJsonSetting<AlertRuleRecord[]>(RULES_KEY, defaultRules()).map(r => r.cooldownMinutes * 60_000))
+    for (const [key, at] of Object.entries(cooldowns)) {
+      if (!Number.isFinite(at) || nowMs - at > longestMs)
+        delete cooldowns[key]
+    }
+    writeJsonSetting(COOLDOWNS_KEY, cooldowns, 'system:alerts')
+  })
+  return claims
+}
+
+function releaseCooldown(claim: CooldownClaim): void {
+  db.transaction(() => {
+    const cooldowns = readJsonSetting<Record<string, number>>(COOLDOWNS_KEY, {})
+    // Another event may have claimed it since; that claim is not ours to give back.
+    if (cooldowns[claim.key] !== claim.stampedAt)
+      return
+    if (claim.previous === undefined)
+      delete cooldowns[claim.key]
+    else
+      cooldowns[claim.key] = claim.previous
+    writeJsonSetting(COOLDOWNS_KEY, cooldowns, 'system:alerts')
+  })
 }
 
 /** Send a test notification directly to a specific channel, bypassing deduplication cooldowns. */
@@ -646,5 +697,7 @@ export async function sendTestAlert(
 export function notifyAlertSafely(event: AlertEventInput): void {
   if (listRawAlertChannels().every(c => !c.enabled))
     return
-  void dispatchAlertEvent(event).catch(() => {})
+  void dispatchAlertEvent(event).catch((err) => {
+    void Promise.resolve(log.error(`[alerts] ${event.kind} alert ${event.dedupKey} was not dispatched: ${err instanceof Error ? err.message : String(err)}`)).catch(() => {})
+  })
 }
