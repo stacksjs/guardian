@@ -791,3 +791,23 @@ describe('watching folders', () => {
     }
   }, 20_000)
 })
+
+describe('an engine socket that is down', () => {
+  it('is reported by status and doctor rather than thrown', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-socket-down-'))
+    const ctx = { dataDir: dir, engineOptions: { socketPath: path.join(dir, 'zavd.sock') } }
+    try {
+      const status = await runStatusCommand({}, ctx)
+      expect(status.exitCode).toBe(4)
+      expect(status.data).toMatchObject({ engine: { transport: 'socket', version: null, healthy: false } })
+      expect(status.humanText).toContain('Engine:     version unknown (socket, offline)')
+
+      const doctor = await runDoctorCommand({}, ctx)
+      expect(doctor.exitCode).toBe(4)
+      expect(doctor.data.checks.find(c => c.name === 'engine')).toMatchObject({ status: 'fail', detail: 'Engine unreachable via socket' })
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

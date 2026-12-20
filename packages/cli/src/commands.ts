@@ -1067,6 +1067,22 @@ export async function runDaemonCommand(
   }
 }
 
+/**
+ * The engine's version, or null when it cannot say: a socket engine that is down answers no
+ * VERSION, and `status` and `doctor` exist to describe exactly that state.
+ */
+async function engineVersionIfReachable(engine: EngineClient, healthy: boolean): Promise<string | null> {
+  if (!healthy)
+    return null
+  try {
+    return await engine.version()
+  }
+  catch {
+    // It answered PING and then stopped answering: as unknown as if it had never answered.
+    return null
+  }
+}
+
 export async function runStatusCommand(
   _options: { json?: boolean } = {},
   ctx: CliContext = {},
@@ -1087,7 +1103,7 @@ export async function runStatusCommand(
     unavailable = err.message
   }
   const healthy = unavailable === null && await engine.ping()
-  const version = await engine.version()
+  const version = await engineVersionIfReachable(engine, healthy)
   const coverage = engine.coverage()
   await engine.close()
 
@@ -1115,7 +1131,7 @@ export async function runStatusCommand(
 
   const lines = [
     `Guardian status (${data.platform})`,
-    `Engine:     ${version} (${engine.transport}, ${healthy ? 'healthy' : 'offline'})`,
+    `Engine:     ${version ?? 'version unknown'} (${engine.transport}, ${healthy ? 'healthy' : 'offline'})`,
     ...(coverage.mode === 'baseline' ? [`Coverage:   EICAR test signature only, no real malware detection (${coverage.degradedReason})`] : []),
     `Enrolment:  ${enrolled ? `${enrolled.hostName} on ${enrolled.serverUrl} (host #${enrolled.hostId})` : 'Not enrolled'}`,
     `Policy:     ${policy.name} (fail-closed: ${policy.failClosed ? 'on' : 'off'})`,
@@ -1160,7 +1176,7 @@ export async function runDoctorCommand(
     engineUnavailable = err.message
   }
   const engineHealthy = engineUnavailable === null && await engine.ping()
-  const engineVersion = await engine.version()
+  const engineVersion = await engineVersionIfReachable(engine, engineHealthy)
   const engineCoverage = engine.coverage()
   await engine.close()
   checks.push({
