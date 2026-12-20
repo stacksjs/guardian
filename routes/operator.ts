@@ -15,7 +15,7 @@ import {
 } from '../app/Guardian/alerts'
 import { sweepSecurityAlerts } from '../app/Guardian/alert-sweeper'
 import { recordAudit, resolveActor } from '../app/Guardian/audit'
-import { generateCompliancePostureReport, postureReportToMarkdown, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
+import { generateCompliancePostureReport, postureReportToMarkdown, readPolicySimulationInput, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
 import { checkGuardianHealth, renderPrometheusMetrics } from '../app/Guardian/observability'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
 import { buildPostgresMonthlyPartitionSql, getRetentionPolicy, openAuditArchive, pruneExpiredTelemetry, writeAuditLogsArchive } from '../app/Guardian/retention'
@@ -429,13 +429,8 @@ route.post('/policies', async (request: any) => {
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/policies/simulate', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as {
-    policyId?: number
-    candidate?: Record<string, unknown>
-    paths?: Array<{ path: string, sizeBytes?: number }>
-    findingKeys?: string[]
-  }
-  return response.json(simulatePolicyEvaluation(body))
+  const input = readPolicySimulationInput(await readJsonBody(request, SMALL))
+  return response.json(simulatePolicyEvaluation(input))
 }).parseBody(false).middleware('auth').middleware('viewer')
 
 route.post('/policies/{id}/diff', async (request: any) => {

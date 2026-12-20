@@ -7,10 +7,11 @@ import {
   defaultPolicy,
   isFindingSuppressed,
   parsePolicy,
+  POLICY_LIMITS,
   shouldExcludePath,
 } from '../../packages/core/src/policy'
 import { listAuditLogs } from './audit'
-import { getOverviewData, getWafOverview, listCveExposures, listHosts, listQuarantineItems } from './operator-api'
+import { getOverviewData, getWafOverview, listCveExposures, listHosts, listQuarantineItems, policyFromRequest } from './operator-api'
 import { isFindingOpen, parseUtcMs } from './risk-score'
 
 export interface CompliancePostureReport {
@@ -266,7 +267,63 @@ export interface PolicySimulationInput {
   candidate?: Record<string, unknown>
   paths?: Array<{ path: string, sizeBytes?: number }>
   findingKeys?: string[]
-  nowMs?: number
+}
+
+/** How much one simulation may ask about. */
+export const SIMULATION_LIMITS = { paths: 500, findingKeys: 500 } as const
+
+/**
+ * A simulation request read from a body, or 422 naming what is wrong. Only the fields below are
+ * taken: in particular the time to evaluate suppressions at is the server's, not the caller's.
+ */
+export function readPolicySimulationInput(body: unknown): PolicySimulationInput {
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    throw new HttpError(422, 'The body must be a JSON object.')
+  const raw = body as Record<string, unknown>
+  const errors: string[] = []
+  const input: PolicySimulationInput = {}
+
+  if (raw.policyId !== undefined) {
+    if (!Number.isSafeInteger(raw.policyId) || (raw.policyId as number) < 1)
+      errors.push('policyId must be a whole number of at least 1')
+    else input.policyId = raw.policyId as number
+  }
+  if (raw.candidate !== undefined) {
+    if (!raw.candidate || typeof raw.candidate !== 'object' || Array.isArray(raw.candidate))
+      errors.push('candidate must be an object')
+    else input.candidate = raw.candidate as Record<string, unknown>
+  }
+  if (raw.paths !== undefined) {
+    if (!Array.isArray(raw.paths)) {
+      errors.push('paths must be an array')
+    }
+    else if (raw.paths.length > SIMULATION_LIMITS.paths) {
+      errors.push(`paths may list at most ${SIMULATION_LIMITS.paths} entries`)
+    }
+    else {
+      input.paths = []
+      raw.paths.forEach((item, i) => {
+        const entry = item as { path?: unknown, sizeBytes?: unknown } | null
+        const pathOk = entry && typeof entry === 'object' && typeof entry.path === 'string' && entry.path.length > 0 && entry.path.length <= POLICY_LIMITS.pathLength
+        const sizeOk = !entry || entry.sizeBytes === undefined || (typeof entry.sizeBytes === 'number' && Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0)
+        if (!pathOk)
+          errors.push(`paths[${i}].path must be a string of 1 to ${POLICY_LIMITS.pathLength} characters`)
+        else if (!sizeOk)
+          errors.push(`paths[${i}].sizeBytes must be a number of at least 0`)
+        else input.paths!.push({ path: entry.path as string, ...(entry.sizeBytes === undefined ? {} : { sizeBytes: entry.sizeBytes as number }) })
+      })
+    }
+  }
+  if (raw.findingKeys !== undefined) {
+    if (!Array.isArray(raw.findingKeys) || raw.findingKeys.some(k => typeof k !== 'string' || k.length === 0 || k.length > POLICY_LIMITS.findingKeyLength))
+      errors.push(`findingKeys must be an array of strings of 1 to ${POLICY_LIMITS.findingKeyLength} characters`)
+    else if (raw.findingKeys.length > SIMULATION_LIMITS.findingKeys)
+      errors.push(`findingKeys may list at most ${SIMULATION_LIMITS.findingKeys} entries`)
+    else input.findingKeys = raw.findingKeys as string[]
+  }
+  if (errors.length > 0)
+    throw new HttpError(422, errors.join('; '))
+  return input
 }
 
 export interface PolicySimulationResult {
@@ -305,32 +362,37 @@ function loadSavedPolicyById(policyId: number): GuardianPolicy {
       return fallback
     }
   }
-  return parsePolicy({
-    name: String(row.name),
-    description: row.description ? String(row.description) : undefined,
-    failClosed: row.fail_closed === true || row.fail_closed === 1,
-    exclusions: parseField(row.exclusions, []),
-    limits: parseField(row.limits, {}),
-    surfaces: parseField(row.surfaces, {}),
-    suppressions: parseField(row.suppressions, []),
-  })
+  try {
+    return parsePolicy({
+      name: String(row.name),
+      description: row.description ? String(row.description) : undefined,
+      failClosed: row.fail_closed === true || row.fail_closed === 1,
+      exclusions: parseField(row.exclusions, []),
+      limits: parseField(row.limits, {}),
+      surfaces: parseField(row.surfaces, {}),
+      suppressions: parseField(row.suppressions, []),
+    })
+  }
+  catch (error) {
+    // Saved before a rule it now breaks: say so, so it can be corrected, rather than fail.
+    throw new HttpError(422, `The saved policy cannot be simulated: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Dry-run sample paths and finding keys against a saved or candidate policy before rollout (#62). */
-export function simulatePolicyEvaluation(input: PolicySimulationInput): PolicySimulationResult {
+export function simulatePolicyEvaluation(input: PolicySimulationInput, nowMs = Date.now()): PolicySimulationResult {
   let policy: GuardianPolicy
   if (typeof input.policyId === 'number' && Number.isFinite(input.policyId)) {
     const saved = loadSavedPolicyById(input.policyId)
-    policy = input.candidate ? parsePolicy({ ...saved, ...input.candidate }) : saved
+    policy = input.candidate ? policyFromRequest({ ...saved, ...input.candidate }) : saved
   }
   else if (input.candidate) {
-    policy = parsePolicy(input.candidate)
+    policy = policyFromRequest(input.candidate)
   }
   else {
     policy = defaultPolicy()
   }
 
-  const nowMs = input.nowMs ?? Date.now()
   const maxFileSizeBytes = policy.limits.maxFileSize
 
   const pathResults = (input.paths ?? []).map((item) => {

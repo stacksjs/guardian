@@ -107,4 +107,35 @@ describe.skipIf(onPostgres)('compliance posture reports and policy dry-run simul
     expect(sim.findingResults.find(f => f.findingKey === 'ssh.old_cipher')?.expired).toBe(true)
     expect(sim.findingResults.find(f => f.findingKey === 'ssh.root_login')?.suppressed).toBe(false)
   })
+
+  it('refuses a malformed request or policy with 422, and judges expiry by the server clock', async () => {
+    const simulate = (body: unknown) => http.post('/api/operator/policies/simulate', { actingAs: viewer, body: body as Record<string, unknown> })
+    const refusals: Array<[unknown, string]> = [
+      [{ paths: 'not-a-list' }, 'paths must be an array'],
+      [{ paths: [{ path: 7 }] }, 'paths[0].path must be a string'],
+      [{ paths: [{ path: '/a', sizeBytes: -1 }] }, 'paths[0].sizeBytes must be a number of at least 0'],
+      [{ paths: Array.from({ length: 501 }, () => ({ path: '/a' })) }, 'paths may list at most 500 entries'],
+      [{ findingKeys: [null] }, 'findingKeys must be an array of strings'],
+      [{ policyId: 'one' }, 'policyId must be a whole number'],
+      [{ candidate: { name: 'Bad', exclusions: ['x\u0000y'] } }, 'without control characters'],
+      [{ candidate: { name: 'Bad', exclusions: Array.from({ length: 257 }, (_, i) => `p${i}/**`) } }, 'exclusions may list at most 256 entries'],
+      [{ candidate: { name: 'Bad', suppressions: [{ findingKey: 'k', reason: 'r', expiresAt: 'next tuesday' }] } }, 'suppressions[0].expiresAt must be a date and time'],
+      [{ candidate: { name: 'Bad', suppressions: [null] } }, 'suppressions[0] must be an object'],
+    ]
+    for (const [body, message] of refusals) {
+      const res = await simulate(body)
+      expect({ body, status: res.status }).toEqual({ body, status: 422 })
+      expect((await res.json() as { message: string }).message).toContain(message)
+    }
+
+    // A time in the body is not used: this suppression expired a minute ago by the server's clock.
+    const lapsed = new Date(Date.now() - 60_000).toISOString()
+    const res = await simulate({
+      candidate: { name: 'Clock', suppressions: [{ findingKey: 'k', reason: 'r', expiresAt: lapsed }] },
+      findingKeys: ['k'],
+      nowMs: 0,
+    })
+    expect(res.status).toBe(200)
+    expect((await res.json() as { findingResults: Array<{ suppressed: boolean }> }).findingResults[0]?.suppressed).toBe(false)
+  })
 })
