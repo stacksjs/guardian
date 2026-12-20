@@ -10,15 +10,15 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { isWafSite } from './ingest'
 import { parseUtcMs } from './risk-score'
+import type { WafRuleExclusion } from '../../resources/functions/waf-exclusion'
+import { isSafePattern } from '../../resources/functions/waf-exclusion'
+
+// The matching rules live beside the dashboard's preview of them, which runs in the browser.
+export { isEventExcluded, isSafePattern } from '../../resources/functions/waf-exclusion'
+export type { WafRuleExclusion } from '../../resources/functions/waf-exclusion'
 
 export type WafMode = 'off' | 'detection' | 'blocking'
 export type ParanoiaLevel = 1 | 2 | 3 | 4
-
-export interface WafRuleExclusion {
-  ruleId: number
-  pathPattern?: string
-  reason: string
-}
 
 export interface WafSiteConfig {
   mode?: WafMode
@@ -43,27 +43,6 @@ export function escapeSecLang(value: string): string {
 /** A regex that matches exactly `path`: every metacharacter escaped, both ends anchored. */
 export function exactPathPattern(path: string): string {
   return `^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
-}
-
-/**
- * Validate a regex pattern for SecLang `@rx`, rejecting catastrophic backtracking and syntax
- * errors, matching ts-cloud `protection/waf.ts`.
- */
-export function isSafePattern(pattern: string): boolean {
-  if (pattern.length === 0 || pattern.length > 1000)
-    return false
-  if (/\([^)]*[+*]\)[+*]/.test(pattern))
-    return false
-  if (/\[[^\]]*\][+*]\{/.test(pattern))
-    return false
-  try {
-    // eslint-disable-next-line no-new
-    new RegExp(pattern)
-    return true
-  }
-  catch {
-    return false
-  }
 }
 
 /** Validate a wizard-produced exclusion before rendering or storing it. */
@@ -169,21 +148,6 @@ export function renderWafConfig(config: WafSiteConfig = {}): { config: string, w
   }
 
   return { config: `${lines.join('\n')}\n`, warnings, mode }
-}
-
-/** Check whether a given request path and ruleId is excluded by an exclusion list. */
-export function isEventExcluded(ruleId: number | null, requestPath: string, exclusions: readonly WafRuleExclusion[]): boolean {
-  if (ruleId === null)
-    return false
-  for (const ex of exclusions) {
-    if (ex.ruleId !== ruleId)
-      continue
-    if (!ex.pathPattern)
-      return true
-    if (isSafePattern(ex.pathPattern) && new RegExp(ex.pathPattern).test(requestPath))
-      return true
-  }
-  return false
 }
 
 /**

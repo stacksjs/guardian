@@ -22,6 +22,9 @@ declare global {
   const OperatorApiError: typeof autoImports.OperatorApiError
   const quickSearchHits: typeof autoImports.quickSearchHits
   const severityBadgeClass: typeof autoImports.severityBadgeClass
+  const isSafePattern: typeof autoImports.isSafePattern
+  const isEventExcluded: typeof autoImports.isEventExcluded
+  const exclusionImpact: typeof autoImports.exclusionImpact
 }
 
 export {}
