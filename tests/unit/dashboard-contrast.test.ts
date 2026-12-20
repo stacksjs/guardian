@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { APP_PALETTE } from '../../resources/theme/palette'
 
 const layouts = path.resolve(import.meta.dir, '../../resources/views/layouts')
 
-function tokens(css: string, selector: RegExp): Record<string, string> {
-  const block = css.match(selector)?.[1] ?? ''
-  return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/gi)].map(m => [m[1]!, m[2]!.toLowerCase()]))
-}
+/** Both layouts take their colours from the app palette, through <ThemePalette />. */
+const themes = {
+  light: Object.fromEntries(Object.entries(APP_PALETTE).map(([name, shade]) => [name, shade.light])),
+  dark: Object.fromEntries(Object.entries(APP_PALETTE).map(([name, shade]) => [name, shade.dark])),
+} as Record<'light' | 'dark', Record<string, string>>
 
 /** The colour and background of one rule, as the token names it uses. */
 function pair(css: string, selector: string): { fg: string, bg: string } {
@@ -39,15 +41,13 @@ const cases: Array<{ layout: string, selectors: string[] }> = [
 describe('text on the dashboard and tray fills', () => {
   for (const { layout, selectors } of cases) {
     const css = readFileSync(path.join(layouts, layout), 'utf8')
-    const themes = {
-      light: tokens(css, /:root\s*\{([^}]*)\}/),
-      dark: { ...tokens(css, /:root\s*\{([^}]*)\}/), ...tokens(css, /\.dark, html\.dark\s*\{([^}]*)\}/) },
-    }
 
     it(`meets the 4.5:1 minimum in both themes (${layout})`, () => {
       for (const selector of selectors) {
         const { fg, bg } = pair(css, selector)
         for (const [theme, colours] of Object.entries(themes)) {
+          // A token the palette does not declare would make the ratio NaN and pass unnoticed.
+          expect({ selector, theme, fg: colours[fg], bg: colours[bg] }).toEqual({ selector, theme, fg: expect.any(String), bg: expect.any(String) })
           const ratio = Math.round(contrast(colours[fg]!, colours[bg]!) * 100) / 100
           expect({ layout, selector, theme, enough: ratio >= 4.5, ratio }).toEqual({ layout, selector, theme, enough: true, ratio })
         }
