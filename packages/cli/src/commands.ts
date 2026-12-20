@@ -583,7 +583,7 @@ export async function runUpdateCommand(
 export async function runQuarantineCommand(
   action: 'ls' | 'restore' | 'rm' | 'prune',
   id?: string,
-  options: { json?: boolean, override?: boolean, reason?: string, yes?: boolean, days?: number, includeHeld?: boolean } = {},
+  options: { json?: boolean, override?: boolean, reason?: string, yes?: boolean, days?: number, includeHeld?: boolean, includeOrphans?: boolean } = {},
   ctx: CliContext = {},
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
@@ -598,21 +598,26 @@ export async function runQuarantineCommand(
   }
 
   if (action === 'prune') {
-    if (options.includeHeld && !options.yes) {
+    if ((options.includeHeld || options.includeOrphans) && !options.yes) {
       return {
         exitCode: 4,
         data: { error: 'Confirmation required' },
-        humanText: 'Refusing to prune held quarantine blobs without --yes.',
+        humanText: `Refusing to delete ${options.includeHeld ? 'held quarantine blobs' : 'orphan quarantine blobs'} without --yes.`,
       }
     }
     const result = store.prune({
       olderThanDays: options.days ?? 30,
       includeHeld: Boolean(options.includeHeld),
+      includeOrphans: Boolean(options.includeOrphans),
     })
+    const keptOrphans = result.orphanBlobs - result.prunedOrphanBlobs
     return {
       exitCode: 0,
       data: result,
-      humanText: `Pruned ${result.prunedRecords} quarantine record(s), ${result.prunedHeldBlobs} held blob(s), and ${result.prunedOrphanBlobs} orphan blob(s) (${result.remainingRecords} remaining).`,
+      humanText: [
+        `Pruned ${result.prunedRecords} quarantine record(s), ${result.prunedHeldBlobs} held blob(s), and ${result.prunedOrphanBlobs} orphan blob(s) (${result.remainingRecords} remaining).`,
+        ...(keptOrphans > 0 ? [`Kept ${keptOrphans} blob(s) no record names; one may be the only copy of a file. Delete them with --include-orphans --yes.`] : []),
+      ].join('\n'),
     }
   }
 

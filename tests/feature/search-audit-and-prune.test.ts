@@ -37,14 +37,24 @@ describe('QuarantineStore.prune() and CLI quarantine prune', () => {
       const orphanPath = path.join(dataDir, 'quarantine', 'blobs', 'orphan-blob.quar')
       fs.writeFileSync(orphanPath, 'stray-data', { mode: 0o600 })
 
-      // Default prune (days=0) deletes expired deleted record + orphan blob, keeps held record intact
+      // Default prune (days=0) deletes the expired deleted record, keeps the held record, and only
+      // reports the orphan blob, which could be the only copy of a file.
       const resDefault = await runQuarantineCommand('prune', undefined, { days: 0 }, { dataDir })
       expect(resDefault.exitCode).toBe(0)
-      const dataDefault = resDefault.data as { prunedRecords: number, prunedHeldBlobs: number, prunedOrphanBlobs: number, remainingRecords: number }
+      const dataDefault = resDefault.data as { prunedRecords: number, prunedHeldBlobs: number, orphanBlobs: number, prunedOrphanBlobs: number, remainingRecords: number }
       expect(dataDefault.prunedRecords).toBe(1)
       expect(dataDefault.prunedHeldBlobs).toBe(0)
-      expect(dataDefault.prunedOrphanBlobs).toBe(1)
+      expect(dataDefault.orphanBlobs).toBe(1)
+      expect(dataDefault.prunedOrphanBlobs).toBe(0)
       expect(dataDefault.remainingRecords).toBe(1)
+      expect(resDefault.humanText).toContain('--include-orphans --yes')
+      expect(fs.existsSync(orphanPath)).toBe(true)
+      expect(fs.existsSync(recHeld.storedPath)).toBe(true)
+
+      // Deleting orphans needs --yes, then removes only the orphan.
+      expect((await runQuarantineCommand('prune', undefined, { days: 0, includeOrphans: true }, { dataDir })).exitCode).toBe(4)
+      const orphansGone = await runQuarantineCommand('prune', undefined, { days: 0, includeOrphans: true, yes: true }, { dataDir })
+      expect((orphansGone.data as { prunedOrphanBlobs: number }).prunedOrphanBlobs).toBe(1)
       expect(fs.existsSync(orphanPath)).toBe(false)
       expect(fs.existsSync(recHeld.storedPath)).toBe(true)
 

@@ -137,6 +137,7 @@ export function createCLI(ctx: CliContext = {}) {
     .option('--yes', 'Confirm restore, permanent delete, or pruning held blobs')
     .option('--days <n>', 'Age threshold in days for prune (default 30)')
     .option('--include-held', 'Also delete expired held blobs during prune (requires --yes)')
+    .option('--include-orphans', 'Also delete .quar blobs no record names during prune (requires --yes)')
     .action(async (action: string, id: string | undefined, options: Record<string, unknown>) => {
       if (action !== 'ls' && action !== 'restore' && action !== 'rm' && action !== 'prune') {
         emit({ exitCode: 4, data: { error: `Unknown quarantine action "${action}"` }, humanText: 'Expected quarantine action: ls, restore, rm, or prune.' }, Boolean(options.json))
@@ -149,6 +150,7 @@ export function createCLI(ctx: CliContext = {}) {
         yes: Boolean(options.yes),
         days: options.days !== undefined ? Number(options.days) : undefined,
         includeHeld: Boolean(options.includeHeld),
+        includeOrphans: Boolean(options.includeOrphans),
       }, defaultCtx)
       emit(res, Boolean(options.json))
     })

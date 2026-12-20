@@ -2,11 +2,35 @@
  * Local host quarantine store: moves detected files out of reach with non-executable permissions,
  * persists an atomic metadata index, and supports audited restore (preserving bytes and POSIX mode)
  * and permanent deletion.
+ *
+ * The agents that use it run as root or with Full Disk Access, in folders other users can write
+ * to, so every step assumes the paths can change underneath it:
+ *
+ * - The index is read and rewritten only under a cross-process lock (`index.lock`), so the
+ *   daemon, the CLI and the desktop agent never lose each other's records.
+ * - A file is read through a descriptor opened with O_NOFOLLOW, and it is unlinked only if the
+ *   path still names the same file (device and inode) in the same canonical folder.
+ * - Its record is in the index before the original is unlinked, so a crash can leave a
+ *   redundant copy but never a file that is gone from both places.
+ * - A restore writes a fresh, randomly named temporary file (O_CREAT | O_EXCL | O_NOFOLLOW)
+ *   into the canonical parent folder. It gives the file back to its recorded owner, never
+ *   restores setuid or setgid bits, and links it into place without replacing anything that
+ *   now exists at the path. Restoring to the original location also requires that folder to be
+ *   the same directory (device and inode) it was at quarantine.
+ *
+ * Node has no unlinkat or openat, so a folder swapped between the final check and the system
+ * call can still redirect that one call. The checks run immediately before each call to keep
+ * that window as small as Node allows.
  */
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import process from 'node:process'
+import { acquireLock } from './feeds/files'
+import { FeedError } from './feeds/format'
 import type { DetectionSource, Severity } from './report'
+
+const LOCK_WAIT_MS = 10_000
 
 const VAULT_MAGIC = new Uint8Array([0x47, 0x44, 0x51, 0x52, 0x00, 0x01]) // "GDQR\0\x01"
 const VAULT_NONCE_BYTES = 16
@@ -33,6 +57,12 @@ export interface QuarantineRecord {
   deletedAt: string | null
   deletedBy: string | null
   deleteReason: string | null
+  /** Owner of the original file, given back on restore when the agent runs as root. */
+  uid?: number
+  gid?: number
+  /** Identity of the folder the file was taken from, checked before restoring into it. */
+  parentDev?: number
+  parentIno?: number
 }
 
 interface QuarantineIndexFile {
@@ -54,6 +84,18 @@ export interface RestoreOptions {
 export interface DeleteOptions {
   deletedBy?: string
   reason?: string
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code
+}
+
+function sameFile(a: fs.Stats, b: fs.Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino
 }
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -113,11 +155,13 @@ export class QuarantineStore {
   readonly rootDir: string
   private readonly blobsDir: string
   private readonly indexPath: string
+  private readonly lockPath: string
 
   constructor(rootDir: string) {
     this.rootDir = path.resolve(rootDir)
     this.blobsDir = path.join(this.rootDir, 'blobs')
     this.indexPath = path.join(this.rootDir, 'index.json')
+    this.lockPath = path.join(this.rootDir, 'index.lock')
   }
 
   private ensureDirs(): void {
@@ -125,9 +169,16 @@ export class QuarantineStore {
   }
 
   private readIndex(): QuarantineIndexFile {
-    if (!fs.existsSync(this.indexPath))
-      return { version: 1, records: [] }
-    const raw = fs.readFileSync(this.indexPath, 'utf8')
+    let raw: string
+    try {
+      raw = fs.readFileSync(this.indexPath, 'utf8')
+    }
+    catch (error) {
+      if (errorCode(error) === 'ENOENT')
+        return { version: 1, records: [] }
+      throw error
+    }
+    // A corrupt index throws rather than reading as empty: the next write would drop every record.
     const parsed = JSON.parse(raw) as Partial<QuarantineIndexFile>
     return {
       version: 1,
@@ -137,9 +188,46 @@ export class QuarantineStore {
 
   private writeIndex(index: QuarantineIndexFile): void {
     this.ensureDirs()
-    const tmp = `${this.indexPath}.${process.pid}.${Date.now()}.tmp`
-    fs.writeFileSync(tmp, `${JSON.stringify(index, null, 2)}\n`, { mode: 0o600 })
+    const tmp = `${this.indexPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600)
+    try {
+      fs.writeFileSync(fd, `${JSON.stringify(index, null, 2)}\n`)
+      fs.fsyncSync(fd)
+    }
+    catch (error) {
+      fs.closeSync(fd)
+      fs.rmSync(tmp, { force: true })
+      throw error
+    }
+    fs.closeSync(fd)
     fs.renameSync(tmp, this.indexPath)
+  }
+
+  /**
+   * Run `fn` holding the index lock. It is synchronous on purpose: in one process nothing else
+   * can run while it holds the lock, so callers never wait on themselves.
+   */
+  private withIndexLock<T>(fn: () => T): T {
+    this.ensureDirs()
+    const deadline = Date.now() + LOCK_WAIT_MS
+    let release: () => void
+    for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
+      try {
+        release = acquireLock(this.lockPath, 'Another quarantine update')
+        break
+      }
+      catch (error) {
+        if (!(error instanceof FeedError && error.code === 'locked') || Date.now() >= deadline)
+          throw error
+        sleepSync(delay)
+      }
+    }
+    try {
+      return fn()
+    }
+    finally {
+      release()
+    }
   }
 
   /** List all quarantine records, optionally filtered by state. */
@@ -158,35 +246,44 @@ export class QuarantineStore {
     filePath: string,
     meta: { signature: string, source: DetectionSource, severity: Severity },
   ): QuarantineRecord {
-    this.ensureDirs()
     const resolved = path.resolve(filePath)
-    const stat = fs.lstatSync(resolved)
-    if (stat.isSymbolicLink())
-      throw new Error(`Refusing to quarantine symlink directly: ${resolved}`)
-    if (!stat.isFile())
-      throw new Error(`Not a regular file: ${resolved}`)
+    const parentDir = fs.realpathSync(path.dirname(resolved))
+    const original = path.join(parentDir, path.basename(resolved))
+    const parentStat = fs.statSync(parentDir)
 
-    const bytes = new Uint8Array(fs.readFileSync(resolved))
-    const digest = sha256Hex(bytes)
+    // O_NONBLOCK keeps a FIFO from blocking the open; O_NOFOLLOW refuses a symlink at the path.
+    let fd: number
+    try {
+      fd = fs.openSync(original, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    }
+    catch (error) {
+      if (errorCode(error) === 'ELOOP')
+        throw new Error(`Refusing to quarantine symlink directly: ${original}`)
+      throw error
+    }
+    let stat: fs.Stats
+    let bytes: Uint8Array
+    try {
+      stat = fs.fstatSync(fd)
+      if (!stat.isFile())
+        throw new Error(`Not a regular file: ${original}`)
+      bytes = new Uint8Array(fs.readFileSync(fd))
+    }
+    finally {
+      fs.closeSync(fd)
+    }
+
     const id = crypto.randomUUID()
     const storedPath = path.join(this.blobsDir, `${id}.quar`)
-
-    // Wrap in versioned GDQR vault envelope so raw malware signatures never sit plaintext on disk,
-    // write atomically with 0600 permissions (never executable), then remove original.
-    const framed = encodeVaultBlob(bytes, id)
-    const tmp = `${storedPath}.tmp`
-    fs.writeFileSync(tmp, framed, { mode: 0o600 })
-    fs.renameSync(tmp, storedPath)
-    fs.chmodSync(storedPath, 0o600)
-    fs.unlinkSync(resolved)
-
     const record: QuarantineRecord = {
       id,
+      // The path as the caller named it, which scan reports and the server match on. The
+      // canonical folder is pinned separately by parentDev and parentIno.
       originalPath: resolved,
       storedPath,
       size: bytes.byteLength,
       mode: stat.mode & 0o7777,
-      sha256: digest,
+      sha256: sha256Hex(bytes),
       signature: meta.signature,
       source: meta.source,
       severity: meta.severity,
@@ -199,12 +296,48 @@ export class QuarantineStore {
       deletedAt: null,
       deletedBy: null,
       deleteReason: null,
+      uid: stat.uid,
+      gid: stat.gid,
+      parentDev: parentStat.dev,
+      parentIno: parentStat.ino,
     }
 
-    const index = this.readIndex()
-    index.records.push(record)
-    this.writeIndex(index)
-    return record
+    return this.withIndexLock(() => {
+      // Wrap in versioned GDQR vault envelope so raw malware signatures never sit plaintext on
+      // disk, written with 0600 permissions (never executable).
+      const tmp = `${storedPath}.tmp`
+      fs.writeFileSync(tmp, encodeVaultBlob(bytes, id), { mode: 0o600, flag: 'wx' })
+      fs.renameSync(tmp, storedPath)
+
+      const index = this.readIndex()
+      index.records.push(record)
+      this.writeIndex(index)
+
+      const rollBack = (reason: string): never => {
+        const current = this.readIndex()
+        this.writeIndex({ version: 1, records: current.records.filter(r => r.id !== id) })
+        fs.rmSync(storedPath, { force: true })
+        throw new Error(reason)
+      }
+
+      // Unlink only the file that was read, in the folder it was read from.
+      let now: fs.Stats
+      try {
+        now = fs.lstatSync(original)
+      }
+      catch {
+        return rollBack(`File disappeared while being quarantined: ${original}`)
+      }
+      if (!sameFile(now, stat) || fs.realpathSync(path.dirname(resolved)) !== parentDir)
+        return rollBack(`File changed while being quarantined; left in place: ${original}`)
+      try {
+        fs.unlinkSync(original)
+      }
+      catch (error) {
+        return rollBack(`Could not remove ${original}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return record
+    })
   }
 
   /** Verify a held quarantine blob exists and matches its recorded SHA-256 digest. */
@@ -224,23 +357,21 @@ export class QuarantineStore {
   }
 
   /**
-   * Restore a quarantined file to its original path (or destinationPath), preserving exact bytes
-   * and original POSIX mode. Refuses to restore if rescan still matches unless overrideSignature is set.
+   * Restore a quarantined file to its original path (or destinationPath), preserving exact bytes,
+   * its owner, and its POSIX mode without setuid or setgid. Refuses to restore if rescan still
+   * matches unless overrideSignature is set, and never replaces a file that now exists there.
    */
   async restore(id: string, options: RestoreOptions = {}): Promise<QuarantineRecord> {
-    const index = this.readIndex()
-    const record = index.records.find(r => r.id === id)
-    if (!record)
+    const snapshot = this.get(id)
+    if (!snapshot)
       throw new Error(`Quarantine record not found: ${id}`)
-    if (record.state !== 'held')
-      throw new Error(`Cannot restore quarantine record ${id} in state "${record.state}"`)
-    if (!fs.existsSync(record.storedPath))
+    if (snapshot.state !== 'held')
+      throw new Error(`Cannot restore quarantine record ${id} in state "${snapshot.state}"`)
+    if (!fs.existsSync(snapshot.storedPath))
       throw new Error(`Quarantined blob missing for record ${id}`)
 
-    const raw = new Uint8Array(fs.readFileSync(record.storedPath))
-    const bytes = decodeVaultBlob(raw, record.id)
-    const digest = sha256Hex(bytes)
-    if (digest !== record.sha256)
+    const bytes = decodeVaultBlob(new Uint8Array(fs.readFileSync(snapshot.storedPath)), snapshot.id)
+    if (sha256Hex(bytes) !== snapshot.sha256)
       throw new Error(`Integrity failure: quarantined blob SHA-256 mismatch for ${id}`)
 
     if (options.rescan) {
@@ -249,50 +380,111 @@ export class QuarantineStore {
         throw new Error(`File still matches signature "${matched}". Pass overrideSignature to restore anyway.`)
     }
 
-    const targetPath = path.resolve(options.destinationPath ?? record.originalPath)
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-    const tmp = `${targetPath}.guardian-restore-${process.pid}.tmp`
-    fs.writeFileSync(tmp, bytes)
-    fs.chmodSync(tmp, record.mode)
-    fs.renameSync(tmp, targetPath)
-    fs.unlinkSync(record.storedPath)
+    const toOriginal = options.destinationPath === undefined
+    const requested = path.resolve(options.destinationPath ?? snapshot.originalPath)
+    const resolveParent = (): { dir: string, stat: fs.Stats } => {
+      let dir: string
+      try {
+        dir = fs.realpathSync(path.dirname(requested))
+      }
+      catch {
+        throw new Error(`The folder ${path.dirname(requested)} no longer exists; restore to another destination.`)
+      }
+      const stat = fs.statSync(dir)
+      if (!stat.isDirectory())
+        throw new Error(`${dir} is not a folder`)
+      if (toOriginal) {
+        // Records written before the folder identity was kept restore in place only through a
+        // path with no symlinks in it, since nothing else shows the folder is still the same one.
+        const moved = snapshot.parentDev !== undefined && snapshot.parentIno !== undefined
+          ? stat.dev !== snapshot.parentDev || stat.ino !== snapshot.parentIno
+          : dir !== path.dirname(requested)
+        if (moved)
+          throw new Error(`The folder ${path.dirname(requested)} is not the one the file was quarantined from; restore to another destination.`)
+      }
+      return { dir, stat }
+    }
+    const parent = resolveParent()
+    const target = path.join(parent.dir, path.basename(requested))
 
-    record.state = 'restored'
-    record.restoredAt = new Date().toISOString()
-    record.restoredBy = options.restoredBy ?? 'local-operator'
-    record.restoreOverride = Boolean(options.overrideSignature)
-    record.restoreReason = options.reason ?? null
-    this.writeIndex(index)
-    return record
+    return this.withIndexLock(() => {
+      const index = this.readIndex()
+      const record = index.records.find(r => r.id === id)
+      if (!record || record.state !== 'held' || record.storedPath !== snapshot.storedPath)
+        throw new Error(`Quarantine record ${id} changed during restore; try again`)
+
+      const again = resolveParent()
+      if (again.dir !== parent.dir || !sameFile(again.stat, parent.stat))
+        throw new Error(`The folder ${parent.dir} changed during restore; try again`)
+
+      const tmp = path.join(parent.dir, `.${path.basename(target)}.guardian-restore-${crypto.randomBytes(8).toString('hex')}`)
+      const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600)
+      try {
+        try {
+          fs.writeFileSync(fd, bytes)
+          if (process.getuid?.() === 0 && record.uid !== undefined && record.gid !== undefined)
+            fs.fchownSync(fd, record.uid, record.gid)
+          fs.fchmodSync(fd, record.mode & 0o1777)
+          fs.fsyncSync(fd)
+        }
+        finally {
+          fs.closeSync(fd)
+        }
+        // link() fails with EEXIST instead of replacing whatever is at the target now.
+        try {
+          fs.linkSync(tmp, target)
+        }
+        catch (error) {
+          if (errorCode(error) === 'EEXIST')
+            throw new Error(`Something now exists at ${target}; move it or restore to another destination.`)
+          throw error
+        }
+      }
+      finally {
+        fs.rmSync(tmp, { force: true })
+      }
+
+      record.state = 'restored'
+      record.restoredAt = new Date().toISOString()
+      record.restoredBy = options.restoredBy ?? 'local-operator'
+      record.restoreOverride = Boolean(options.overrideSignature)
+      record.restoreReason = options.reason ?? null
+      this.writeIndex(index)
+      fs.rmSync(record.storedPath, { force: true })
+      return record
+    })
   }
 
   /** Permanently delete a quarantined payload from disk. */
   remove(id: string, options: DeleteOptions = {}): QuarantineRecord {
-    const index = this.readIndex()
-    const record = index.records.find(r => r.id === id)
-    if (!record)
-      throw new Error(`Quarantine record not found: ${id}`)
-    if (record.state === 'deleted')
+    return this.withIndexLock(() => {
+      const index = this.readIndex()
+      const record = index.records.find(r => r.id === id)
+      if (!record)
+        throw new Error(`Quarantine record not found: ${id}`)
+      if (record.state === 'deleted')
+        return record
+
+      record.state = 'deleted'
+      record.deletedAt = new Date().toISOString()
+      record.deletedBy = options.deletedBy ?? 'local-operator'
+      record.deleteReason = options.reason ?? null
+      this.writeIndex(index)
+      fs.rmSync(record.storedPath, { force: true })
       return record
-
-    if (fs.existsSync(record.storedPath))
-      fs.unlinkSync(record.storedPath)
-
-    record.state = 'deleted'
-    record.deletedAt = new Date().toISOString()
-    record.deletedBy = options.deletedBy ?? 'local-operator'
-    record.deleteReason = options.reason ?? null
-    this.writeIndex(index)
-    return record
+    })
   }
 
   /**
-   * Prune expired quarantine metadata records (and optionally expired `held` blobs when
-   * `includeHeld` is explicitly enabled), plus remove orphaned `.quar` files not tracked in index.
+   * Prune expired quarantine metadata records (and expired `held` blobs when `includeHeld` is
+   * set). `.quar` files no record names are counted, and deleted only with `includeOrphans`:
+   * one written by this store is a spare copy left by a crash before its record was saved, but
+   * one left by an older agent can be the only copy of the user's file.
    */
-  prune(options: { olderThanDays?: number, includeHeld?: boolean, nowMs?: number } = {}): {
+  prune(options: { olderThanDays?: number, includeHeld?: boolean, includeOrphans?: boolean, nowMs?: number } = {}): {
     prunedRecords: number
     prunedHeldBlobs: number
+    orphanBlobs: number
     prunedOrphanBlobs: number
     remainingRecords: number
   } {
@@ -301,65 +493,62 @@ export class QuarantineStore {
     const cutoffMs = nowMs - days * 86_400_000
     const includeHeld = options.includeHeld === true
 
-    const index = this.readIndex()
-    const kept: QuarantineRecord[] = []
-    let prunedRecords = 0
-    let prunedHeldBlobs = 0
+    return this.withIndexLock(() => {
+      const index = this.readIndex()
+      const kept: QuarantineRecord[] = []
+      const dropped: QuarantineRecord[] = []
+      let prunedHeldBlobs = 0
 
-    for (const rec of index.records) {
-      const refTime = rec.state === 'restored'
-        ? (rec.restoredAt ?? rec.quarantinedAt)
-        : rec.state === 'deleted'
-          ? (rec.deletedAt ?? rec.quarantinedAt)
-          : rec.quarantinedAt
-      const ts = Date.parse(refTime)
-      const expired = Number.isFinite(ts) && ts <= cutoffMs
+      for (const rec of index.records) {
+        const refTime = rec.state === 'restored'
+          ? (rec.restoredAt ?? rec.quarantinedAt)
+          : rec.state === 'deleted'
+            ? (rec.deletedAt ?? rec.quarantinedAt)
+            : rec.quarantinedAt
+        const ts = Date.parse(refTime)
+        const expired = Number.isFinite(ts) && ts <= cutoffMs
 
-      if (rec.state === 'held') {
-        if (includeHeld && expired) {
-          if (fs.existsSync(rec.storedPath))
-            fs.unlinkSync(rec.storedPath)
-          prunedHeldBlobs++
-          prunedRecords++
-          continue
+        if (expired && (rec.state !== 'held' || includeHeld)) {
+          dropped.push(rec)
+          if (rec.state === 'held')
+            prunedHeldBlobs++
         }
-        kept.push(rec)
-        continue
-      }
-
-      if (expired) {
-        if (fs.existsSync(rec.storedPath))
-          fs.unlinkSync(rec.storedPath)
-        prunedRecords++
-      }
-      else {
-        kept.push(rec)
-      }
-    }
-
-    if (prunedRecords > 0)
-      this.writeIndex({ version: 1, records: kept })
-
-    // Sweep orphaned .quar blobs on disk not referenced by any surviving record
-    let prunedOrphanBlobs = 0
-    if (fs.existsSync(this.blobsDir)) {
-      const referenced = new Set(kept.map(r => path.resolve(r.storedPath)))
-      for (const name of fs.readdirSync(this.blobsDir)) {
-        if (!name.endsWith('.quar'))
-          continue
-        const full = path.resolve(path.join(this.blobsDir, name))
-        if (!referenced.has(full)) {
-          fs.unlinkSync(full)
-          prunedOrphanBlobs++
+        else {
+          kept.push(rec)
         }
       }
-    }
 
-    return {
-      prunedRecords,
-      prunedHeldBlobs,
-      prunedOrphanBlobs,
-      remainingRecords: kept.length,
-    }
+      if (dropped.length > 0) {
+        this.writeIndex({ version: 1, records: kept })
+        for (const rec of dropped)
+          fs.rmSync(rec.storedPath, { force: true })
+      }
+
+      let orphanBlobs = 0
+      let prunedOrphanBlobs = 0
+      if (fs.existsSync(this.blobsDir)) {
+        const referenced = new Set(kept.map(r => path.resolve(r.storedPath)))
+        for (const name of fs.readdirSync(this.blobsDir)) {
+          if (!name.endsWith('.quar'))
+            continue
+          const full = path.resolve(path.join(this.blobsDir, name))
+          if (referenced.has(full))
+            continue
+          orphanBlobs++
+          if (options.includeOrphans === true) {
+            fs.rmSync(full, { force: true })
+            prunedOrphanBlobs++
+          }
+        }
+      }
+
+      return {
+        prunedRecords: dropped.length,
+        prunedHeldBlobs,
+        orphanBlobs,
+        prunedOrphanBlobs,
+        remainingRecords: kept.length,
+      }
+    })
   }
 }
