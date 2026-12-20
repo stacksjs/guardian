@@ -8,6 +8,8 @@ const navKey = 'quarantine'
 const items = listQuarantineItems()
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const selectedIds = state<number[]>([])
 const stateFilter = state<string>('all')
 const pendingAction = state<'restore' | 'delete' | null>(null)
@@ -48,26 +50,23 @@ async function confirmQuarantineAction(): Promise<void> {
   errorMsg.set('')
   try {
     const endpoint = action === 'restore' ? '/api/operator/quarantine/restore' : '/api/operator/quarantine/delete'
-    const res = await fetch(endpoint, {
+    const data = await operatorApi<{ queuedCommands: number, affectedFiles: number, affectedHosts: number }>(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         ids,
         confirmed: true,
         expectedCount: ids.length,
         overrideSignature: overrideSignature(),
         reason: actionReason(),
-      }),
+      },
     })
-    const data = await res.json()
-    if (!res.ok)
-      throw new Error(data.error || data.message || `Request failed (${res.status})`)
     feedback.set(`Queued ${data.queuedCommands} command(s) for ${data.affectedFiles} file(s) across ${data.affectedHosts} host(s).`)
     pendingAction.set(null)
     selectedIds.set([])
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to queue quarantine command.')
+    errorMsg.set(errorText(err, 'Unable to queue quarantine command.'))
   }
   finally {
     submitting.set(false)

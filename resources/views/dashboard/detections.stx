@@ -23,6 +23,8 @@ if (requestedDetectionId) {
 defineClientPayload({ openedDetection, missingDetectionId })
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const filterSeverity = state('')
 const filterSource = state('')
 const filterSearch = state('')
@@ -59,14 +61,12 @@ async function loadOlder(): Promise<void> {
   loading.set(true)
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/detections?${appliedQuery()}&before=${before}`)
-    if (!res.ok) throw new Error(`Failed to load older detections (${res.status})`)
-    const data = await res.json()
+    const data = await operatorApi<{ items?: Array<Record<string, any>>, nextBefore?: number | null }>(`/api/operator/detections?${appliedQuery()}&before=${before}`)
     items.set([...items(), ...(data.items || [])])
     nextBefore.set(data.nextBefore ?? null)
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to load older detections.')
+    errorMsg.set(errorText(err, 'Unable to load older detections.'))
   }
   finally {
     loading.set(false)
@@ -88,9 +88,7 @@ async function loadDetections(): Promise<void> {
         params.set('signature', q)
     }
     if (groupBySignature()) params.set('groupBy', 'signature')
-    const res = await fetch(`/api/operator/detections?${params.toString()}`)
-    if (!res.ok) throw new Error(`Failed to load detections (${res.status})`)
-    const data = await res.json()
+    const data = await operatorApi<{ items?: Array<Record<string, any>>, nextBefore?: number | null, grouped?: Array<Record<string, any>> }>(`/api/operator/detections?${params.toString()}`)
     items.set(data.items || [])
     appliedQuery.set(params.toString())
     nextBefore.set(data.nextBefore ?? null)
@@ -98,7 +96,7 @@ async function loadDetections(): Promise<void> {
     hasFiltered.set(true)
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to query detections.')
+    errorMsg.set(errorText(err, 'Unable to query detections.'))
   }
   finally {
     loading.set(false)
@@ -108,12 +106,10 @@ async function loadDetections(): Promise<void> {
 async function openDetail(id: number): Promise<void> {
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/detections/${id}`)
-    if (!res.ok) throw new Error(`Could not load detection #${id}`)
-    selectedDetail.set(await res.json())
+    selectedDetail.set(await operatorApi<Record<string, any>>(`/api/operator/detections/${id}`))
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to load detection detail.')
+    errorMsg.set(errorText(err, 'Unable to load detection detail.'))
   }
 }
 </script>

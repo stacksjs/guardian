@@ -10,6 +10,8 @@ const data = listSignatureFeeds()
 defineClientPayload({ savedMalwareBazaar: { enabled: data.malwareBazaar.enabled, termsAccepted: data.malwareBazaar.termsAccepted } })
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const mbEnabled = state(savedMalwareBazaar.enabled)
 const mbKey = state('')
 const mbTerms = state(savedMalwareBazaar.termsAccepted)
@@ -22,21 +24,20 @@ async function saveMalwareBazaar(): Promise<void> {
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch('/api/operator/feeds/malwarebazaar', {
+    const body = await operatorApi<{ malwareBazaarEnabled?: boolean }>('/api/operator/feeds/malwarebazaar', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         enabled: mbEnabled(),
         apiKey: mbKey().trim() || undefined,
         termsAccepted: mbTerms(),
-      }),
+      },
     })
-    const body = await res.json()
-    if (!res.ok) throw new Error(body.error || `Save failed (${res.status})`)
     message.set(body.malwareBazaarEnabled ? 'MalwareBazaar feed enabled.' : 'MalwareBazaar feed disabled.')
+    mbKey.set('')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to save MalwareBazaar settings.')
+    errorMsg.set(errorText(err, 'Unable to save MalwareBazaar settings.'))
   }
   finally {
     saving.set(false)

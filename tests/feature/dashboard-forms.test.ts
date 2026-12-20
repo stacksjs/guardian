@@ -41,8 +41,9 @@ describe.skipIf(onPostgres)('dashboard forms start from what is saved', () => {
       wafControllerUrl: 'https://waf.internal.example:9443',
       retention: { wafEventsDays: 400, detectionsDays: 3650 },
     })
-    expect(html).toContain('const staleHostMinutes = state(savedSettings.staleHostMinutes)')
-    expect(html).toContain('const retentionWafDays = state(savedSettings.retention.wafEventsDays)')
+    // The client script's bindings, however the bundler declares them, start from those values.
+    expect(html).toMatch(/(?:const|var) staleHostMinutes = state\(savedSettings\.staleHostMinutes\)/)
+    expect(html).toMatch(/(?:const|var) retentionWafDays = state\(savedSettings\.retention\.wafEventsDays\)/)
     // The form allows what the server accepts, and no more.
     expect(input(html, 'set-stale')).toContain('min="2" max="10080"')
     expect(input(html, 'ret-det')).toContain('max="3650"')
@@ -58,7 +59,7 @@ describe.skipIf(onPostgres)('dashboard forms start from what is saved', () => {
   it('seeds the MalwareBazaar form with the feed as saved', async () => {
     const html = await renderView('dashboard/feeds')
     expect(payload(html, 'savedMalwareBazaar')).toEqual({ enabled: true, termsAccepted: true })
-    expect(html).toContain('const mbEnabled = state(savedMalwareBazaar.enabled)')
+    expect(html).toMatch(/(?:const|var) mbEnabled = state\(savedMalwareBazaar\.enabled\)/)
   }, 60_000)
 
   it('keeps policy names out of the policy page\'s handlers', async () => {

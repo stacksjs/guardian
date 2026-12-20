@@ -15,34 +15,37 @@ catch (error) {
 }
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const refreshing = state(false)
 const clientError = state('')
 const healthStatus = state('checking')
 
+async function loadHealth(): Promise<void> {
+  try {
+    const data = await operatorApi<{ status?: string }>('/api/operator/health')
+    healthStatus.set(data.status || 'ok')
+  }
+  catch {
+    healthStatus.set('unreachable')
+  }
+}
+
 onMount(() => {
-  void fetch('/api/operator/health')
-    .then(res => res.json())
-    .then((data: { status?: string }) => {
-      healthStatus.set(data.status || 'ok')
-    })
-    .catch(() => {
-      healthStatus.set('unreachable')
-    })
+  void loadHealth()
 })
 
+/** Render the overview again on the server, so every tile shows what is stored now. */
 async function refreshOverview(): Promise<void> {
   if (refreshing())
     return
   refreshing.set(true)
   clientError.set('')
   try {
-    const res = await fetch('/api/operator/overview')
-    if (!res.ok)
-      throw new Error(`Refresh failed (${res.status})`)
-    navigate('/dashboard')
+    await Promise.all([refresh(), loadHealth()])
   }
   catch (err) {
-    clientError.set(err instanceof Error ? err.message : 'Could not refresh overview.')
+    clientError.set(errorText(err, 'Could not refresh overview.'))
   }
   finally {
     refreshing.set(false)

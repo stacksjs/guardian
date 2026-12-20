@@ -14,6 +14,8 @@ const cveData = listCveExposures(cveFilter)
 const hosts = listHosts()
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const selectedHostId = state('')
 const message = state('')
 const errorMsg = state('')
@@ -35,17 +37,15 @@ async function proposePatches(): Promise<void> {
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch('/api/operator/cves/propose-patches', {
+    const data = await operatorApi<{ patches?: unknown[] }>('/api/operator/cves/propose-patches', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ hostId: Number(selectedHostId()) }),
+      json: { hostId: Number(selectedHostId()) },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
     message.set(`Prepared ${(data.patches || []).length} virtual-patch proposal(s) in detection mode.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to propose virtual patches.')
+    errorMsg.set(errorText(err, 'Unable to propose virtual patches.'))
   }
   finally {
     busy.set(false)
@@ -66,17 +66,16 @@ async function approvePatch(id: number): Promise<void> {
   })
   if (!ok) return
   try {
-    const res = await fetch(`/api/operator/virtual-patches/${id}/approve`, {
+    const data = await operatorApi<{ policyName?: string, policyVersion?: number }>(`/api/operator/virtual-patches/${id}/approve`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
+      json: { reason },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Approve failed (${res.status})`)
     message.set(`Rolled out virtual patch #${id} (policy ${data.policyName}, version ${data.policyVersion}).`)
+    setPatchReason(id, '')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to roll out virtual patch.')
+    errorMsg.set(errorText(err, 'Unable to roll out virtual patch.'))
   }
 }
 
@@ -88,17 +87,16 @@ async function rollbackPatch(id: number): Promise<void> {
     return
   }
   try {
-    const res = await fetch(`/api/operator/virtual-patches/${id}/rollback`, {
+    await operatorApi(`/api/operator/virtual-patches/${id}/rollback`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
+      json: { reason },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Rollback failed (${res.status})`)
     message.set(`Rolled back virtual patch #${id}.`)
+    setPatchReason(id, '')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to roll back virtual patch.')
+    errorMsg.set(errorText(err, 'Unable to roll back virtual patch.'))
   }
 }
 </script>

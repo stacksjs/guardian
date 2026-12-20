@@ -18,6 +18,8 @@ const navItems = [
 ]
 </script>
 <script client>
+import { operatorApi } from '../../functions/operator-api'
+
 const mobileNavOpen = state(false)
 const colorMode = useColorMode()
 const consoleRole = state('Operator console')
@@ -34,9 +36,7 @@ async function runQuickSearch(): Promise<void> {
   }
   quickSearching.set(true)
   try {
-    const res = await fetch(`/api/operator/search?q=${encodeURIComponent(q)}&limit=5`)
-    if (res.ok)
-      quickResults.set(await res.json())
+    quickResults.set(await operatorApi<Record<string, any>>(`/api/operator/search?q=${encodeURIComponent(q)}&limit=5`))
   }
   catch {
     quickResults.set(null)

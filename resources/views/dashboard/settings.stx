@@ -25,6 +25,8 @@ const savedSettings = {
 defineClientPayload({ channelIds, savedSettings })
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const staleHostMinutes = state(savedSettings.staleHostMinutes)
 const correlationWindowMinutes = state(savedSettings.correlationWindowMinutes)
 const wafControllerUrl = state(savedSettings.wafControllerUrl)
@@ -49,22 +51,20 @@ async function saveRetention(): Promise<void> {
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch('/api/operator/settings', {
+    await operatorApi('/api/operator/settings', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         retentionWafEventsDays: Number(retentionWafDays()),
         retentionScansDays: Number(retentionScansDays()),
         retentionDetectionsDays: Number(retentionDetectionsDays()),
         retentionHostCommandsDays: Number(retentionCommandsDays()),
-      }),
+      },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`)
     message.set('Telemetry retention windows updated.')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to save retention settings.')
+    errorMsg.set(errorText(err, 'Unable to save retention settings.'))
   }
   finally {
     retentionBusy.set(false)
@@ -82,14 +82,13 @@ async function runPruneNow(): Promise<void> {
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch('/api/operator/retention/prune', { method: 'POST' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Prune failed (${res.status})`)
+    const data = await operatorApi<{ deleted?: Record<string, number> }>('/api/operator/retention/prune', { method: 'POST' })
     const d = data.deleted || {}
     message.set(`Retention pass complete: pruned ${d.wafEvents || 0} WAF events, ${d.scans || 0} scans, ${d.detections || 0} detections, ${d.hostCommands || 0} commands.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to run retention prune.')
+    errorMsg.set(errorText(err, 'Unable to run retention prune.'))
   }
   finally {
     retentionBusy.set(false)
@@ -101,13 +100,12 @@ async function runAlertSweep(): Promise<void> {
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch('/api/operator/alerts/sweep', { method: 'POST' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Sweep failed (${res.status})`)
+    const data = await operatorApi<{ staleHostsFound?: number, incidentsEvaluated?: number }>('/api/operator/alerts/sweep', { method: 'POST' })
     message.set(`Alert sweep complete: ${data.staleHostsFound || 0} stale host(s), ${data.incidentsEvaluated || 0} incident(s) evaluated.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to run alert sweep.')
+    errorMsg.set(errorText(err, 'Unable to run alert sweep.'))
   }
   finally {
     channelBusy.set(false)
@@ -132,21 +130,16 @@ async function addAlertChannel(): Promise<void> {
       if (channelKind() === 'webhook' && channelSecret().trim())
         payload.secret = channelSecret().trim()
     }
-    const res = await fetch('/api/operator/alerts/channels', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`)
+    const data = await operatorApi<{ channel?: { name?: string } }>('/api/operator/alerts/channels', { method: 'POST', json: payload })
     message.set(`Alert channel "${data.channel?.name ?? channelName()}" saved.`)
     channelName.set('')
     channelUrl.set('')
     channelSecret.set('')
     channelEmail.set('')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to save alert channel.')
+    errorMsg.set(errorText(err, 'Unable to save alert channel.'))
   }
   finally {
     channelBusy.set(false)
@@ -161,17 +154,12 @@ async function toggleAlertChannel(channelIndex: number, nextEnabled: boolean): P
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch(`/api/operator/alerts/channels/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: nextEnabled }),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Update failed (${res.status})`)
+    await operatorApi(`/api/operator/alerts/channels/${encodeURIComponent(id)}`, { method: 'PATCH', json: { enabled: nextEnabled } })
     message.set(`Alert channel ${nextEnabled ? 'enabled' : 'disabled'}.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to update channel.')
+    errorMsg.set(errorText(err, 'Unable to update channel.'))
   }
   finally {
     channelBusy.set(false)
@@ -186,16 +174,12 @@ async function testAlertChannel(channelIndex: number): Promise<void> {
   errorMsg.set('')
   message.set('')
   try {
-    const res = await fetch(`/api/operator/alerts/channels/${encodeURIComponent(id)}/test`, {
-      method: 'POST',
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Test failed (${res.status})`)
-    const status = data.delivery?.status ?? 'unknown'
-    message.set(`Test alert result: ${status}.`)
+    const data = await operatorApi<{ delivery?: { status?: string } }>(`/api/operator/alerts/channels/${encodeURIComponent(id)}/test`, { method: 'POST' })
+    message.set(`Test alert result: ${data.delivery?.status ?? 'unknown'}.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to send test alert.')
+    errorMsg.set(errorText(err, 'Unable to send test alert.'))
   }
   finally {
     channelBusy.set(false)
@@ -214,18 +198,13 @@ async function saveSettings(): Promise<void> {
     }
     if (wafControllerToken().trim())
       payload.wafControllerToken = wafControllerToken().trim()
-    const res = await fetch('/api/operator/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`)
+    await operatorApi('/api/operator/settings', { method: 'PATCH', json: payload })
     message.set('Guardian settings saved.')
     wafControllerToken.set('')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to save settings.')
+    errorMsg.set(errorText(err, 'Unable to save settings.'))
   }
   finally {
     saving.set(false)

@@ -15,6 +15,8 @@ const assignmentTargets = Object.fromEntries(policies.flatMap(p => p.assignments
 defineClientPayload({ policyNames, assignmentTargets })
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const name = state('')
 const description = state('')
 const exclusionsText = state('**/.git/**\n**/node_modules/**')
@@ -36,10 +38,9 @@ async function runPolicySimulation(): Promise<void> {
     const exclusions = exclusionsText().split('\n').map(s => s.trim()).filter(Boolean)
     const paths = simPathsText().split('\n').map(s => s.trim()).filter(Boolean).map(p => ({ path: p, sizeBytes: 4096 }))
     const findingKeys = simFindingsText().split('\n').map(s => s.trim()).filter(Boolean)
-    const res = await fetch('/api/operator/policies/simulate', {
+    simResult.set(await operatorApi<Record<string, any>>('/api/operator/policies/simulate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         candidate: {
           name: name().trim() || 'Draft policy',
           failClosed: failClosed(),
@@ -47,14 +48,11 @@ async function runPolicySimulation(): Promise<void> {
         },
         paths,
         findingKeys,
-      }),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Simulation failed (${res.status})`)
-    simResult.set(data)
+      },
+    }))
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to simulate policy.')
+    errorMsg.set(errorText(err, 'Unable to simulate policy.'))
   }
   finally {
     simBusy.set(false)
@@ -65,26 +63,23 @@ async function createPolicy(): Promise<void> {
   errorMsg.set('')
   try {
     const exclusions = exclusionsText().split('\n').map(s => s.trim()).filter(Boolean)
-    const res = await fetch('/api/operator/policies', {
+    await operatorApi('/api/operator/policies', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         name: name().trim(),
         description: description().trim() || null,
         surfaces: ['uploads', 'mail', 'realtime', 'downloads'],
         exclusions,
         failClosed: failClosed(),
         schedule: schedule().trim() || null,
-      }),
+      },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
     name.set('')
     description.set('')
-    navigate('/dashboard/policies')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to create policy.')
+    errorMsg.set(errorText(err, 'Unable to create policy.'))
   }
 }
 
@@ -93,21 +88,18 @@ async function assignPolicy(): Promise<void> {
   if (!pid) return
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/policies/${pid}/assign`, {
+    await operatorApi(`/api/operator/policies/${pid}/assign`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         targetType: assignTargetType(),
         targetValue: assignTargetType() === 'all' ? '*' : assignTargetValue().trim(),
-      }),
+      },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Assignment failed (${res.status})`)
     assignPolicyId.set(null)
-    navigate('/dashboard/policies')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to assign policy.')
+    errorMsg.set(errorText(err, 'Unable to assign policy.'))
   }
 }
 
@@ -121,13 +113,11 @@ async function unassignPolicy(policyId: number, assignmentId: number): Promise<v
   if (!ok) return
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/policies/${policyId}/assignments/${assignmentId}`, { method: 'DELETE' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Could not remove the assignment (${res.status})`)
-    navigate('/dashboard/policies')
+    await operatorApi(`/api/operator/policies/${policyId}/assignments/${assignmentId}`, { method: 'DELETE' })
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Could not remove the assignment.')
+    errorMsg.set(errorText(err, 'Could not remove the assignment.'))
   }
 }
 
@@ -141,13 +131,11 @@ async function deletePolicy(policyId: number): Promise<void> {
   if (!ok) return
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/policies/${policyId}`, { method: 'DELETE' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Could not delete the policy (${res.status})`)
-    navigate('/dashboard/policies')
+    await operatorApi(`/api/operator/policies/${policyId}`, { method: 'DELETE' })
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Could not delete the policy.')
+    errorMsg.set(errorText(err, 'Could not delete the policy.'))
   }
 }
 </script>

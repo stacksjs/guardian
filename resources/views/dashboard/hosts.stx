@@ -28,6 +28,8 @@ const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
 defineClientPayload({ hostNames })
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const mintedToken = state('')
 const tokenLabel = state('')
 const suppressFindingId = state<number | null>(null)
@@ -41,17 +43,15 @@ const errorMsg = state('')
 async function mintToken(): Promise<void> {
   errorMsg.set('')
   try {
-    const res = await fetch('/api/hosts/enrolment-tokens', {
+    const data = await operatorApi<{ token: string }>('/api/hosts/enrolment-tokens', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label: tokenLabel() || 'dashboard-token', ttlHours: 24 }),
+      json: { label: tokenLabel() || 'dashboard-token', ttlHours: 24 },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
     mintedToken.set(data.token)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to mint enrolment token.')
+    errorMsg.set(errorText(err, 'Unable to mint enrolment token.'))
   }
 }
 
@@ -60,23 +60,18 @@ async function submitSuppression(): Promise<void> {
   if (!fid) return
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/findings/${fid}/suppress`, {
+    await operatorApi(`/api/operator/findings/${fid}/suppress`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        reason: suppressReason(),
-        expiresAt: suppressExpires() || null,
-      }),
+      json: { reason: suppressReason(), expiresAt: suppressExpires() || null },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
     message.set('Finding suppressed and policy sync queued for host.')
     suppressFindingId.set(null)
     suppressReason.set('')
     suppressExpires.set('')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Suppression failed.')
+    errorMsg.set(errorText(err, 'Suppression failed.'))
   }
 }
 
@@ -89,12 +84,12 @@ async function revokeHost(id: number): Promise<void> {
   if (!ok) return
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/hosts/${id}/revoke`, { method: 'POST' })
-    if (!res.ok) throw new Error(`Revoke failed (${res.status})`)
+    await operatorApi(`/api/hosts/${id}/revoke`, { method: 'POST' })
     message.set(`Revoked credential for host #${id}.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Revoke failed.')
+    errorMsg.set(errorText(err, 'Revoke failed.'))
   }
 }
 
@@ -108,14 +103,13 @@ async function rotateHostKey(id: number): Promise<void> {
   errorMsg.set('')
   rotatedCredential.set('')
   try {
-    const res = await fetch(`/api/hosts/${id}/rotate`, { method: 'POST' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Rotate failed (${res.status})`)
+    const data = await operatorApi<{ credential?: string }>(`/api/hosts/${id}/rotate`, { method: 'POST' })
     rotatedCredential.set(data.credential || '')
     message.set(`Rotated credential for host #${id}.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Rotate failed.')
+    errorMsg.set(errorText(err, 'Rotate failed.'))
   }
 }
 
@@ -126,30 +120,27 @@ async function queueHostAction(id: number, kind: 'scan_now' | 'feed_update' | 'p
     const payload: Record<string, unknown> = kind === 'scan_now'
       ? { paths: [scanTargetPath().trim() || '/var/www'] }
       : {}
-    const res = await fetch(`/api/operator/hosts/${id}/commands`, {
+    const data = await operatorApi<{ command?: { id?: number } }>(`/api/operator/hosts/${id}/commands`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, payload }),
+      json: { kind, payload },
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Command failed (${res.status})`)
     message.set(`Queued ${kind} command #${data.command?.id ?? ''} for host #${id}.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to queue host command.')
+    errorMsg.set(errorText(err, 'Unable to queue host command.'))
   }
 }
 
 async function unsuppressFindingById(fid: number): Promise<void> {
   errorMsg.set('')
   try {
-    const res = await fetch(`/api/operator/findings/${fid}/unsuppress`, { method: 'POST' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `Unsuppress failed (${res.status})`)
+    await operatorApi(`/api/operator/findings/${fid}/unsuppress`, { method: 'POST' })
     message.set(`Restored finding #${fid} and queued host policy sync.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unsuppress failed.')
+    errorMsg.set(errorText(err, 'Unsuppress failed.'))
   }
 }
 </script>

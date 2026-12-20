@@ -35,6 +35,8 @@ const wafTargets = wafData.sites.map(site => ({
 defineClientPayload({ wafTargets, fleetOpened })
 </script>
 <script client>
+import { errorText, operatorApi } from '../../functions/operator-api'
+
 const activeTab = state<'sites' | 'events' | 'rulesets' | 'wizard' | 'fleet'>(fleetOpened ? 'fleet' : 'sites')
 const wizardSite = state('')
 const wizardRuleId = state('')
@@ -73,23 +75,20 @@ async function submitExclusion(): Promise<void> {
     const site = wizardSite().trim()
     if (!site)
       throw new Error('Site is required.')
-    const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/exclusions`, {
+    const data = await operatorApi<{ patch?: { securityTsSnippet?: string } }>(`/api/operator/waf/sites/${encodeURIComponent(site)}/exclusions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      json: {
         ruleId: Number(wizardRuleId()),
         pathPattern: wizardPath().trim() || undefined,
         reason: wizardReason().trim(),
-      }),
+      },
     })
-    const data = await res.json()
-    if (!res.ok)
-      throw new Error(data.error || `Failed (${res.status})`)
     generatedPatch.set(data.patch?.securityTsSnippet || '')
     message.set(`Exclusion recorded for ${site}. Apply the reviewed config/security.ts patch below.`)
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Unable to create exclusion.')
+    errorMsg.set(errorText(err, 'Unable to create exclusion.'))
   }
 }
 
@@ -111,18 +110,13 @@ async function graduateSite(siteIndex: number): Promise<void> {
   })
   if (!ok) return
   try {
-    const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/graduate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
-    })
-    const data = await res.json()
-    if (!res.ok)
-      throw new Error(data.error || `Graduation refused (${res.status})`)
+    await operatorApi(`/api/operator/waf/sites/${encodeURIComponent(site)}/graduate`, { method: 'POST', json: { reason } })
     message.set(`Site ${site} graduated to blocking mode.`)
+    setGradReason(siteIndex, '')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Graduation failed.')
+    errorMsg.set(errorText(err, 'Graduation failed.'))
   }
 }
 
@@ -138,18 +132,13 @@ async function rollbackSite(siteIndex: number): Promise<void> {
     return
   }
   try {
-    const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/rollback`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
-    })
-    const data = await res.json()
-    if (!res.ok)
-      throw new Error(data.error || `Rollback failed (${res.status})`)
+    await operatorApi(`/api/operator/waf/sites/${encodeURIComponent(site)}/rollback`, { method: 'POST', json: { reason } })
     message.set(`Site ${site} rolled back to detection mode.`)
+    setGradReason(siteIndex, '')
+    await refresh()
   }
   catch (err) {
-    errorMsg.set(err instanceof Error ? err.message : 'Rollback failed.')
+    errorMsg.set(errorText(err, 'Rollback failed.'))
   }
 }
 </script>
