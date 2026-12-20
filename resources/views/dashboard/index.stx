@@ -110,7 +110,7 @@ async function refreshOverview(): Promise<void> {
   @if(initialOverview.totalHosts === 0)
     <section class="mb-6 p-8 text-center gd-panel">
       <h2 class="font-semibold text-lg">No hosts enrolled yet</h2>
-      <p class="mt-2 mx-auto max-w-md text-sm gd-muted">Mint an enrolment token on the Hosts page and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; &lt;token&gt;</code> on a server or Mac.</p>
+      <p class="mt-2 mx-auto max-w-md text-sm gd-muted">Mint an enrolment token on the Hosts page and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; --token-stdin</code> on a server or Mac.</p>
       <div class="flex gap-3 justify-center mt-5">
         <a href="/dashboard/hosts" class="gd-btn gd-btn-primary">Open Hosts</a>
         <a href="/dashboard/feeds" class="gd-btn gd-btn-secondary">Inspect feeds</a>

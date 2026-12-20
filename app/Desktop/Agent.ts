@@ -1,7 +1,7 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { response, route } from '@stacksjs/router'
 import { readJsonBody } from '@stacksjs/router/body'
-import { ZavToolError } from '../../packages/core/src/index'
+import { EnrolmentUrlError, ZavToolError } from '../../packages/core/src/index'
 import { DesktopAgentService } from './agent-service'
 
 /**
@@ -126,9 +126,16 @@ route.patch('/api/desktop/settings', async (request: any) => {
 
 route.post('/api/desktop/enrol', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { serverUrl?: string, token?: string, hostName?: string }
-  return response.json(await getDesktopAgent().enrolWithServer(
-    String(body.serverUrl ?? ''),
-    String(body.token ?? ''),
-    body.hostName,
-  ))
+  try {
+    return response.json(await getDesktopAgent().enrolWithServer(
+      String(body.serverUrl ?? ''),
+      String(body.token ?? ''),
+      body.hostName,
+    ))
+  }
+  catch (err) {
+    if (err instanceof EnrolmentUrlError)
+      throw new HttpError(422, err.message)
+    throw err
+  }
 }).parseBody(false)

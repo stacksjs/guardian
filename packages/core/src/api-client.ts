@@ -83,6 +83,44 @@ export function isReportRejected(err: unknown): err is GuardianApiError {
   return err instanceof GuardianApiError && (err.status === 400 || err.status === 413 || err.status === 422)
 }
 
+/** Why a server URL was refused for enrolment; `plaintext` is the one an operator may override. */
+export class EnrolmentUrlError extends Error {
+  constructor(message: string, readonly reason: 'invalid' | 'plaintext') {
+    super(message)
+    this.name = 'EnrolmentUrlError'
+  }
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host)
+}
+
+/**
+ * The server URL a host enrols with, refused unless it is fit to carry the enrolment token and,
+ * from then on, the host's credential: https, or http to this machine only, unless the operator
+ * chose plaintext with `allowInsecureHttp`. A URL with a user name, password, query or fragment
+ * is refused too, since none of them belong in every request the host makes.
+ */
+export function enrolmentServerUrl(raw: string, options: { allowInsecureHttp?: boolean } = {}): string {
+  let url: URL
+  try {
+    url = new URL(raw.trim())
+  }
+  catch {
+    throw new EnrolmentUrlError(`${raw} is not a URL; give the server as https://guardian.example.com`, 'invalid')
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:')
+    throw new EnrolmentUrlError(`${url.protocol} is not a protocol Guardian speaks; give an https:// URL`, 'invalid')
+  if (url.username || url.password)
+    throw new EnrolmentUrlError('the server URL must not carry a user name or password', 'invalid')
+  if (url.search || url.hash)
+    throw new EnrolmentUrlError('the server URL must not carry a query or fragment', 'invalid')
+  if (url.protocol === 'http:' && !isLoopbackHost(url.hostname) && !options.allowInsecureHttp)
+    throw new EnrolmentUrlError(`${url.host} would receive the enrolment token and the host's credential in plaintext over http; use https`, 'plaintext')
+  return url.toString().replace(/\/+$/, '')
+}
+
 export class GuardianApiClient {
   readonly baseUrl: string
   private credential: string | undefined

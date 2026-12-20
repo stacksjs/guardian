@@ -303,6 +303,60 @@ describe('@guardian/cli commands', () => {
   })
 })
 
+describe('enrolling a host', () => {
+  /** Runs enrol against a fake server and says which token it received, if any reached it. */
+  async function enrol(server: string, token: string | undefined, options: Parameters<typeof runEnrolCommand>[2], ctx: { env?: Record<string, string>, stdin?: string } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-cli-enrol-'))
+    let sent: string | null = null
+    const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+      sent = (JSON.parse(String(init?.body)) as { token: string }).token
+      return new Response(JSON.stringify({ hostId: 7, nodeId: 'n-7', credential: 'gdh_enrolled', feedKey: null }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    try {
+      const res = await runEnrolCommand(server, token, { json: true, name: 'enrol-host', ...options }, {
+        dataDir: dir,
+        fetchImpl,
+        env: ctx.env ?? {},
+        readStdin: async () => ctx.stdin ?? '',
+      })
+      return { res, sent: sent as string | null, saved: fs.existsSync(path.join(dir, 'enrolment.json')) }
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('takes the token from standard input or the environment, so it need not be on the command line', async () => {
+    expect((await enrol('https://guardian.example', undefined, { tokenStdin: true }, { stdin: 'gde_from_stdin\nignored\n' })).sent).toBe('gde_from_stdin')
+    expect((await enrol('https://guardian.example', undefined, {}, { env: { GUARDIAN_ENROLMENT_TOKEN: ' gde_from_env ' } })).sent).toBe('gde_from_env')
+    expect((await enrol('https://guardian.example', 'gde_argument', {})).sent).toBe('gde_argument')
+
+    const none = await enrol('https://guardian.example', undefined, {})
+    expect(none.res.exitCode).toBe(4)
+    expect(none.res.humanText).toContain('--token-stdin')
+    expect((await enrol('https://guardian.example', undefined, { tokenStdin: true }, { stdin: '\n', env: { GUARDIAN_ENROLMENT_TOKEN: 'gde_env' } })).res.humanText).toContain('no enrolment token on standard input')
+    const twice = await enrol('https://guardian.example', 'gde_argument', { tokenStdin: true }, { stdin: 'gde_from_stdin' })
+    expect(twice.res.exitCode).toBe(4)
+    expect(twice.sent).toBeNull()
+  })
+
+  it('refuses to send the token or credential over plaintext http to another machine unless told to', async () => {
+    const plain = await enrol('http://guardian.example', 'gde_tok', {})
+    expect(plain.res.exitCode).toBe(4)
+    expect(plain.res.humanText).toContain('--allow-insecure-http')
+    expect(plain.sent).toBeNull()
+    expect(plain.saved).toBe(false)
+
+    expect((await enrol('http://guardian.example', 'gde_tok', { allowInsecureHttp: true })).res.exitCode).toBe(0)
+    expect((await enrol('http://127.0.0.1:3008', 'gde_tok', {})).res.exitCode).toBe(0)
+    expect((await enrol('http://localhost:3008', 'gde_tok', {})).res.exitCode).toBe(0)
+    for (const bad of ['guardian.example', 'https://ops:secret@guardian.example', 'https://guardian.example/?k=v', 'ftp://guardian.example']) {
+      const refused = await enrol(bad, 'gde_tok', { allowInsecureHttp: true })
+      expect({ bad, exitCode: refused.res.exitCode, sent: refused.sent }).toEqual({ bad, exitCode: 4, sent: null })
+    }
+  })
+})
+
 describe('reporting to the server', () => {
   it('queues a report the server cannot take yet, and fails on one it refuses without queueing it', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-cli-deliver-'))

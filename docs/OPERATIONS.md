@@ -58,7 +58,7 @@ guardian quarantine prune --days 30
 guardian quarantine prune --include-orphans --yes   # also delete blobs no record names
 
 # Autonomous host daemon (heartbeats, offline spool flush, remote commands)
-guardian enrol https://guardian.example.com gde_...
+guardian enrol https://guardian.example.com --token-stdin   # paste the gde_... token
 guardian daemon install                          # launchd or systemd runs `daemon start --foreground`
 guardian daemon start --foreground --interval 30s
 guardian daemon start --once --json
@@ -66,6 +66,12 @@ guardian daemon start --once --json
 # Day-2 operational diagnostics
 guardian doctor --json
 ```
+
+`guardian enrol` reads the token from standard input with `--token-stdin`, or from
+`GUARDIAN_ENROLMENT_TOKEN`; given as an argument it shows in the process list and shell history.
+It refuses a server reached over plaintext http, which would carry the token and then the host's
+credential in the clear, unless the server is on the same machine or `--allow-insecure-http` is
+passed. The desktop app has no such override.
 
 ### Reports sent while the server is away
 

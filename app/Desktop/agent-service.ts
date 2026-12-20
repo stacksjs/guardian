@@ -26,6 +26,7 @@ import {
   type Severity,
   type ZavFfiWatcherHandle,
   defaultPolicy,
+  enrolmentServerUrl,
   loadEnrolmentConfig,
   loadPolicyFromFile,
   saveEnrolmentConfig,
@@ -808,7 +809,8 @@ export class DesktopAgentService {
   }
 
   async enrolWithServer(serverUrl: string, token: string, hostName?: string) {
-    const api = new GuardianApiClient({ baseUrl: serverUrl, fetchImpl: this.fetchImpl })
+    // The app offers no plaintext override: a server it enrols with is https, or on this Mac.
+    const api = new GuardianApiClient({ baseUrl: enrolmentServerUrl(serverUrl), fetchImpl: this.fetchImpl })
     const name = hostName?.trim() || os.hostname()
     const res = await api.enrol({
       token,

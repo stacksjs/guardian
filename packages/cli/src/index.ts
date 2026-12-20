@@ -200,15 +200,19 @@ export function createCLI(ctx: CliContext = {}) {
     })
 
   app
-    .command('enrol <server> <token>', 'Enrol this host with a Guardian server using a single-use token')
+    .command('enrol <server> [token]', 'Enrol this host with a Guardian server using a single-use token')
+    .option('--token-stdin', 'Read the token from standard input, so it is not in the process list or shell history')
+    .option('--allow-insecure-http', 'Enrol over plaintext http with a server other than this machine')
     .option('--json', 'Output JSON')
     .option('--name <hostname>', 'Override host name')
     .option('--role <role>', 'Host role: server or desktop')
-    .action(async (server: string, token: string, options: Record<string, unknown>) => {
+    .action(async (server: string, token: string | undefined, options: Record<string, unknown>) => {
       const res = await runEnrolCommand(server, token, {
         json: Boolean(options.json),
         name: options.name ? String(options.name) : undefined,
         role: options.role as 'server' | 'desktop' | undefined,
+        tokenStdin: Boolean(options.tokenStdin),
+        allowInsecureHttp: Boolean(options.allowInsecureHttp),
       }, defaultCtx)
       emit(res, Boolean(options.json))
     })

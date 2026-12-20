@@ -14,6 +14,7 @@ import {
   EngineClient,
   type EngineClientOptions,
   EngineUnavailableError,
+  EnrolmentUrlError,
   GuardianApiClient,
   type HostCheckReport,
   type HostPlatform,
@@ -28,6 +29,7 @@ import {
   createScanReport,
   cveExposuresToCycloneDxVex,
   detectionsToSarif,
+  enrolmentServerUrl,
   exitCodeForSeverity,
   isReportRejected,
   findingsToSarif,
@@ -49,6 +51,20 @@ export interface CliContext {
   fetchImpl?: typeof fetch
   stdout?: (line: string) => void
   stderr?: (line: string) => void
+  /** The environment to read; defaults to `process.env`. */
+  env?: Record<string, string | undefined>
+  /** Reads standard input to its end; defaults to reading `process.stdin`. */
+  readStdin?: () => Promise<string>
+}
+
+/** The variable `guardian enrol` reads its token from when none is given otherwise. */
+export const ENROLMENT_TOKEN_ENV = 'GUARDIAN_ENROLMENT_TOKEN'
+
+async function readProcessStdin(): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of process.stdin)
+    chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks).toString('utf8')
 }
 
 export interface CommandResult<T = unknown> {
@@ -1151,28 +1167,49 @@ export async function runDoctorCommand(
   }
 }
 
+/**
+ * Enrol this host. The token is best given on standard input (`tokenStdin`) or in
+ * `GUARDIAN_ENROLMENT_TOKEN`: on the command line it shows in the process list and the shell's
+ * history. The server must be https, or http to this machine, unless `allowInsecureHttp`.
+ */
 export async function runEnrolCommand(
   serverUrl: string,
-  token: string,
-  options: { json?: boolean, name?: string, role?: HostRole } = {},
+  token: string | undefined,
+  options: { json?: boolean, name?: string, role?: HostRole, tokenStdin?: boolean, allowInsecureHttp?: boolean } = {},
   ctx: CliContext = {},
 ): Promise<CommandResult> {
-  if (!serverUrl || !token) {
-    return {
-      exitCode: 4,
-      data: { error: 'serverUrl and token are required' },
-      humanText: 'Error: usage is `guardian enrol <server> <token>`.',
-    }
+  const refuse = (error: string): CommandResult => ({ exitCode: 4, data: { error }, humanText: `Error: ${error}` })
+  if (!serverUrl)
+    return refuse('usage is `guardian enrol <server> --token-stdin`, with the token on standard input')
+  if (token && options.tokenStdin)
+    return refuse('give the token once: on standard input with --token-stdin, or as an argument, not both')
+
+  let given = token?.trim()
+  if (!given && options.tokenStdin)
+    given = (await (ctx.readStdin ?? readProcessStdin)()).split(/\r?\n/, 1)[0]!.trim()
+  if (!given && !options.tokenStdin)
+    given = (ctx.env ?? process.env)[ENROLMENT_TOKEN_ENV]?.trim()
+  if (!given)
+    return refuse(options.tokenStdin ? 'no enrolment token on standard input' : `no enrolment token: pass --token-stdin and give it on standard input, or set ${ENROLMENT_TOKEN_ENV}`)
+
+  let baseUrl: string
+  try {
+    baseUrl = enrolmentServerUrl(serverUrl, { allowInsecureHttp: options.allowInsecureHttp })
+  }
+  catch (err) {
+    if (err instanceof EnrolmentUrlError && err.reason === 'plaintext')
+      return refuse(`${err.message}, or pass --allow-insecure-http to send them in plaintext anyway`)
+    return refuse(err instanceof Error ? err.message : String(err))
   }
 
   const paths = resolvePaths(ctx)
   const hostName = options.name ?? os.hostname()
   const role: HostRole = options.role ?? (process.platform === 'darwin' ? 'desktop' : 'server')
-  const api = new GuardianApiClient({ baseUrl: serverUrl, fetchImpl: ctx.fetchImpl })
+  const api = new GuardianApiClient({ baseUrl, fetchImpl: ctx.fetchImpl })
 
   try {
     const enrolled = await api.enrol({
-      token,
+      token: given,
       name: hostName,
       platform: currentPlatform(),
       role,

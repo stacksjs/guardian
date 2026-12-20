@@ -168,6 +168,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
 <div role="status" :if="mintedToken()" class="mb-6 p-4 gd-panel">
   <div class="font-semibold text-xs">Single-use enrolment token (shown once)</div>
   <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="mintedToken()"></code>
+  <p class="mt-2 text-xs gd-muted">On the host, run <code class="font-mono">guardian enrol https://&lt;this server&gt; --token-stdin</code> and paste it, so it stays out of the process list and shell history.</p>
 </div>
 <div role="status" :if="rotatedCredential()" class="mb-6 p-4 gd-panel">
   <div class="font-semibold text-xs">Rotated host credential (shown once)</div>
@@ -180,7 +181,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   @if(hosts.length === 0)
     <div class="p-8 text-center">
       <h2 class="font-semibold text-base">No hosts enrolled</h2>
-      <p class="mt-1 text-sm gd-muted">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; &lt;token&gt;</code>.</p>
+      <p class="mt-1 text-sm gd-muted">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; --token-stdin</code> on the host.</p>
     </div>
   @else
     <div class="overflow-x-auto">

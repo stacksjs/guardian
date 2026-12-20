@@ -235,6 +235,28 @@ describe('desktop watcher and restores', () => {
   })
 })
 
+describe('desktop enrolment', () => {
+  it('enrols only with an https server or one on this Mac, and never sends the token otherwise', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-enrol-'))
+    const sent: string[] = []
+    const fetchImpl = (async (input: string | URL | Request) => {
+      sent.push(String(input))
+      return new Response(JSON.stringify({ hostId: 3, nodeId: 'n-3', credential: 'gdh_desktop', feedKey: null }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    try {
+      const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [], fetchImpl })
+      await expect(agent.enrolWithServer('http://guardian.example.test', 'gde_tok')).rejects.toThrow('plaintext')
+      expect(sent).toEqual([])
+      expect((await agent.enrolWithServer('http://127.0.0.1:3008', 'gde_tok', 'mac-3')).serverUrl).toBe('http://127.0.0.1:3008')
+      expect((await agent.enrolWithServer('https://guardian.example.test/', 'gde_tok', 'mac-3')).serverUrl).toBe('https://guardian.example.test')
+      expect(sent).toEqual(['http://127.0.0.1:3008/api/hosts/enrol', 'https://guardian.example.test/api/hosts/enrol'])
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('desktop agent settings (P0 #3)', () => {
   it('never returns the enrolment credential to the window', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-settings-'))
