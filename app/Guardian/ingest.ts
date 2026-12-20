@@ -803,12 +803,30 @@ function clientAddress(value: string | null | undefined): string | null {
   return address.slice(0, 45)
 }
 
+/**
+ * A WAF site is the host name a request was for, with its port when one was given: letters,
+ * digits, `.`, `-` and `_`, or an IPv6 address in brackets. Sites are shown in the dashboard and
+ * written into generated configuration and pull request titles, so nothing else is taken.
+ */
+const WAF_SITE = /^(?:[\w.-]{1,253}|\[[\da-f:.]{2,45}\])(?::\d{1,5})?$/i
+
+export function isWafSite(value: string): boolean {
+  return WAF_SITE.test(value)
+}
+
+function wafSite(value: unknown): string {
+  const site = text(value, 'site', 255)!
+  if (!isWafSite(site))
+    fail(422, 'site must be a host name, with a port if any')
+  return site
+}
+
 /** Validate WAF events sent as JSON objects in Guardian's own shape. */
 export function parseWafEvents(value: unknown): WafEventInput[] {
   return (list(value, 'events') as Record<string, unknown>[]).map(raw => ({
     eventId: text(raw.eventId, 'eventId', 128)!,
     occurredAt: instant(raw.occurredAt, 'occurredAt')!,
-    site: text(raw.site, 'site', 255)!,
+    site: wafSite(raw.site),
     ruleId: raw.ruleId === undefined || raw.ruleId === null ? null : int(raw.ruleId, 'ruleId'),
     anomalyScore: int(raw.anomalyScore, 'anomalyScore'),
     action: oneOf(raw.action, 'action', ['passed', 'logged', 'blocked'] as const),
@@ -849,6 +867,11 @@ export function parseOcsf(ndjson: string): { events: WafEventInput[], skipped: n
     const score = Number(record.unmapped?.anomaly_score ?? record.risk_score ?? 0)
     const denied = record.disposition_id === 2 || record.action_id === 2 || record.disposition === 'Blocked'
     // OCSF times are epoch milliseconds; a string is held to the same rule as Guardian's own events.
+    const site = String(url.hostname ?? record.dst_endpoint?.hostname ?? 'unknown')
+    if (!isWafSite(site)) {
+      skipped++
+      continue
+    }
     const time = record.time === undefined || record.time === null
       ? now()
       : typeof record.time === 'number'
@@ -866,7 +889,7 @@ export function parseOcsf(ndjson: string): { events: WafEventInput[], skipped: n
         ? String(uid).slice(0, 128)
         : `ocsf-${createHash('sha256').update(line.trim()).digest('hex')}`,
       occurredAt: time,
-      site: String(url.hostname ?? record.dst_endpoint?.hostname ?? 'unknown').slice(0, 255),
+      site,
       ruleId: ruleIds[0] ?? null,
       anomalyScore: Number.isFinite(score) && score >= 0 ? Math.trunc(score) : 0,
       action: denied ? 'blocked' : 'logged',

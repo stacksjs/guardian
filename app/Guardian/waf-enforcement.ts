@@ -8,6 +8,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
+import { isWafSite } from './ingest'
 import { parseUtcMs } from './risk-score'
 
 export type WafMode = 'off' | 'detection' | 'blocking'
@@ -209,7 +210,10 @@ export function renderExclusionConfigPatch(input: {
     return `    {\n${parts.join('\n')}\n    }`
   }).join(',\n')
 
-  const securityTsSnippet = `// config/security.ts (waf section for ${input.site})
+  // Ingest takes only host names as sites; one stored before that is shown quoted, its line
+  // breaks and other controls escaped, so it cannot end the comment line or the title.
+  const site = isWafSite(input.site) ? input.site : JSON.stringify(input.site)
+  const securityTsSnippet = `// config/security.ts (waf section for ${site})
 waf: {
   mode: '${input.mode}',
   paranoiaLevel: ${input.paranoiaLevel},
@@ -228,9 +232,9 @@ ${formattedExclusions}
     filePath: 'config/security.ts',
     securityTsSnippet,
     seclangPreview: rendered.config,
-    prTitle: `chore(waf): update rule exclusions for ${input.site}`,
+    prTitle: `chore(waf): update rule exclusions for ${site}`,
     prBody: [
-      `Updates \`config/security.ts\` WAF exclusions for \`${input.site}\` (${input.exclusions.length} active exclusion(s)).`,
+      `Updates \`config/security.ts\` WAF exclusions for \`${site}\` (${input.exclusions.length} active exclusion(s)).`,
       '',
       'All path patterns passed `isSafePattern` and `escapeSecLang` validation.',
       'Mode remains unchanged until the operator completes the graduation checklist.',

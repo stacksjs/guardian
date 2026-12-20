@@ -262,6 +262,24 @@ describe('WAF events without a client address or an id', () => {
   })
 })
 
+describe('WAF site names', () => {
+  const event = (site: unknown) => ({ eventId: `site-${String(site)}`, occurredAt: '2026-11-17T11:00:00Z', site, anomalyScore: 0, action: 'passed', method: 'GET', path: '/' })
+
+  it('takes a host name, with a port if any, and nothing else', () => {
+    for (const site of ['shop.example.test', 'shop.example.test:8443', 'localhost', 'under_score.example', '[2001:db8::1]', '[2001:db8::1]:443', '192.0.2.10:80'])
+      expect(parseWafEvents([event(site)])[0]!.site).toBe(site)
+    for (const site of ['shop.example\nchore: injected', 'shop example', 'shop`.example', '<b>.example', 'a/b', 'shop.example:', 'shop.example:123456', '[not-v6]'])
+      expect(() => parseWafEvents([event(site)])).toThrow('site must be a host name, with a port if any')
+  })
+
+  it('skips an OCSF line whose host name is not one, counting it', () => {
+    const line = (hostname: string) => JSON.stringify({ class_uid: 6004, time: 1763373600000, metadata: { uid: `tx-${hostname}` }, http_request: { url: { hostname, path: '/' } } })
+    const { events, skipped } = parseOcsf(`${line('ok.example.test')}\n${line('bad\nhost')}\n`)
+    expect(events.map(e => e.site)).toEqual(['ok.example.test'])
+    expect(skipped).toBe(1)
+  })
+})
+
 describe('client timestamps', () => {
   it('reads an RFC 3339 date-time with a zone as the UTC instant it names', () => {
     expect(parseInstant('2026-11-17T16:30:00+05:30')).toBe('2026-11-17T11:00:00.000Z')

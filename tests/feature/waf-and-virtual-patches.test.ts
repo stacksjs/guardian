@@ -13,6 +13,7 @@ import {
   graduateSiteToBlocking,
   isEventExcluded,
   isSafePattern,
+  renderExclusionConfigPatch,
   renderWafConfig,
   rollbackSiteToDetection,
   siteGraduation,
@@ -318,5 +319,19 @@ describe('WAF detection-to-enforcement workflow (P10.11)', () => {
     const audits = listAuditLogs({ targetType: 'waf_site', limit: 20 })
     expect(audits.some(a => a.action === 'waf.graduated_to_blocking')).toBe(true)
     expect(audits.some(a => a.action === 'waf.rolled_back_to_detection')).toBe(true)
+  })
+})
+
+describe('the configuration pull request for a site', () => {
+  it('names the site as it is, and quotes one stored before sites were checked', () => {
+    const plain = renderExclusionConfigPatch({ site: 'shop.example.test', mode: 'detection', paranoiaLevel: 1, exclusions: [] })
+    expect(plain.prTitle).toBe('chore(waf): update rule exclusions for shop.example.test')
+    expect(plain.securityTsSnippet.split('\n')[0]).toBe('// config/security.ts (waf section for shop.example.test)')
+
+    const legacy = renderExclusionConfigPatch({ site: 'shop\nwaf: { mode: \'off\' },', mode: 'detection', paranoiaLevel: 1, exclusions: [] })
+    expect(legacy.prTitle).not.toContain('\n')
+    expect(legacy.prBody.split('\n')[0]).toContain('"shop\\nwaf: { mode: \'off\' },"')
+    expect(legacy.securityTsSnippet.split('\n')[0]).toBe('// config/security.ts (waf section for "shop\\nwaf: { mode: \'off\' },")')
+    expect(legacy.securityTsSnippet.split('\n')[1]).toBe('waf: {')
   })
 })
