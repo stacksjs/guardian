@@ -13,6 +13,16 @@ const selectedHostId = state('')
 const message = state('')
 const errorMsg = state('')
 const busy = state(false)
+// Each patch has its own reason, recorded in the audit log with the rollout or rollback.
+const patchReasons = state<Record<number, string>>({})
+
+function patchReasonFor(id: number): string {
+  return patchReasons()[id] ?? ''
+}
+
+function setPatchReason(id: number, value: string): void {
+  patchReasons.set({ ...patchReasons(), [id]: value })
+}
 
 async function proposePatches(): Promise<void> {
   if (!selectedHostId()) return
@@ -39,11 +49,16 @@ async function proposePatches(): Promise<void> {
 
 async function approvePatch(id: number): Promise<void> {
   errorMsg.set('')
+  const reason = patchReasonFor(id).trim()
+  if (!reason) {
+    errorMsg.set(`Enter why virtual patch #${id} should roll out before approving it.`)
+    return
+  }
   try {
     const res = await fetch(`/api/operator/virtual-patches/${id}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: 'Operator approved detection-mode rollout from Vulnerabilities view' }),
+      body: JSON.stringify({ reason }),
     })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error || `Approve failed (${res.status})`)
@@ -56,11 +71,16 @@ async function approvePatch(id: number): Promise<void> {
 
 async function rollbackPatch(id: number): Promise<void> {
   errorMsg.set('')
+  const reason = patchReasonFor(id).trim()
+  if (!reason) {
+    errorMsg.set(`Enter why virtual patch #${id} should roll back first.`)
+    return
+  }
   try {
     const res = await fetch(`/api/operator/virtual-patches/${id}/rollback`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: 'Operator rolled back virtual patch after package upgrade' }),
+      body: JSON.stringify({ reason }),
     })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error || `Rollback failed (${res.status})`)
@@ -153,7 +173,7 @@ async function rollbackPatch(id: number): Promise<void> {
               <span class="ml-1 gd-badge gd-badge-neutral">{{ vp.mode }}</span>
             </div>
             <div class="flex gap-2 items-center">
-              @if(vp.status === 'proposed' || vp.status === 'rolled_back')
+              @if(vp.status === 'proposed' || vp.status === 'approved')
                 <button type="button" class="text-xs gd-btn gd-btn-primary" @click="approvePatch({{ vp.id }})">Approve and roll out</button>
               @endif
               @if(vp.status === 'rolled_out')
@@ -161,6 +181,12 @@ async function rollbackPatch(id: number): Promise<void> {
               @endif
             </div>
           </div>
+          @if(vp.status === 'proposed' || vp.status === 'approved' || vp.status === 'rolled_out')
+            <div class="mt-3">
+              <label class="block mb-1 text-xs gd-muted" for="vp-reason-{{ vp.id }}">{{ vp.status === 'rolled_out' ? 'Why roll it back' : 'Why roll it out' }} (required)</label>
+              <input id="vp-reason-{{ vp.id }}" type="text" maxlength="1000" class="text-xs gd-input" placeholder="Recorded in the audit log" :value="patchReasonFor({{ vp.id }})" @input="setPatchReason({{ vp.id }}, $event.target.value)">
+            </div>
+          @endif
           <pre class="overflow-x-auto mt-3 p-3 font-mono text-xs rounded gd-surface">{{ vp.secRule }}</pre>
         </div>
       @endforeach

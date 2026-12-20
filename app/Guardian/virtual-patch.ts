@@ -293,6 +293,16 @@ function rolledOutOnSite(site: string): VirtualPatchDto[] {
   return rows.map(rowToPatch)
 }
 
+/** The operator's own reason for a rollout or rollback, which the audit log keeps. */
+function operatorReason(reason: unknown, action: string): string {
+  const text = typeof reason === 'string' ? reason.trim() : ''
+  if (!text)
+    throw new HttpError(422, `A reason is required to ${action} a virtual patch.`)
+  if (text.length > 1000)
+    throw new HttpError(422, 'The reason must be at most 1000 characters.')
+  return text
+}
+
 async function requireController(override: ControllerOverride): Promise<ZigWafFleetClient> {
   const client = await createFederatedWafClient(override)
   if (!client)
@@ -322,9 +332,10 @@ export function listVirtualPatches(filter: { cveId?: string, hostId?: number, st
 export async function approveVirtualPatch(
   patchId: number,
   actor: string,
-  reason: string,
+  reason: unknown,
   override: ControllerOverride = {},
 ): Promise<VirtualPatchDto> {
+  const why = operatorReason(reason, 'roll out')
   const row = db.selectFrom('virtual_patches').selectAll().where('id', '=', patchId).first() as Record<string, unknown> | undefined
   if (!row)
     throw new HttpError(404, 'Virtual patch proposal not found')
@@ -347,7 +358,7 @@ export async function approveVirtualPatch(
       mode: 'detection',
       approved_by: actor,
       approved_at: now,
-      reason: reason.trim() || patch.reason,
+      reason: why,
       updated_at: now,
     })
     .where('id', '=', patchId)
@@ -358,7 +369,7 @@ export async function approveVirtualPatch(
     action: 'virtual_patch.rolled_out',
     targetType: 'virtual_patch',
     targetId: patchId,
-    reason,
+    reason: why,
     metadata: { cveId: patch.cveId, site: patch.site, policyName: patch.policyName, policyVersion },
   })
 
@@ -370,9 +381,10 @@ export async function approveVirtualPatch(
 export async function rollbackVirtualPatch(
   patchId: number,
   actor: string,
-  reason: string,
+  reason: unknown,
   override: ControllerOverride = {},
 ): Promise<VirtualPatchDto> {
+  const why = operatorReason(reason, 'roll back')
   const row = db.selectFrom('virtual_patches').selectAll().where('id', '=', patchId).first() as Record<string, unknown> | undefined
   if (!row)
     throw new HttpError(404, 'Virtual patch not found')
@@ -393,7 +405,7 @@ export async function rollbackVirtualPatch(
       policy_version: policyVersion,
       rolled_back_by: actor,
       rolled_back_at: now,
-      reason: reason.trim() || patch.reason,
+      reason: why,
       updated_at: now,
     })
     .where('id', '=', patchId)
@@ -404,7 +416,7 @@ export async function rollbackVirtualPatch(
     action: 'virtual_patch.rolled_back',
     targetType: 'virtual_patch',
     targetId: patchId,
-    reason,
+    reason: why,
     metadata: { cveId: patch.cveId, site: patch.site, policyName: patch.policyName, policyVersion },
   })
 

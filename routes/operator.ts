@@ -296,21 +296,13 @@ route.post('/cves/propose-patches', async (request: any) => {
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/virtual-patches/{id}/approve', async (request: any) => {
-  const body = await readJsonBody(request, SMALL).catch(() => ({})) as { reason?: string }
-  return response.json(await approveVirtualPatch(
-    Number(request.params.id),
-    await resolveActor(request),
-    String(body.reason ?? 'Approved by operator'),
-  ))
+  const body = await readJsonBody(request, SMALL) as { reason?: unknown }
+  return response.json(await approveVirtualPatch(Number(request.params.id), await resolveActor(request), body?.reason))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/virtual-patches/{id}/rollback', async (request: any) => {
-  const body = await readJsonBody(request, SMALL).catch(() => ({})) as { reason?: string }
-  return response.json(await rollbackVirtualPatch(
-    Number(request.params.id),
-    await resolveActor(request),
-    String(body.reason ?? 'Rolled back by operator'),
-  ))
+  const body = await readJsonBody(request, SMALL) as { reason?: unknown }
+  return response.json(await rollbackVirtualPatch(Number(request.params.id), await resolveActor(request), body?.reason))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.get('/waf/overview', (request: any) => {

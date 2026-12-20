@@ -180,7 +180,13 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
     for (const p of proposals)
       expect(p.secRule).toContain(`"id:${p.ruleId},`)
 
-    const rolled = await approveVirtualPatch(first!.id, 'ops@example.com', 'Mitigate KEV until upgrade', controller)
+    // The audit log keeps the operator's own reason, so there is no rollout without one.
+    const publishedBefore = publishedPolicies.length
+    for (const blank of [undefined, '', '   '])
+      await expect(approveVirtualPatch(first!.id, 'ops@example.com', blank, controller)).rejects.toThrow('A reason is required to roll out a virtual patch.')
+    expect(publishedPolicies.length).toBe(publishedBefore)
+
+    const rolled = await approveVirtualPatch(first!.id, 'ops@example.com', '  Mitigate KEV until upgrade ', controller)
     expect(rolled.status).toBe('rolled_out')
     expect(rolled.approvedBy).toBe('ops@example.com')
     expect(rolled.policyVersion).toBe('4')
@@ -192,6 +198,7 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
     expect(v5.content).toContain(`id:${second!.ruleId},`)
     expect(assignments.at(-1)).toEqual({ name: rolled.policyName, version: 5, nodeIds: [hostNodeId] })
 
+    await expect(rollbackVirtualPatch(rolled.id, 'ops@example.com', ' ', controller)).rejects.toThrow('A reason is required to roll back a virtual patch.')
     const reverted = await rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Package upgraded to 1.24.0-2', controller)
     expect(reverted.status).toBe('rolled_back')
     expect(reverted.rolledBackBy).toBe('ops@example.com')
@@ -199,6 +206,12 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
     expect(v6.content).not.toContain(`id:${first!.ruleId},`)
     expect(v6.content).toContain(`id:${second!.ruleId},`)
     expect(assignments.at(-1)?.version).toBe(6)
+
+    const reasons = listAuditLogs({ targetType: 'virtual_patch', limit: 20 })
+      .filter(a => a.targetId === String(rolled.id))
+      .map(a => [a.action, a.reason])
+    expect(reasons).toContainEqual(['virtual_patch.rolled_out', 'Mitigate KEV until upgrade'])
+    expect(reasons).toContainEqual(['virtual_patch.rolled_back', 'Package upgraded to 1.24.0-2'])
 
     await expect(rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Again', controller)).rejects.toThrow(/not rolled out/)
     await expect(approveVirtualPatch(rolled.id, 'ops@example.com', 'Back on', controller)).rejects.toThrow(/cannot be rolled out/)

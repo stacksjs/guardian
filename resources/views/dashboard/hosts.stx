@@ -105,7 +105,7 @@ async function queueHostAction(id: number, kind: 'scan_now' | 'feed_update' | 'p
     const res = await fetch(`/api/operator/hosts/${id}/commands`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, payload, reason: 'Triggered from Hosts workspace' }),
+      body: JSON.stringify({ kind, payload }),
     })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error || `Command failed (${res.status})`)
