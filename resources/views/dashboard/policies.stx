@@ -366,11 +366,11 @@ async function deletePolicy(policyId: number): Promise<void> {
     <div class="font-semibold" x-text="'Simulation for ' + (simResult()?.policyName || 'draft')"></div>
     <p class="gd-muted" x-text="'Files over ' + formatBytes(simResult()?.maxFileSizeBytes ?? null) + ' are skipped. ' + (simResult()?.failClosed ? 'Fails closed: a file is refused when the scanner cannot be reached.' : 'Fails open: a file is let through when the scanner cannot be reached.')"></p>
     <div x-for="row in (simResult()?.pathResults || [])" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
-      <span class="font-mono break-all" x-text="row.path"></span>
+      <span class="break-all font-mono" x-text="row.path"></span>
       <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="pathDecision(row, simResult()?.maxFileSizeBytes ?? 0)"></span>
     </div>
     <div x-for="row in (simResult()?.findingResults || [])" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
-      <span class="font-mono break-all" x-text="row.findingKey"></span>
+      <span class="break-all font-mono" x-text="row.findingKey"></span>
       <span class="gd-badge" :class="row.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn'" x-text="findingDecision(row)"></span>
     </div>
   </div>
