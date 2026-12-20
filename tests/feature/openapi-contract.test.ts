@@ -16,8 +16,8 @@ const METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const
 
 /**
  * The routes Guardian's own route files register, as `METHOD /path`. The files are transpiled
- * first, which drops their comments, so a route written in a comment (routes/api.ts shows
- * `route.get('/hello', ...)` in one) is not counted as registered.
+ * first, which drops their comments, so a route written in a comment is not counted as
+ * registered.
  */
 function declaredRoutes(): string[] {
   const transpiler = new Bun.Transpiler({ loader: 'ts' })

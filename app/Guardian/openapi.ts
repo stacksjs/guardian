@@ -106,9 +106,6 @@ export function buildGuardianOpenApiSpec() {
       },
     },
     paths: {
-      '/api/hello': {
-        get: op('Basic API connectivity greeting', 'Observability', PUBLIC),
-      },
       '/api/health': {
         get: op('Public readiness probe: database reachable (200 ok) or not (503 unhealthy), nothing else', 'Observability', PUBLIC, {
           responses: {
