@@ -219,7 +219,6 @@ export interface ScanCommandOptions {
   format?: 'text' | 'json' | 'sarif'
   minSeverity?: string
   exclude?: string | string[]
-  threads?: number
   report?: boolean
   quarantine?: boolean
   socket?: string
@@ -302,7 +301,6 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
     else {
       report = await engine.scanPaths(targets, {
         exclude: exclusions,
-        threads: options.threads,
         policy,
         onProgress: (p) => {
           if (!options.json && ctx.stderr)
@@ -408,20 +406,38 @@ export async function runWatchCommand(
   targets: string[],
   options: WatchCommandOptions = {},
   ctx: CliContext = {},
-): Promise<CommandResult<{ watchedPaths: string[], eventsProcessed: number, detections: DetectionReport[] }>> {
+): Promise<CommandResult<WatchResult>> {
+  const empty = (): WatchResult => ({ watchedPaths: [], eventsProcessed: 0, detections: [] })
   if (targets.length === 0)
-    return commandError('provide at least one directory to watch.', { watchedPaths: [] as string[], eventsProcessed: 0, detections: [] as DetectionReport[] })
+    return commandError('provide at least one directory to watch.', empty())
+
+  const resolvedTargets = targets.map(t => path.resolve(t))
+  const missing = resolvedTargets.filter(dir => !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory())
+  if (missing.length > 0)
+    return commandError(`not a directory: ${missing.join(', ')}`, empty())
 
   const paths = resolvePaths(ctx)
+  const enrolled = options.report ? loadEnrolmentConfig(paths.enrolmentFile) : null
+  if (options.report && !enrolled)
+    return commandError(NOT_ENROLLED_FOR_REPORT, empty())
+  const api = enrolled ? new GuardianApiClient({ baseUrl: enrolled.serverUrl, credential: enrolled.credential, fetchImpl: ctx.fetchImpl }) : null
+
   const policy = loadHostPolicy(paths.dir)
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
   const engine = new EngineClient({ ...ctx.engineOptions, policy })
-  await engine.open()
+  try {
+    await engine.open()
+  }
+  catch (err) {
+    if (!(err instanceof EngineUnavailableError))
+      throw err
+    return commandError(err.message, empty())
+  }
 
-  const resolvedTargets = targets.map(t => path.resolve(t))
   const detections: DetectionReport[] = []
+  const reported = { sent: 0, queued: 0, failed: 0 }
   let eventsProcessed = 0
   const watchers: fs.FSWatcher[] = []
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -491,6 +507,14 @@ export async function runWatchCommand(
               }
             }
             detections.push(...report.detections)
+            // Scans that found something are reported; a clean file event is not, since every
+            // save in a watched folder would otherwise be a request to the server.
+            if (api) {
+              const delivery = await deliverReport(paths, { kind: 'scans', scans: [report] }, report.scanKey, () => api.ingestScans([report]))
+              reported[delivery.status === 'sent' ? 'sent' : delivery.status]++
+              if (delivery.status === 'failed')
+                ctx.stderr?.(`Error: the report for ${fullPath} was not delivered: ${delivery.error}`)
+            }
           }
 
           if (options.json)
@@ -511,11 +535,21 @@ export async function runWatchCommand(
 
   await engine.close()
   const worst = maxSeverity(detections.map(d => d.severity))
+  const reportLine = api ? ` Reported ${reported.sent}, queued ${reported.queued} offline, ${reported.failed} not delivered.` : ''
   return {
-    exitCode: exitCodeForSeverity(worst),
-    data: { watchedPaths: resolvedTargets, eventsProcessed, detections },
-    humanText: `Watched ${resolvedTargets.join(', ')}: ${eventsProcessed} event(s), ${detections.length} detection(s).`,
+    // A detection that was to be reported and was not is an error, as it is for a scan.
+    exitCode: reported.failed > 0 ? 4 : exitCodeForSeverity(worst),
+    data: { watchedPaths: resolvedTargets, eventsProcessed, detections, ...(api ? { reported } : {}) },
+    humanText: `Watched ${resolvedTargets.join(', ')}: ${eventsProcessed} event(s), ${detections.length} detection(s).${reportLine}`,
   }
+}
+
+export interface WatchResult {
+  watchedPaths: string[]
+  eventsProcessed: number
+  detections: DetectionReport[]
+  /** With --report: the detections sent, queued offline, and refused. */
+  reported?: { sent: number, queued: number, failed: number }
 }
 
 export interface HostCommandOptions {

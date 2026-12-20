@@ -155,7 +155,6 @@ export interface BufferScanVerdict {
 export interface ScanPathOptions {
   trigger?: ScanTrigger
   exclude?: string[]
-  threads?: number
   policy?: GuardianPolicy | null
   onProgress?: (progress: { filesScanned: number, bytesScanned: number, currentPath: string }) => void
 }

@@ -52,7 +52,6 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
     .option('--format <fmt>', 'Output format: text, json, or sarif')
     .option('--min-severity <level>', 'Minimum severity to report (info, low, medium, high, critical)')
     .option('--exclude <glob>', 'Exclude matching paths (repeatable)')
-    .option('--threads <n>', 'Worker thread count')
     .option('--report', 'Send scan results to the enrolled Guardian server')
     .option('--quarantine', 'Move detected files into local quarantine')
     .option('--socket <path>', 'Connect to a running zavd or clamd Unix socket')
@@ -64,7 +63,6 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
         format: fmt,
         minSeverity: opts.minSeverity ? String(opts.minSeverity) : undefined,
         exclude: opts.exclude as string | string[] | undefined,
-        threads: opts.threads ? Number(opts.threads) : undefined,
         report: Boolean(opts.report),
         quarantine: Boolean(opts.quarantine),
         socket: opts.socket ? String(opts.socket) : undefined,

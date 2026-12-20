@@ -719,3 +719,55 @@ describe('what the CLI prints', () => {
     expect(standalone.map(c => c.name)).toContain('watch [...paths]')
   })
 })
+
+describe('watching folders', () => {
+  const enrol = (dir: string): void => saveEnrolmentConfig(path.join(dir, 'enrolment.json'), {
+    serverUrl: 'https://guardian.local',
+    hostId: 1,
+    hostName: 'watcher',
+    nodeId: 'node-1',
+    credential: 'gdh_test',
+    feedKey: null,
+    enrolledAt: new Date().toISOString(),
+  })
+
+  it('refuses a folder that does not exist, and --report on a host that is not enrolled', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-watch-'))
+    try {
+      const missing = await runWatchCommand([path.join(dir, 'nope')], {}, { dataDir: dir })
+      expect(missing).toMatchObject({ exitCode: 4, data: { error: expect.stringContaining('not a directory') } })
+      const unenrolled = await runWatchCommand([dir], { report: true }, { dataDir: dir })
+      expect(unenrolled).toMatchObject({ exitCode: 4, data: { error: expect.stringContaining('--report requires an enrolled host') } })
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports what --report finds to the server', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-watch-'))
+    const watched = path.join(dir, 'inbox')
+    fs.mkdirSync(watched)
+    enrol(dir)
+    const sent: Array<{ scans: Array<{ trigger: string, detections: unknown[] }> }> = []
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ created: 1, replayed: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    try {
+      const watching = runWatchCommand([watched], { report: true, debounceMs: 50, maxEvents: 2 }, { dataDir: dir, fetchImpl })
+      await Bun.sleep(100)
+      fs.writeFileSync(path.join(watched, 'clean.txt'), 'nothing here\n')
+      await Bun.sleep(150)
+      fs.writeFileSync(path.join(watched, 'eicar.com'), EICAR_TEST_STRING, 'ascii')
+      const res = await watching
+      expect(res.exitCode).toBe(2)
+      expect(res.data.reported).toEqual({ sent: 1, queued: 0, failed: 0 })
+      expect(sent).toHaveLength(1)
+      expect(sent[0]!.scans[0]).toMatchObject({ trigger: 'realtime', detections: [expect.objectContaining({ signature: EICAR_SIGNATURE })] })
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
