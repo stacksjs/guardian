@@ -14,7 +14,6 @@ import {
   type EngineClientOptions,
   EngineUnavailableError,
   GuardianApiClient,
-  type GuardianPolicy,
   type HostPlatform,
   type HostRole,
   QuarantineStore,
@@ -25,7 +24,6 @@ import {
   type Severity,
   createScanReport,
   cveExposuresToCycloneDxVex,
-  defaultPolicy,
   detectionsToSarif,
   exitCodeForSeverity,
   findingsToSarif,
@@ -37,6 +35,7 @@ import {
 } from '@guardian/core'
 import { GuardianDaemonAgent } from './daemon-loop'
 import { type HostFeedResult, updateHostFeeds } from './feeds'
+import { hostPolicyFiles, loadHostPolicy } from './host-policy'
 import { installDaemonService, uninstallDaemonService } from './service'
 
 export interface CliContext {
@@ -68,18 +67,6 @@ function resolvePaths(ctx: CliContext) {
     spoolDir: path.join(dir, 'spool'),
     pidFile: path.join(dir, 'daemon.pid'),
   }
-}
-
-function loadLocalPolicy(policyFile: string): GuardianPolicy {
-  if (fs.existsSync(policyFile)) {
-    try {
-      return loadPolicyFromFile(policyFile)
-    }
-    catch {
-      return defaultPolicy()
-    }
-  }
-  return defaultPolicy()
 }
 
 function parseMinSeverity(value?: string): Severity {
@@ -136,7 +123,7 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
-  const policy = loadLocalPolicy(paths.policyFile)
+  const policy = loadHostPolicy(paths.dir)
 
   const engine = new EngineClient({
     ...ctx.engineOptions,
@@ -304,7 +291,7 @@ export async function runWatchCommand(
     return { exitCode: 4, data: { watchedPaths: [], eventsProcessed: 0, detections: [] }, humanText: 'Error: provide at least one directory to watch.' }
 
   const paths = resolvePaths(ctx)
-  const policy = loadLocalPolicy(paths.policyFile)
+  const policy = loadHostPolicy(paths.dir)
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
@@ -646,7 +633,7 @@ export async function runQuarantineCommand(
   }
 
   if (action === 'restore') {
-    const engine = new EngineClient({ ...ctx.engineOptions, policy: loadLocalPolicy(paths.policyFile) })
+    const engine = new EngineClient({ ...ctx.engineOptions, policy: loadHostPolicy(paths.dir) })
     try {
       // An engine that cannot open leaves the baseline, whose clean verdict restoreVerdict refuses.
       try {
@@ -845,7 +832,7 @@ export async function runStatusCommand(
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
   const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
-  const policy = loadLocalPolicy(paths.policyFile)
+  const policy = loadHostPolicy(paths.dir)
   const store = new QuarantineStore(paths.quarantineDir)
   const heldCount = store.list('held').length
   const engine = new EngineClient({ ...ctx.engineOptions, policy })
@@ -921,7 +908,7 @@ export async function runDoctorCommand(
   const checks: DoctorCheckItem[] = []
 
   // 1. Engine check: a configured engine that cannot open fails; the EICAR-only baseline warns.
-  const engine = new EngineClient({ ...ctx.engineOptions, policy: loadLocalPolicy(paths.policyFile) })
+  const engine = new EngineClient({ ...ctx.engineOptions, policy: loadHostPolicy(paths.dir) })
   let engineUnavailable: string | null = null
   try {
     await engine.open()
@@ -946,30 +933,28 @@ export async function runDoctorCommand(
           : `${engineVersion} reachable via ${engine.transport}`),
   })
 
-  // 2. Policy validity check
-  if (fs.existsSync(paths.policyFile)) {
+  // 2. Policy validity: both the synced policy and the host's own one must parse.
+  const policyFiles = hostPolicyFiles(paths.dir)
+  const invalidPolicies: string[] = []
+  for (const file of [policyFiles.synced, policyFiles.local]) {
+    if (!fs.existsSync(file))
+      continue
     try {
-      const parsed = loadPolicyFromFile(paths.policyFile)
-      checks.push({
-        name: 'policy',
-        status: 'pass',
-        detail: `Loaded "${parsed.name}" (fail-closed: ${parsed.failClosed ? 'on' : 'off'})`,
-      })
+      loadPolicyFromFile(file)
     }
     catch (err) {
-      checks.push({
-        name: 'policy',
-        status: 'fail',
-        detail: `Invalid policy.json: ${err instanceof Error ? err.message : String(err)}`,
-      })
+      invalidPolicies.push(`${path.basename(file)}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
+  if (invalidPolicies.length > 0) {
+    checks.push({ name: 'policy', status: 'fail', detail: `Invalid policy, so the defaults apply (${invalidPolicies.join('; ')})` })
+  }
   else {
-    checks.push({
-      name: 'policy',
-      status: 'pass',
-      detail: 'Using built-in default policy (no local policy.json override)',
-    })
+    const active = loadHostPolicy(paths.dir)
+    const source = fs.existsSync(policyFiles.synced)
+      ? 'synced from the server'
+      : fs.existsSync(policyFiles.local) ? 'from policy.local.json' : 'built-in default'
+    checks.push({ name: 'policy', status: 'pass', detail: `Loaded "${active.name}", ${source} (fail-closed: ${active.failClosed ? 'on' : 'off'})` })
   }
 
   // 3. Quarantine integrity check across all held blobs

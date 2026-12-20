@@ -61,7 +61,12 @@ guardian daemon start --once --json
 guardian doctor --json
 ```
 
-### The host daemon
+### Host policy and the daemon
+
+A host enforces `policy.json` in its data directory, which `policy_sync` writes: the server's
+policy merged over the host's own `policy.local.json`. The local exclusions and suppressions are
+kept, and every other field follows the server. Guardian never writes `policy.local.json`, and
+until the first sync it applies on its own. `guardian doctor` fails when either file is invalid.
 
 The daemon ticks every 30 seconds by default, give or take 10% so a fleet does not poll in step.
 A tick never stops the loop: a failure is logged in that tick's summary and the next one runs.

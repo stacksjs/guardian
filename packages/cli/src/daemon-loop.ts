@@ -22,14 +22,15 @@ import {
   ReportSpool,
   type SpoolFlushResult,
   type GuardianPolicy,
-  defaultPolicy,
   installedFeedVersion,
   loadEnrolmentConfig,
-  loadPolicyFromFile,
+  mergePolicies,
   parsePolicy,
+  savePolicyToFile,
   type StoredEnrolmentConfig,
 } from '@guardian/core'
 import { feedInstallPath, updateHostFeeds } from './feeds'
+import { hostPolicyFiles, loadHostPolicy, loadLocalHostPolicy } from './host-policy'
 
 export interface DaemonLoopOptions {
   dataDir: string
@@ -105,6 +106,8 @@ interface CommandDeps {
   engineError: string | null
   store: QuarantineStore
   spool: ReportSpool
+  /** Holds policy.json and policy.local.json (see host-policy.ts). */
+  dataDir: string
   policyFile: string
   feedsDir: string
   enrolled: StoredEnrolmentConfig
@@ -155,11 +158,20 @@ async function performHostCommand(cmd: HostCommand, deps: CommandDeps): Promise<
 
   if (cmd.kind === 'policy_sync') {
     const synced = await deps.api.getHostPolicy()
-    const merged = synced.policy ? parsePolicy(synced.policy) : defaultPolicy()
-    fs.mkdirSync(path.dirname(deps.policyFile), { recursive: true })
-    const tmp = `${deps.policyFile}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, `${JSON.stringify({ ...merged, suppressions: synced.suppressions }, null, 2)}\n`, { mode: 0o600 })
-    fs.renameSync(tmp, deps.policyFile)
+    // The server policy goes over the host's own policy.local.json: its exclusions and
+    // suppressions add to the server's, and every other field follows the server. Merging over
+    // the previous policy.json instead would keep exclusions the server has since dropped.
+    const local = loadLocalHostPolicy(deps.dataDir)
+    const merged = mergePolicies(local, {
+      ...(synced.policy ? parsePolicy(synced.policy) : {}),
+      suppressions: synced.suppressions.map(s => ({
+        findingKey: s.findingKey,
+        check: s.check,
+        reason: s.reason ?? '',
+        expiresAt: s.expiresAt,
+      })),
+    })
+    savePolicyToFile(deps.policyFile, merged)
     return { status: 'completed', result: { policyName: merged.name, suppressions: synced.suppressions.length } }
   }
 
@@ -174,7 +186,7 @@ async function performHostCommand(cmd: HostCommand, deps: CommandDeps): Promise<
     if (deps.engineError)
       throw new Error(deps.engineError)
 
-    const report = await deps.engine.scanPaths(targets)
+    const report = await deps.engine.scanPaths(targets, { policy: loadHostPolicy(deps.dataDir), trigger: 'manual' })
     try {
       await deps.api.ingestScans([report])
     }
@@ -263,6 +275,10 @@ export function normalizeIntervalMs(value: number | undefined): number {
   return Math.max(MIN_DAEMON_INTERVAL_MS, value)
 }
 
+function enginePolicyKey(policy: GuardianPolicy): string {
+  return JSON.stringify([policy.failClosed, policy.limits.maxFileSize])
+}
+
 /**
  * Long-running autonomous host daemon agent loop with graceful shutdown.
  */
@@ -271,9 +287,12 @@ export class GuardianDaemonAgent {
   private readonly spool: ReportSpool
   private readonly store: QuarantineStore
   private readonly acks: AckJournal
-  private readonly engine: EngineClient
+  private engine: EngineClient
+  /** The policy fields the engine was built with; a policy_sync that changes them rebuilds it. */
+  private enginePolicyKey: string
   private readonly enrolmentFile: string
   private readonly policyFile: string
+  private readonly dataDir: string
   private readonly feedsDir: string
   private readonly pidFile: string
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -284,7 +303,8 @@ export class GuardianDaemonAgent {
     this.options = options
     const dir = path.resolve(options.dataDir)
     this.enrolmentFile = path.join(dir, 'enrolment.json')
-    this.policyFile = path.join(dir, 'policy.json')
+    this.policyFile = hostPolicyFiles(dir).synced
+    this.dataDir = dir
     this.feedsDir = path.join(dir, 'feeds')
     this.pidFile = path.join(dir, 'daemon.pid')
     this.spool = new ReportSpool(path.join(dir, 'spool'), {
@@ -292,16 +312,24 @@ export class GuardianDaemonAgent {
     })
     this.store = new QuarantineStore(path.join(dir, 'quarantine'))
     this.acks = new AckJournal(path.join(dir, 'pending-acks.json'))
-    this.engine = new EngineClient({ ...options.engineOptions, policy: this.loadPolicy() })
+    const policy = this.loadPolicy()
+    this.engine = new EngineClient({ ...options.engineOptions, policy })
+    this.enginePolicyKey = enginePolicyKey(policy)
   }
 
   private loadPolicy(): GuardianPolicy {
-    try {
-      return fs.existsSync(this.policyFile) ? loadPolicyFromFile(this.policyFile) : defaultPolicy()
-    }
-    catch {
-      return defaultPolicy()
-    }
+    return loadHostPolicy(this.dataDir)
+  }
+
+  /** Rebuild the engine when the policy it depends on (fail-closed, size limit) has changed. */
+  private async refreshEngine(): Promise<void> {
+    const policy = this.loadPolicy()
+    const key = enginePolicyKey(policy)
+    if (key === this.enginePolicyKey)
+      return
+    await this.engine.close()
+    this.engine = new EngineClient({ ...this.options.engineOptions, policy })
+    this.enginePolicyKey = key
   }
 
   getSpool(): ReportSpool {
@@ -358,6 +386,7 @@ export class GuardianDaemonAgent {
 
     // A fail-closed engine that cannot open is reported, not thrown: the host stays reachable
     // and the server sees why it is not protected. open() is a no-op once the engine is open.
+    await this.refreshEngine()
     let engineError: string | null = null
     try {
       await this.engine.open()
@@ -412,6 +441,7 @@ export class GuardianDaemonAgent {
           engineError,
           store: this.store,
           spool: this.spool,
+          dataDir: this.dataDir,
           policyFile: this.policyFile,
           feedsDir: this.feedsDir,
           enrolled,

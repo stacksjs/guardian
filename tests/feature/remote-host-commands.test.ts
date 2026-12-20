@@ -81,6 +81,9 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
     const scanDir = path.join(tmpDir, 'target')
     fs.mkdirSync(scanDir, { recursive: true })
     fs.writeFileSync(path.join(scanDir, 'eicar.com'), EICAR_TEST_STRING)
+    // A folder the host's own policy excludes: scan_now must skip it, and policy_sync keep it.
+    fs.mkdirSync(path.join(scanDir, 'build-cache'), { recursive: true })
+    fs.writeFileSync(path.join(scanDir, 'build-cache', 'eicar.com'), EICAR_TEST_STRING)
 
     try {
       const fetchImpl = createInProcessFetch()
@@ -88,6 +91,7 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
       const enrolRes = await runEnrolCommand('http://guardian.local', token, { name: 'remote-box-1', role: 'server' }, { dataDir, fetchImpl })
       expect(enrolRes.exitCode).toBe(0)
       const hostId = (enrolRes.data as { hostId: number }).hostId
+      fs.writeFileSync(path.join(dataDir, 'policy.local.json'), JSON.stringify({ name: 'host-local', exclusions: ['**/build-cache/**'] }))
 
       // Viewer cannot queue commands (403)
       const viewerQueue = await http.post(`/api/operator/hosts/${hostId}/commands`, {
@@ -127,7 +131,9 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
       const tick = await agent.runTick()
       expect(tick.commandsExecuted.length).toBe(3)
       expect(tick.commandsExecuted.every(c => c.status === 'completed')).toBe(true)
-      expect(fs.existsSync(path.join(dataDir, 'policy.json'))).toBe(true)
+      const synced = JSON.parse(fs.readFileSync(path.join(dataDir, 'policy.json'), 'utf8')) as { exclusions: string[] }
+      expect(synced.exclusions).toContain('**/build-cache/**')
+      expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'policy.local.json'), 'utf8')).name).toBe('host-local')
       await agent.stop()
 
       // feed_update installed the signed rules bundle and found no CVE index published yet.

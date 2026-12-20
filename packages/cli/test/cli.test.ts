@@ -277,6 +277,28 @@ describe('@guardian/cli commands', () => {
     expect(docFail.data.overall).toBe('fail')
     expect(docFail.data.checks.find(c => c.name === 'quarantine')?.status).toBe('fail')
   })
+
+  it('applies the host policy until the first sync and reports either file when it is invalid', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-host-policy-'))
+    try {
+      fs.writeFileSync(path.join(dir, 'policy.local.json'), JSON.stringify({ name: 'host-local', exclusions: ['**/skip/**'] }))
+      const ok = await runDoctorCommand({ json: true }, { dataDir: dir })
+      expect(ok.data.checks.find(c => c.name === 'policy')?.detail).toContain('"host-local", from policy.local.json')
+
+      fs.mkdirSync(path.join(dir, 'skip'))
+      fs.writeFileSync(path.join(dir, 'skip', 'eicar.com'), EICAR_TEST_STRING)
+      expect((await runScanCommand([dir], {}, { dataDir: dir })).exitCode).toBe(0)
+
+      fs.writeFileSync(path.join(dir, 'policy.local.json'), '{ not json')
+      const bad = await runDoctorCommand({ json: true }, { dataDir: dir })
+      const policyCheck = bad.data.checks.find(c => c.name === 'policy')
+      expect(policyCheck?.status).toBe('fail')
+      expect(policyCheck?.detail).toContain('policy.local.json')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('engine fail-closed behaviour in the CLI', () => {
