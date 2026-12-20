@@ -110,11 +110,11 @@ async function confirmQuarantineAction(): Promise<void> {
         reason: actionReason(),
       },
     })
-    feedback.set(`Queued ${data.queuedCommands} command(s) for ${data.affectedFiles} file(s) across ${data.affectedHosts} host(s).`)
     pendingAction.set(null)
     actionIds.set([])
     selectedIds.set(selectedIds().filter(id => !ids.includes(id)))
     await refresh()
+    toast.success(`Queued ${data.queuedCommands} command(s) for ${data.affectedFiles} file(s) across ${data.affectedHosts} host(s).`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to queue quarantine command.'))

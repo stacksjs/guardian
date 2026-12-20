@@ -73,8 +73,8 @@ async function saveRetention(): Promise<void> {
         retentionHostCommandsDays: Number(retentionCommandsDays()),
       },
     })
-    message.set('Telemetry retention windows updated.')
     await refresh()
+    toast.success('Telemetry retention windows updated.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to save retention settings.'))
@@ -97,8 +97,8 @@ async function runPruneNow(): Promise<void> {
   try {
     const data = await operatorApi<{ deleted?: Record<string, number> }>('/api/operator/retention/prune', { method: 'POST' })
     const d = data.deleted || {}
-    message.set(`Retention pass complete: pruned ${d.wafEvents || 0} WAF events, ${d.scans || 0} scans, ${d.detections || 0} detections, ${d.hostCommands || 0} commands.`)
     await refresh()
+    toast.success(`Retention pass complete: pruned ${d.wafEvents || 0} WAF events, ${d.scans || 0} scans, ${d.detections || 0} detections, ${d.hostCommands || 0} commands.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to run retention prune.'))
@@ -114,8 +114,8 @@ async function runAlertSweep(): Promise<void> {
   message.set('')
   try {
     const data = await operatorApi<{ staleHostsFound?: number, incidentsEvaluated?: number }>('/api/operator/alerts/sweep', { method: 'POST' })
-    message.set(`Alert sweep complete: ${data.staleHostsFound || 0} stale host(s), ${data.incidentsEvaluated || 0} incident(s) evaluated.`)
     await refresh()
+    toast.success(`Alert sweep complete: ${data.staleHostsFound || 0} stale host(s), ${data.incidentsEvaluated || 0} incident(s) evaluated.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to run alert sweep.'))
@@ -144,12 +144,12 @@ async function addAlertChannel(): Promise<void> {
         payload.secret = channelSecret().trim()
     }
     const data = await operatorApi<{ channel?: { name?: string } }>('/api/operator/alerts/channels', { method: 'POST', json: payload })
-    message.set(`Alert channel "${data.channel?.name ?? channelName()}" saved.`)
     channelName.set('')
     channelUrl.set('')
     channelSecret.set('')
     channelEmail.set('')
     await refresh()
+    toast.success(`Alert channel "${data.channel?.name ?? channelName()}" saved.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to save alert channel.'))
@@ -168,8 +168,8 @@ async function toggleAlertChannel(channelIndex: number, nextEnabled: boolean): P
   message.set('')
   try {
     await operatorApi(`/api/operator/alerts/channels/${encodeURIComponent(id)}`, { method: 'PATCH', json: { enabled: nextEnabled } })
-    message.set(`Alert channel ${nextEnabled ? 'enabled' : 'disabled'}.`)
     await refresh()
+    toast.success(`Alert channel ${nextEnabled ? 'enabled' : 'disabled'}.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to update channel.'))
@@ -188,8 +188,8 @@ async function testAlertChannel(channelIndex: number): Promise<void> {
   message.set('')
   try {
     const data = await operatorApi<{ delivery?: { status?: string } }>(`/api/operator/alerts/channels/${encodeURIComponent(id)}/test`, { method: 'POST' })
-    message.set(`Test alert result: ${data.delivery?.status ?? 'unknown'}.`)
     await refresh()
+    toast.success(`Test alert result: ${data.delivery?.status ?? 'unknown'}.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to send test alert.'))
@@ -212,9 +212,9 @@ async function saveSettings(): Promise<void> {
     if (wafControllerToken().trim())
       payload.wafControllerToken = wafControllerToken().trim()
     await operatorApi('/api/operator/settings', { method: 'PATCH', json: payload })
-    message.set('Guardian settings saved.')
     wafControllerToken.set('')
     await refresh()
+    toast.success('Guardian settings saved.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to save settings.'))

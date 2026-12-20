@@ -61,7 +61,6 @@ async function mintToken(): Promise<void> {
       json: { label: tokenLabel() || 'dashboard-token', ttlHours: 24 },
     })
     mintedToken.set(data.token)
-    await refresh()
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to mint enrolment token.'))
@@ -77,11 +76,11 @@ async function submitSuppression(): Promise<void> {
       method: 'POST',
       json: { reason: suppressReason(), expiresAt: suppressExpires() || null },
     })
-    message.set('Finding suppressed and policy sync queued for host.')
     suppressFindingId.set(null)
     suppressReason.set('')
     suppressExpires.set('')
     await refresh()
+    toast.success('Finding suppressed and policy sync queued for host.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Suppression failed.'))
@@ -98,8 +97,8 @@ async function revokeHost(id: number): Promise<void> {
   errorMsg.set('')
   try {
     await operatorApi(`/api/hosts/${id}/revoke`, { method: 'POST' })
-    message.set(`Revoked credential for host #${id}.`)
     await refresh()
+    toast.success(`Revoked credential for host #${id}.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Revoke failed.'))
@@ -119,7 +118,6 @@ async function rotateHostKey(id: number): Promise<void> {
     const data = await operatorApi<{ credential?: string }>(`/api/hosts/${id}/rotate`, { method: 'POST' })
     rotatedCredential.set(data.credential || '')
     message.set(`Rotated credential for host #${id}.`)
-    await refresh()
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Rotate failed.'))
@@ -137,8 +135,8 @@ async function queueHostAction(id: number, kind: 'scan_now' | 'feed_update' | 'p
       method: 'POST',
       json: { kind, payload },
     })
-    message.set(`Queued ${kind} command #${data.command?.id ?? ''} for host #${id}.`)
     await refresh()
+    toast.success(`Queued ${kind} command #${data.command?.id ?? ''} for host #${id}.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to queue host command.'))
@@ -149,8 +147,8 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   errorMsg.set('')
   try {
     await operatorApi(`/api/operator/findings/${fid}/unsuppress`, { method: 'POST' })
-    message.set(`Restored finding #${fid} and queued host policy sync.`)
     await refresh()
+    toast.success(`Restored finding #${fid} and queued host policy sync.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unsuppress failed.'))

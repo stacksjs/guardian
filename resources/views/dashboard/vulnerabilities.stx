@@ -50,8 +50,8 @@ async function proposePatches(): Promise<void> {
       method: 'POST',
       json: { hostId: Number(selectedHostId()) },
     })
-    message.set(`Prepared ${(data.patches || []).length} virtual-patch proposal(s) in detection mode.`)
     await refresh()
+    toast.success(`Prepared ${(data.patches || []).length} virtual-patch proposal(s) in detection mode.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to propose virtual patches.'))
@@ -79,9 +79,9 @@ async function approvePatch(id: number): Promise<void> {
       method: 'POST',
       json: { reason },
     })
-    message.set(`Rolled out virtual patch #${id} (policy ${data.policyName}, version ${data.policyVersion}).`)
     setPatchReason(id, '')
     await refresh()
+    toast.success(`Rolled out virtual patch #${id} (policy ${data.policyName}, version ${data.policyVersion}).`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to roll out virtual patch.'))
@@ -100,9 +100,9 @@ async function rollbackPatch(id: number): Promise<void> {
       method: 'POST',
       json: { reason },
     })
-    message.set(`Rolled back virtual patch #${id}.`)
     setPatchReason(id, '')
     await refresh()
+    toast.success(`Rolled back virtual patch #${id}.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to roll back virtual patch.'))

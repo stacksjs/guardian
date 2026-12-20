@@ -40,9 +40,9 @@ async function saveMalwareBazaar(): Promise<void> {
         termsAccepted: mbTerms(),
       },
     })
-    message.set(body.malwareBazaarEnabled ? 'MalwareBazaar feed enabled.' : 'MalwareBazaar feed disabled.')
     mbKey.set('')
     await refresh()
+    toast.success(body.malwareBazaarEnabled ? 'MalwareBazaar feed enabled.' : 'MalwareBazaar feed disabled.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to save MalwareBazaar settings.'))

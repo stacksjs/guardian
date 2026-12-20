@@ -96,7 +96,6 @@ async function submitExclusion(): Promise<void> {
     })
     generatedPatch.set(data.patch?.securityTsSnippet || '')
     message.set(`Exclusion recorded for ${site}. Apply the reviewed config/security.ts patch below.`)
-    await refresh()
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to create exclusion.'))
@@ -122,9 +121,9 @@ async function graduateSite(siteIndex: number): Promise<void> {
   if (!ok) return
   try {
     await operatorApi(`/api/operator/waf/sites/${encodeURIComponent(site)}/graduate`, { method: 'POST', json: { reason } })
-    message.set(`Site ${site} graduated to blocking mode.`)
     setGradReason(siteIndex, '')
     await refresh()
+    toast.success(`Site ${site} graduated to blocking mode.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Graduation failed.'))
@@ -144,9 +143,9 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   }
   try {
     await operatorApi(`/api/operator/waf/sites/${encodeURIComponent(site)}/rollback`, { method: 'POST', json: { reason } })
-    message.set(`Site ${site} rolled back to detection mode.`)
     setGradReason(siteIndex, '')
     await refresh()
+    toast.success(`Site ${site} rolled back to detection mode.`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Rollback failed.'))

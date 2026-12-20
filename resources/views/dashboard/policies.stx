@@ -150,6 +150,7 @@ async function createPolicy(): Promise<void> {
     description.set('')
     surfaces.set([...defaultSurfaces])
     await refresh()
+    toast.success('Policy created.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to create policy.'))
@@ -170,6 +171,7 @@ async function assignPolicy(): Promise<void> {
     })
     assignPolicyId.set(null)
     await refresh()
+    toast.success('Policy assigned.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to assign policy.'))
@@ -188,6 +190,7 @@ async function unassignPolicy(policyId: number, assignmentId: number): Promise<v
   try {
     await operatorApi(`/api/operator/policies/${policyId}/assignments/${assignmentId}`, { method: 'DELETE' })
     await refresh()
+    toast.success('Assignment removed.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Could not remove the assignment.'))
@@ -206,6 +209,7 @@ async function deletePolicy(policyId: number): Promise<void> {
   try {
     await operatorApi(`/api/operator/policies/${policyId}`, { method: 'DELETE' })
     await refresh()
+    toast.success('Policy deleted.')
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Could not delete the policy.'))

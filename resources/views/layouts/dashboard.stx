@@ -149,6 +149,7 @@ function toggleTheme(): void {
         </div>
       </main>
     </div>
+    <ToastOutlet position="bottom-right" dismiss-label="Dismiss" />
     @stack('scripts')
   </body>
 </html>
