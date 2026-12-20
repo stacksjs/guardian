@@ -1,11 +1,18 @@
 daysUntilStale: 60
 daysUntilClose: 7
+# The issue graph's labels (scripts/issues). Its issues are planned work, and
+# a quiet one is waiting its turn, not abandoned. Closing one would also be
+# read as done: sync-ready.ts would mark the issues it blocks ready.
 exemptLabels:
   - pinned
   - security
   - no-stale
   - no stale
   - pr welcome
+  - ready
+  - blocked
+  - needs-human
+  - epic
 staleLabel: stale
 markComment: >
   This issue has been automatically marked as stale because it has not had
