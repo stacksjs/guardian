@@ -135,7 +135,8 @@ function refusedSync(fn: () => unknown, code: FeedErrorCode): void {
 }
 
 async function runZav(args: string[]): Promise<{ exitCode: number, output: string }> {
-  const child = Bun.spawn([ZAV, ...args], { stdout: 'pipe', stderr: 'pipe' })
+  // Killed if it runs on, so a hung engine fails this run instead of outliving it.
+  const child = Bun.spawn([ZAV, ...args], { stdout: 'pipe', stderr: 'pipe', timeout: 300_000, killSignal: 'SIGKILL' })
   const [out, err, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   return { exitCode, output: out + err }
 }

@@ -80,7 +80,7 @@ describe('binding the remembered port', () => {
 
 describe('stopping children', () => {
   it('stops a child that ignores SIGTERM with SIGKILL after the grace period', async () => {
-    const child = Bun.spawn([process.execPath, '-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'ignore'] })
+    const child = Bun.spawn([process.execPath, '-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'ignore'], timeout: 30_000, killSignal: 'SIGKILL' })
     await Bun.sleep(150)
     const started = Date.now()
     await stopChildren([child], 200)
@@ -113,6 +113,9 @@ describe('the bundled agent process', () => {
       env: { PATH: process.env.PATH ?? '', HOME: home, GUARDIAN_DATA_DIR: path.join(home, 'data'), ...env },
       stdout: 'pipe',
       stderr: 'ignore',
+      // A backstop past the tests' own limits: an agent that never stops is killed, not orphaned.
+      timeout: 60_000,
+      killSignal: 'SIGKILL',
     })
     const cleanup = () => {
       proc.kill('SIGKILL')

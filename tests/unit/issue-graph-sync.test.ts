@@ -64,6 +64,8 @@ console.log(JSON.stringify({ data: { repository } }))
       GRAPH_TEST_AVAILABLE: fixture.available ? '1' : '',
       GRAPH_TEST_FAIL_EDIT: fixture.failEdit ? '1' : '',
     },
+    timeout: 60_000,
+    killSignal: 'SIGKILL',
   })
   let edits: string[][] = []
   try {

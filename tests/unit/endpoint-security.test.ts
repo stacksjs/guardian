@@ -200,7 +200,7 @@ describe('extension activation (P11.09)', () => {
   const clang = process.platform === 'darwin' ? Bun.which('clang') : null
   it.skipIf(!clang)('submits a real request through the launcher that sysextd refuses unsigned', async () => {
     const out = path.join(tmpDir(), 'libguardian-sysext.dylib')
-    const build = Bun.spawnSync([clang!, '-fobjc-arc', '-mmacosx-version-min=13.0', '-dynamiclib', '-framework', 'Foundation', '-framework', 'SystemExtensions', '-o', out, path.join(import.meta.dir, '../../app/Desktop/native/guardian-sysext.m')], { stderr: 'pipe' })
+    const build = Bun.spawnSync([clang!, '-fobjc-arc', '-mmacosx-version-min=13.0', '-dynamiclib', '-framework', 'Foundation', '-framework', 'SystemExtensions', '-o', out, path.join(import.meta.dir, '../../app/Desktop/native/guardian-sysext.m')], { stderr: 'pipe', timeout: 120_000, killSignal: 'SIGKILL' })
     expect(build.exitCode).toBe(0)
     const launcher = path.join(import.meta.dir, '../../app/Desktop/launcher.ts')
     const outcome = await requestActivation({ libraryPath: out, command: [process.execPath, launcher, 'sysext'], timeoutSeconds: 15 })

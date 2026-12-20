@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
 import { tryLoadZavFfi } from '../../packages/core/src/engine'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, EngineClient } from '../../packages/core/src/index'
-import { engineAvailable, ZAV_BIN } from '../support/zav'
+import { engineAvailable, ZAV_BIN, ZAV_RUN } from '../support/zav'
 
 const HAVE_ZAV = engineAvailable(fs.existsSync(ZAV_BIN), `no zav binary at ${ZAV_BIN} (set GUARDIAN_ZAV_BIN)`)
 // Both tests drive the native library through bun:ffi, not just the CLI. A
@@ -22,8 +22,8 @@ describe('native @zig-utils/anti-virus FFI and macOS FSEvents integration (#51)'
       const ndb = path.join(dir, 'custom.ndb')
       fs.writeFileSync(ndb, 'Guardian.ReloadCheck:0:*:677561726469616e2d72656c6f6164\n')
 
-      expect(Bun.spawnSync([ZAV_BIN, 'compile', '-o', db1]).exitCode).toBe(0)
-      expect(Bun.spawnSync([ZAV_BIN, 'compile', '-o', db2, ndb]).exitCode).toBe(0)
+      expect(Bun.spawnSync([ZAV_BIN, 'compile', '-o', db1], ZAV_RUN).exitCode).toBe(0)
+      expect(Bun.spawnSync([ZAV_BIN, 'compile', '-o', db2, ndb], ZAV_RUN).exitCode).toBe(0)
 
       const client = new EngineClient({
         transport: 'in-process',
@@ -74,7 +74,7 @@ describe('native @zig-utils/anti-virus FFI and macOS FSEvents integration (#51)'
     fs.mkdirSync(watchedDir, { recursive: true })
 
     const dbPath = path.join(dir, 'desktop.zavdb')
-    expect(Bun.spawnSync([ZAV_BIN, 'compile', '-o', dbPath]).exitCode).toBe(0)
+    expect(Bun.spawnSync([ZAV_BIN, 'compile', '-o', dbPath], ZAV_RUN).exitCode).toBe(0)
 
     const notifications: Array<{ title: string, body: string }> = []
     const service = new DesktopAgentService({

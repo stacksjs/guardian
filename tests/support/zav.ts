@@ -18,6 +18,9 @@ export const ZAV_CHECKOUT = process.env.GUARDIAN_ZAV_REPO
 
 export const ZAV_BIN = process.env.GUARDIAN_ZAV_BIN || join(ZAV_CHECKOUT, 'zig-out/bin/zav')
 
+/** Options for running zav in a test: killed if it runs on, so a hung engine fails the run instead of outliving it. */
+export const ZAV_RUN = { timeout: 120_000, killSignal: 'SIGKILL' } as const
+
 /** Whether this run must have the engine: set by the CI job that builds it. */
 export const ZAV_REQUIRED = process.env.GUARDIAN_REQUIRE_ZAV === '1'
 
