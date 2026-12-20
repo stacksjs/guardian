@@ -226,25 +226,16 @@ function closeDetail(): void {
   <div class="overflow-x-auto">
     <table class="gd-table">
       <caption class="sr-only">Detections matching the filter</caption>
-      <thead>
-        <tr>
-          <th scope="col">Signature</th>
-          <th scope="col">Severity</th>
-          <th scope="col">Source</th>
-          <th scope="col">Host</th>
-          <th scope="col">Path</th>
-          <th scope="col">Action</th>
-          <th scope="col">Seen</th>
-        </tr>
-      </thead>
+      <DetectionColumns />
       <tbody>
         <tr x-for="det in items()">
           <td class="font-medium">
             <button type="button" class="text-left gd-link" @click="openDetail(det.id, $event)" x-text="det.signature"></button>
+            <div :if="det.sha256" class="mt-0.5 font-mono text-[11px] gd-muted" x-text="`${(det.sha256 || '').slice(0, 16)}...`"></div>
           </td>
           <td><span class="gd-badge" :class="severityBadgeClass(det.severity)" x-text="det.severity"></span></td>
           <td class="text-xs" x-text="det.source"></td>
-          <td class="text-xs" x-text="det.hostName"></td>
+          <td><a :href="`/dashboard/hosts?host=${det.hostId}#host-detail`" class="text-xs gd-link" x-text="det.hostName"></a></td>
           <td class="max-w-xs font-mono text-xs truncate" :title="det.path" x-text="det.path"></td>
           <td><span class="gd-badge gd-badge-neutral" x-text="det.action"></span></td>
           <td class="text-xs whitespace-nowrap gd-muted"><time :datetime="isoInstant(det.createdAt)" :title="isoInstant(det.createdAt)" x-text="formatDateTime(det.createdAt)"></time></td>
@@ -267,17 +258,7 @@ function closeDetail(): void {
     <div class="overflow-x-auto">
       <table class="gd-table">
         <caption class="sr-only">Newest detections</caption>
-        <thead>
-          <tr>
-            <th scope="col">Signature</th>
-            <th scope="col">Severity</th>
-            <th scope="col">Source</th>
-            <th scope="col">Host</th>
-            <th scope="col">Path</th>
-            <th scope="col">Action</th>
-            <th scope="col">Seen</th>
-          </tr>
-        </thead>
+        <DetectionColumns />
         <tbody>
           @foreach(initial.items as det)
             <tr>
