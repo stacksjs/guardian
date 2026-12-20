@@ -34,13 +34,15 @@ jobs:
         with:
           install: 'false'
 
+      # Keyed by the runner's OS, since node_modules holds native builds, and
+      # by the root lockfile only: an engine checkout under .engine/ has its own.
       - name: Use cached node_modules
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            node-modules-
+            node-modules-${{ runner.os }}-
 
       - name: Install Dependencies
         # Frozen: a lockfile that no longer matches package.json fails here,
@@ -95,9 +97,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            node-modules-
+            node-modules-${{ runner.os }}-
 
       - name: Install dependencies
         # Frozen: a lockfile that no longer matches package.json fails here,
@@ -129,9 +131,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            node-modules-
+            node-modules-${{ runner.os }}-
 
       - name: Install Dependencies
         # Frozen: a lockfile that no longer matches package.json fails here,
@@ -218,10 +220,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: node_modules
-          # Only this repository's lockfile: the engine checkout has its own.
-          key: node-modules-${{ hashFiles('bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            node-modules-
+            node-modules-${{ runner.os }}-
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
