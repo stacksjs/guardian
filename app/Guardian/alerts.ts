@@ -308,6 +308,31 @@ function isSingleEmailAddress(value: string): boolean {
   return value.length <= 254 && /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(value) && !/[\u0000-\u001F\u007F]/.test(value)
 }
 
+/**
+ * Text for Slack, which reads `<...>` as a link, a mention (`<!channel>`, `<@U123>`) or a date,
+ * and `&` as the start of an entity: escaped as Slack asks, so a signature, path or host name
+ * sent by a host shows as written and cannot notify a channel or disguise a link.
+ */
+export function slackEscape(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/** A Slack message for an alert, with every value Guardian did not write itself escaped. */
+export function slackMessage(event: Pick<AlertEventInput, 'severity' | 'title' | 'summary' | 'hostName'>): string {
+  const label = `[Guardian ${event.severity.toUpperCase()}]`
+  const title = slackEscape(event.title)
+  const summary = slackEscape(event.summary)
+  // A backtick in a host name would close the code span it is shown in.
+  const host = event.hostName ? `\nHost: \`${slackEscape(event.hostName).replaceAll('`', "'")}\`` : ''
+  return JSON.stringify({
+    text: `${label} ${title}: ${summary}`,
+    blocks: [{
+      type: 'section',
+      text: { type: 'mrkdwn', text: `*${label} ${title}*\n${summary}${host}` },
+    }],
+  })
+}
+
 async function sendAlertEmail(message: { to: string, subject: string, text: string }): Promise<void> {
   await mail.sendOrFail(message)
 }
@@ -462,18 +487,7 @@ async function deliverToChannel(
         }
       }
 
-      const body = channel.kind === 'slack'
-        ? JSON.stringify({
-            text: `[Guardian ${event.severity.toUpperCase()}] ${event.title}: ${event.summary}`,
-            blocks: [{
-              type: 'section',
-              text: {
-                type: 'mrkdwn',
-                text: `*[Guardian ${event.severity.toUpperCase()}] ${event.title}*\n${event.summary}${event.hostName ? `\nHost: \`${event.hostName}\`` : ''}`,
-              },
-            }],
-          })
-        : JSON.stringify(payload)
+      const body = channel.kind === 'slack' ? slackMessage(event) : JSON.stringify(payload)
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',

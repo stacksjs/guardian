@@ -4,11 +4,13 @@ import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http, mailFake, restoreMail, sentEmails } from '@stacksjs/testing'
 import {
+  deleteAlertChannel,
   dispatchAlertEvent,
   listAlertConfig,
   sanitizeAlertMetadata,
   sendTestAlert,
   signAlertPayload,
+  slackMessage,
   upsertAlertChannel,
   upsertAlertRule,
   verifyAlertSignature,
@@ -54,6 +56,23 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
     expect(cleaned.apiKey).toBeUndefined()
     expect((cleaned.nested as Record<string, unknown>).authToken).toBeUndefined()
     expect((cleaned.nested as Record<string, unknown>).host).toBe('edge-1')
+  })
+
+  it('escapes what a host sent before it reaches Slack, so it cannot mention a channel or hide a link', () => {
+    const body = JSON.parse(slackMessage({
+      severity: 'critical',
+      title: 'Malware <!channel> found',
+      summary: 'Matched <https://evil.example|Open the invoice> & <@U024BE7LH> in /srv/a>b',
+      hostName: 'edge`<!here>`',
+    })) as { text: string, blocks: Array<{ text: { text: string } }> }
+    for (const text of [body.text, body.blocks[0]!.text.text]) {
+      expect(text).not.toMatch(/<[!@#]|<https?:/)
+      expect(text).toContain('Malware &lt;!channel&gt; found')
+      expect(text).toContain('Matched &lt;https://evil.example|Open the invoice&gt; &amp; &lt;@U024BE7LH&gt; in /srv/a&gt;b')
+    }
+    // The host name stays inside its code span.
+    expect(body.blocks[0]!.text.text).toEndWith("Host: `edge'&lt;!here&gt;'`")
+    expect(body.blocks[0]!.text.text).toStartWith('*[Guardian CRITICAL] ')
   })
 
   it('enforces deduplication cooldown windows and retries transient failures with backoff', async () => {
@@ -371,5 +390,20 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
   it('accepts exactly one plain recipient address for an email channel', () => {
     for (const bad of ['not-an-address', 'a@b.test, c@d.test', 'SOC <soc@example.test>', 'soc@example.test\r\nBcc: x@evil.test'])
       expect(() => upsertAlertChannel({ name: 'Bad mail', kind: 'email', emailTo: bad }, 'alert-op@example.test')).toThrow(/one email address/)
+  })
+
+  it('sends Slack channels the escaped message', async () => {
+    const slack = upsertAlertChannel({ name: 'SOC Slack', kind: 'slack', url: 'https://hooks.slack.example.test/services/T0/B0/x', enabled: true }, 'alert-op@example.test')
+    upsertAlertRule({ id: 'slack-only', name: 'Slack', enabled: true, eventKinds: ['incident'], minSeverity: 'low', cooldownMinutes: 0, channelIds: [slack.id] }, 'alert-op@example.test')
+    let sent = ''
+    const capture = (async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = String(init?.body ?? '')
+      return new Response('ok', { status: 200 })
+    }) as unknown as typeof fetch
+    await dispatchAlertEvent({ kind: 'incident', severity: 'high', title: 'Incident', summary: 'See <!channel>', dedupKey: 'slack-escape-1' }, { fetchImpl: capture, baseDelayMs: 0 })
+    expect(sent).toContain('See &lt;!channel&gt;')
+    expect(sent).not.toContain('<!channel>')
+    upsertAlertRule({ id: 'slack-only', name: 'Slack', enabled: false, eventKinds: ['incident'], minSeverity: 'low', cooldownMinutes: 0, channelIds: [slack.id] }, 'alert-op@example.test')
+    deleteAlertChannel(slack.id, 'alert-op@example.test')
   })
 })
