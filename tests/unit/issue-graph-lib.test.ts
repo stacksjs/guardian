@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { GhError, retryable } from '../../scripts/issues/lib'
+import { GhError, loadBodies, localPathIn, retryable } from '../../scripts/issues/lib'
 
 const LIB = join(import.meta.dir, '../../scripts/issues/lib.ts')
 const fixtures: string[] = []
@@ -69,5 +69,26 @@ describe('which failures are tried again', () => {
 
   it('does not try an error that is not gh\'s again', () => {
     expect(retryable(new Error('bad JSON'), true)).toBe(false)
+  })
+})
+
+describe('issue bodies', () => {
+  const body = (text: string) => ({ key: 'P0.01', goal: 'A goal', refs: [text] })
+
+  it('refuse a path on someone\'s machine, which would be published in the issue', () => {
+    expect(localPathIn(body('~/Code/Libraries/zig-waf/src/phrase.zig'))).toBe('~/Code/Libraries/zig-waf/src/phrase.zig')
+    expect(localPathIn(body('see /Users/someone/Code/app'))).toBe('see /Users/someone/Code/app')
+    expect(localPathIn(body('(/home/someone/src)'))).toBe('(/home/someone/src)')
+  })
+
+  it('accept references to repositories and to paths inside this one', () => {
+    expect(localPathIn(body('zig-utils/zig-waf:src/phrase.zig'))).toBeNull()
+    expect(localPathIn(body('app/Guardian/rows.ts'))).toBeNull()
+    expect(localPathIn(body('Zig std lib/std/tar.zig'))).toBeNull()
+    expect(localPathIn(body('the daemon reads `~guardian` nothing'))).toBeNull()
+  })
+
+  it('name no local path in any body this repository holds', () => {
+    expect(loadBodies().size).toBeGreaterThan(0)
   })
 })

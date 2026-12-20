@@ -47,7 +47,7 @@
   {
     "key": "P10.03",
     "goal": "One TypeScript package that every Guardian surface (CLI, desktop agent, server) uses to talk to the engine and to apply policy, so behaviour cannot drift between them.",
-    "refs": ["packages/core/ (new workspace package)", "zig-utils/zig-anti-virus `ts/` package `@zig-utils/anti-virus`", "~/Code/Apps/system-cleaner/packages/core (workspace package layout to follow)"],
+    "refs": ["packages/core/ (new workspace package)", "zig-utils/zig-anti-virus `ts/` package `@zig-utils/anti-virus`", "stacksjs/system-cleaner:packages/core (workspace package layout to follow)"],
     "scope": [
       "Engine client: open the compiled database through `@zig-utils/anti-virus` in process, or connect to a running zavd over its Unix socket (native protocol, falling back to clamd INSTREAM), with one interface either way",
       "Policy model: which surfaces and paths to scan, exclusions, limits, fail-closed, schedules, suppressions; loaded from a file and from the server",
@@ -69,7 +69,7 @@
   {
     "key": "P10.04",
     "goal": "A `guardian` command line that does everything an operator needs on a host: scan, watch, run host checks and CVE audits, update signatures, manage quarantine, run the daemon, show status and enrol with a Guardian server.",
-    "refs": ["packages/cli/ (new)", "~/Code/Apps/system-cleaner/packages/cli/bin/system-cleaner.ts and packages/cli/src (clapp-based CLI to follow)", "~/Code/Tools/clapp"],
+    "refs": ["packages/cli/ (new)", "stacksjs/system-cleaner:packages/cli/bin/system-cleaner.ts and packages/cli/src (clapp-based CLI to follow)", "stacksjs/clapp"],
     "scope": [
       "Commands: `guardian scan <path...>`, `guardian watch <path...>`, `guardian host` (host checks, fast or `--deep`), `guardian audit` (CVE exposure), `guardian update`, `guardian quarantine ls|restore|rm`, `guardian daemon start|stop|status`, `guardian status`, `guardian enrol <server> <token>`",
       "Flags: `--json` on every command, `--min-severity`, `--exclude`, `--threads`, `--report` (send results to the enrolled server)",
@@ -91,7 +91,7 @@
   {
     "key": "P10.05",
     "goal": "Make the CLI reachable both as `buddy guardian:*` inside the app and as a standalone `guardian` binary people can install.",
-    "refs": ["app/Commands/ (each file is a command, defineCommand from @stacksjs/cli)", "package.json `bin`", "~/Code/Apps/uplink/app/Commands/Uplink.ts (an app command that also installs a service)"],
+    "refs": ["app/Commands/ (each file is a command, defineCommand from @stacksjs/cli)", "package.json `bin`", "stacksjs/uplink:app/Commands/Uplink.ts (an app command that also installs a service)"],
     "scope": [
       "app/Commands/Guardian*.ts wrapping packages/cli so `./buddy guardian:scan` and friends work in a checkout",
       "A compiled single-file binary per platform (macOS arm64 and x64, Linux x64 and arm64) bundling the engine's prebuilt library",
@@ -311,8 +311,8 @@
     "refs": [
       "config/desktop.ts (scaffold: `macos.agent: true`, bundleId still `com.example.guardian`)",
       "app/Desktop/Agent.ts",
-      "~/Code/Apps/system-cleaner/app/Desktop/launcher.ts (tray and trayPopover options) and bundle.ts (`--system-tray`, `--tray-popover`)",
-      "~/Code/Apps/uplink/app/Desktop/Entitlements.plist, Info.plist.json, PrivacyInfo.xcprivacy"
+      "stacksjs/system-cleaner:app/Desktop/launcher.ts (tray and trayPopover options) and bundle.ts (`--system-tray`, `--tray-popover`)",
+      "stacksjs/uplink:app/Desktop/Entitlements.plist, Info.plist.json, PrivacyInfo.xcprivacy"
     ],
     "scope": [
       "Real bundle id and app name, icon and tray template image",
@@ -351,7 +351,7 @@
   {
     "key": "P11.03",
     "goal": "A tray popover that answers 'am I protected?' at a glance and offers the one action people want most, Quick Scan.",
-    "refs": ["~/Code/Apps/system-cleaner/resources/views/app/tray.stx, resources/layouts/tray.stx, resources/scripts/tray.ts", "~/Code/Apps/system-cleaner/scripts/verify-tray.ts"],
+    "refs": ["stacksjs/system-cleaner:resources/views/app/tray.stx, resources/layouts/tray.stx, resources/scripts/tray.ts", "stacksjs/system-cleaner:scripts/verify-tray.ts"],
     "scope": [
       "Popover content: protection status (real-time on, signatures fresh, Full Disk Access granted), last scan time and result, Quick Scan button with progress, signature age, threats found and quarantined",
       "Tray icon reflects state (protected, attention, scanning)",
@@ -367,7 +367,7 @@
   {
     "key": "P11.04",
     "goal": "The main window: a native AppKit sidebar with every Guardian section, drawn from stx native screens, with the API running inside the app.",
-    "refs": ["resources/native/Main.stx (scaffold)", "~/Code/browser/resources/native/Main.stx (SidebarRow and SidebarDivider usage)", "Craft native sidebar (packages/zig/src/components/native_sidebar.zig)"],
+    "refs": ["resources/native/Main.stx (scaffold)", "stacksjs/browser:resources/native/Main.stx (SidebarRow and SidebarDivider usage)", "Craft native sidebar (packages/zig/src/components/native_sidebar.zig)"],
     "scope": [
       "Sidebar sections: Overview, Scan, Real-time protection, Quarantine, Host checks, Vulnerabilities, Updates, Settings",
       "Scan: choose folders or full disk, progress, results with actions",

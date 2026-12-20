@@ -76,11 +76,28 @@ export function loadOutline(): { phases: Phase[], issues: Issue[] } {
   return { phases, issues }
 }
 
+/** A path on one person's machine, which means nothing to anyone else and names who wrote it. */
+const LOCAL_PATH = /(?:^|[\s"'`(\[,])(~\/|\/Users\/[^/\s]+|\/home\/[^/\s]+)/
+
+/**
+ * The first local path a body's text names, or null. Issues are public: a reference to another
+ * repository is written `owner/name:path` instead.
+ */
+export function localPathIn(body: Body): string | null {
+  for (const value of [body.goal, ...(body.refs ?? []), ...(body.scope ?? []), ...(body.out_of_scope ?? []), ...(body.notes ?? []), ...(body.accept ?? [])]) {
+    if (LOCAL_PATH.test(value))
+      return value
+  }
+  return null
+}
+
 export function loadBodies(): Map<string, Body> {
   const bodies = new Map<string, Body>()
   for (const file of readdirSync(DIR).filter(name => /^bodies-.*\.json$/.test(name)).sort()) {
     for (const body of JSON.parse(readFileSync(join(DIR, file), 'utf8')) as Body[]) {
       if (bodies.has(body.key)) throw new Error(`Duplicate body for ${body.key} (${file})`)
+      const local = localPathIn(body)
+      if (local) throw new Error(`${body.key} (${file}) names a local path, which would be published in the issue: ${local}`)
       bodies.set(body.key, body)
     }
   }

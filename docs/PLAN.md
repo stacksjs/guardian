@@ -20,7 +20,7 @@
   - Throughput target: at least 3x clamd.
 - **Host protection:** linux-guardian's host heuristics and CVE automation, implemented in Zig.
 - **Framework:** native Stacks integration through a `@stacksjs/malware` package.
-- **Guardian app:** `~/Code/Apps/guardian` with a web dashboard, a native macOS app (Craft AppKit plus tray popover) and a `guardian` CLI.
+- **Guardian app:** `stacksjs/guardian` with a web dashboard, a native macOS app (Craft AppKit plus tray popover) and a `guardian` CLI.
 
 **Process.**
 - The whole plan becomes **GitHub issues in each owning repo**, ordered by dependency, before any code.
@@ -48,7 +48,7 @@ My defaults, overridable:
 
 ## Phase 0 - Issue graph first
 
-The tooling is a generalised copy of `~/Code/Libraries/zig-routing/scripts/issues/`. It lives in the hub repo `stacksjs/guardian` under `scripts/issues/`.
+The tooling is a generalised copy of `zig-utils/zig-routing:scripts/issues/`. It lives in the hub repo `stacksjs/guardian` under `scripts/issues/`.
 
 **Outline format**
 - `OUTLINE.txt` adds a repo column: `KEY | repo | title | area | type | size | blockers | flags`.
@@ -96,7 +96,7 @@ The tooling is a generalised copy of `~/Code/Libraries/zig-routing/scripts/issue
   - `lib` steps that build a static and a dynamic library.
   - An `export fn starter_*_v1` sample with `include/zig_starter.h`.
   - The test step covers `main.zig`, and `lib_mod` gets an optimize mode.
-- **Bun binding:** a bun:ffi wrapper under `ts/`, following `~/Code/Tools/dtsx/packages/zig-dtsx/src/index.ts` (look in `zig-out/lib` first, then `prebuilt/<slug>`).
+- **Bun binding:** a bun:ffi wrapper under `ts/`, following `stacksjs/dtsx:packages/zig-dtsx/src/index.ts` (look in `zig-out/lib` first, then `prebuilt/<slug>`).
 - **Release:** prebuilt binaries for 6 targets (dtsx's `release.yml` matrix), then `pantry publish` and `pantry publish --npm`.
 - **Extra build steps:** `fuzz` and `bench` (zig-benchmarks), plus a ReleaseSafe test job.
 - **CI:** Windows, and a CPU-variant build matrix (see the engine's runtime dispatch).
@@ -342,7 +342,7 @@ The full study goes into the repo as `docs/DESIGN.md`. These are its main decisi
   - A per-route `scan` option in the TS proxy (`proxy-handler.ts:57,528`).
   - The Zig dataplane uses zig-waf `@inspectFile`, and spools large or chunked bodies instead of skipping them.
 
-## Phase 7 - Guardian app (`~/Code/Apps/guardian`, `stacksjs/guardian`)
+## Phase 7 - Guardian app (`stacksjs/guardian`)
 
 **Models:** Scan, Detection, QuarantineItem, Host, Finding, CveExposure, SignatureFeed, Policy. Migrations are generated from them.
 
@@ -354,7 +354,7 @@ The full study goes into the repo as `docs/DESIGN.md`. These are its main decisi
 
 **Shared packages**
 - `packages/core`: engine client, policy, report model, used by the CLI, the agent and the server.
-- `packages/cli`: the `guardian` CLI, built with clapp like `~/Code/Apps/system-cleaner/packages/cli`, also exposed through `app/Commands/*.ts`.
+- `packages/cli`: the `guardian` CLI, built with clapp like `stacksjs/system-cleaner:packages/cli`, also exposed through `app/Commands/*.ts`.
   - Commands: `scan <path>`, `watch`, `host`, `audit` (CVE), `update`, `quarantine ls|restore|rm`, `daemon`, `status`, `enrol`.
   - Flags: `--json`, `--deep`, `--min-severity`. Exit codes follow severity.
 

@@ -2,7 +2,7 @@
 {
  "key": "P0.01",
  "goal": "A Guardian Stacks application exists and is published as the public stacksjs/guardian repository. It is the hub of the program: the plan, the issue graph tooling and the operator app all live here.",
- "refs": ["~/Code/stacks/storage/framework/core/buddy/src/commands/create.ts"],
+ "refs": ["stacksjs/stacks:storage/framework/core/buddy/src/commands/create.ts"],
  "scope": [
   "Scaffold with `buddy new guardian --desktop` so config/desktop.ts, resources/native/Main.stx and app/Desktop/Agent.ts exist from day one",
   "Create the public GitHub repository stacksjs/guardian and push main",
@@ -48,9 +48,9 @@
  "key": "P0.03",
  "goal": "Issue graph tooling that spans many repositories: one outline creates issues in the repository that owns each piece of work, links blockers across repositories, and wires existing issues in without duplicating them.",
  "refs": [
-  "~/Code/Libraries/zig-routing/scripts/issues/create.ts",
-  "~/Code/Libraries/zig-routing/scripts/issues/sync-ready.ts",
-  "~/Code/Libraries/zig-routing/scripts/issues/lib.ts"
+  "zig-utils/zig-routing:scripts/issues/create.ts",
+  "zig-utils/zig-routing:scripts/issues/sync-ready.ts",
+  "zig-utils/zig-routing:scripts/issues/lib.ts"
  ],
  "scope": [
   "scripts/issues/OUTLINE.txt with a repository column; a trailing #N marks an existing issue",
@@ -108,8 +108,7 @@
   "The actual scaffolds from zig-starter (P1.13, P1.14)"
  ],
  "notes": [
-  "Both repositories need to exist before issue creation, because the outline files issues into them",
-  "Local clones live at ~/Code/Libraries/zig-anti-virus and ~/Code/Libraries/zig-mime"
+  "Both repositories need to exist before issue creation, because the outline files issues into them"
  ],
  "accept": [
   "Both repositories are public, have issues enabled and have a main branch",
@@ -120,10 +119,10 @@
  "key": "P1.01",
  "goal": "zig-starter builds on exactly one pinned Zig toolchain, the same one every other zig-utils library and zig-anti-virus use, so a library started from it compiles everywhere on day one.",
  "refs": [
-  "~/Code/Libraries/zig-starter/build.zig.zon",
-  "~/Code/Libraries/zig-starter/deps.yaml",
-  "~/Code/Libraries/zig-starter/.github/workflows/ci.yml",
-  "~/Code/Libraries/zig-starter/README.md"
+  "zig-utils/zig-starter:build.zig.zon",
+  "zig-utils/zig-starter:deps.yaml",
+  "zig-utils/zig-starter:.github/workflows/ci.yml",
+  "zig-utils/zig-starter:README.md"
  ],
  "scope": [
   "build.zig.zon `minimum_zig_version` set to 0.17.0-dev.1857 (it says 0.15.1 today)",
@@ -148,7 +147,7 @@
 {
  "key": "P1.02",
  "goal": "The template stops shipping a 1.2 MB compiled binary to everyone who copies it.",
- "refs": ["~/Code/Libraries/zig-starter/.gitignore"],
+ "refs": ["zig-utils/zig-starter:.gitignore"],
  "scope": [
   "git rm the tracked `test` Mach-O file at the repository root",
   ".gitignore: replace the directory-only `test/` pattern with rules that match the file, and ignore `.zig-cache/` and `zig-out/` in both spellings",
@@ -167,9 +166,9 @@
  "key": "P1.03",
  "goal": "A library made from the template can be linked from C, Bun or any other language on day one: the template builds static and dynamic libraries and shows the versioned C ABI pattern.",
  "refs": [
-  "~/Code/Libraries/zig-starter/build.zig",
-  "~/Code/Libraries/zig-waf/include",
-  "~/Code/Tools/dtsx/packages/zig-dtsx/src/lib.zig"
+  "zig-utils/zig-starter:build.zig",
+  "zig-utils/zig-waf:include",
+  "stacksjs/dtsx:packages/zig-dtsx/src/lib.zig"
  ],
  "scope": [
   "`zig build lib` installs libzig-starter.a and the platform shared library (dylib, so, dll)",
@@ -194,7 +193,7 @@
 {
  "key": "P1.04",
  "goal": "`zig build test` means every module is tested, including the executable entry point, and the library module honours the requested optimize mode.",
- "refs": ["~/Code/Libraries/zig-starter/build.zig"],
+ "refs": ["zig-utils/zig-starter:build.zig"],
  "scope": [
   "Test step runs tests from src/lib.zig, src/main.zig and every file they import",
   "lib_mod in build.zig takes `.optimize = optimize` (today it only sets target)",
@@ -214,8 +213,8 @@
  "key": "P1.05",
  "goal": "A template TypeScript package that loads the Zig library through bun:ffi, finding a local build first and a shipped prebuilt second, so every Zig library in the ecosystem can be used from Bun the same way.",
  "refs": [
-  "~/Code/Tools/dtsx/packages/zig-dtsx/src/index.ts",
-  "~/Code/Libraries/zig-camera/ts/ffi.ts"
+  "stacksjs/dtsx:packages/zig-dtsx/src/index.ts",
+  "zig-utils/zig-camera:ts/ffi.ts"
  ],
  "scope": [
   "ts/index.ts: platform and architecture slug, lookup in zig-out/lib then prebuilt/<slug>/, `dlopen` with typed symbols",
@@ -240,8 +239,8 @@
  "key": "P1.06",
  "goal": "Tagging a release of a template-based library publishes prebuilt libraries for every supported platform to pantry and npm, so consumers never need Zig installed.",
  "refs": [
-  "~/Code/Tools/dtsx/.github/workflows/release.yml",
-  "~/Code/Libraries/zig-starter/.github/workflows/release.yml"
+  "stacksjs/dtsx:.github/workflows/release.yml",
+  "zig-utils/zig-starter:.github/workflows/release.yml"
  ],
  "scope": [
   "Release workflow builds `zig build lib -Dtarget=...` for linux x64 and arm64 (musl, plus glibc 2.17), darwin x64 and arm64, windows x64, freebsd x64",
@@ -263,8 +262,8 @@
  "key": "P1.07",
  "goal": "Every library from the template starts with fuzzing, benchmarks and a safety-checked test run, because the libraries built on it parse hostile input and are judged on speed.",
  "refs": [
-  "~/Code/Libraries/zig-waf/tools/parser_fuzz.zig",
-  "~/Code/Libraries/zig-benchmarks/src/bench.zig"
+  "zig-utils/zig-waf:tools/parser_fuzz.zig",
+  "zig-utils/zig-benchmarks:src/bench.zig"
  ],
  "scope": [
   "`zig build fuzz` running a sample fuzz target with a configurable iteration count, plus support for Zig's built-in `--fuzz`",
@@ -285,7 +284,7 @@
 {
  "key": "P1.08",
  "goal": "Template libraries are tested on Windows and built for each CPU variant they dispatch to at runtime, so platform and instruction-set bugs show up in CI instead of in production.",
- "refs": ["~/Code/Libraries/zig-starter/.github/workflows/ci.yml"],
+ "refs": ["zig-utils/zig-starter:.github/workflows/ci.yml"],
  "scope": [
   "windows-latest added to the CI matrix",
   "A CPU-variant matrix job building x86_64 baseline, x86-64-v2, x86-64-v3, v3 plus sha, and aarch64 with crypto, and running tests under each where the runner supports it",
@@ -304,14 +303,14 @@
  "key": "P1.09",
  "goal": "Template dependencies are declared the way the rest of zig-utils declares them, as pantry registry tarballs with hashes, so a fresh clone builds without sibling checkouts.",
  "refs": [
-  "~/Code/Libraries/zig-waf/build.zig.zon",
-  "~/Code/Libraries/zig-starter/package.jsonc",
-  "~/Code/Libraries/zig-starter/build.zig.full"
+  "zig-utils/zig-waf:build.zig.zon",
+  "zig-utils/zig-starter:package.jsonc",
+  "zig-utils/zig-starter:build.zig.full"
  ],
  "scope": [
   "build.zig.zon example dependency using https://registry.pantry.dev/zig/packages/<name>/<version>/tarball with a hash",
   "Drop the relative ../zig-cli style imports in build.zig.full",
-  "package.jsonc paths point at ~/Code/Libraries/* (today they point at ~/Code/* which does not exist) or are removed in favour of zon",
+  "package.jsonc paths point at sibling checkouts that exist, or are removed in favour of build.zig.zon",
   "README section on adding a dependency"
  ],
  "out_of_scope": ["Toolchain pin (P1.01)"],
@@ -345,9 +344,9 @@
  "key": "P1.11",
  "goal": "zig-benchmarks compiles on the pinned Zig 0.17 toolchain, so the engine and its experiments can use it.",
  "refs": [
-  "~/Code/Libraries/zig-benchmarks/src/bench.zig",
-  "~/Code/Libraries/zig-benchmarks/src/ci.zig",
-  "~/Code/Libraries/zig-benchmarks/build.zig.zon"
+  "zig-utils/zig-benchmarks:src/bench.zig",
+  "zig-utils/zig-benchmarks:src/ci.zig",
+  "zig-utils/zig-benchmarks:build.zig.zon"
  ],
  "scope": [
   "Replace `std.fs.File.stdout()` and other removed file APIs with the std.Io equivalents",
@@ -367,7 +366,7 @@
 {
  "key": "P1.12",
  "goal": "zig-benchmarks can benchmark a separate process and report its memory the way the engine's gates need: RSS, PSS and private dirty, sampled over time.",
- "refs": ["~/Code/Libraries/zig-benchmarks/src/memory_profiler.zig"],
+ "refs": ["zig-utils/zig-benchmarks:src/memory_profiler.zig"],
  "scope": [
   "Process runner that starts a command, drives it (stdin, socket or nothing) and samples memory at a configurable rate, 10 Hz by default",
   "Linux: /proc/<pid>/smaps_rollup (Rss, Pss, Private_Dirty, Anonymous, SwapPss). macOS: task_info phys_footprint",
@@ -389,7 +388,7 @@
  "key": "P1.13",
  "goal": "zig-anti-virus exists as a buildable repository created from the released template, with the module map from the design so later issues land in agreed places.",
  "scope": [
-  "Create from zig-starter in ~/Code/Libraries/zig-anti-virus and push to zig-utils/zig-anti-virus",
+  "Create zig-utils/zig-anti-virus from zig-utils/zig-starter",
   "Directories with root files: src/db, src/compile, src/match, src/hash, src/simd, src/fmt, src/engine, src/rt, src/daemon, src/watch, src/host, src/cve, src/update, src/capi, src/cli, bench/",
   "Executables `zav` and `zavd`, library artifacts, the C header placeholder include/zav.h",
   "AGENTS.md with the toolchain pin, test commands and the performance rules (no allocation in hot loops, offsets not pointers in on-disk data)"
@@ -410,7 +409,7 @@
  "key": "P1.14",
  "goal": "zig-mime exists as a buildable repository created from the released template, ready for the streaming parser.",
  "scope": [
-  "Create from zig-starter in ~/Code/Libraries/zig-mime and push to zig-utils/zig-mime",
+  "Create zig-utils/zig-mime from zig-utils/zig-starter",
   "Module layout: src/walker.zig, src/headers.zig, src/decode/base64.zig, src/decode/qp.zig, src/root.zig",
   "Fuzz and bench steps from the template wired to placeholder targets",
   "README describing the goal: a streaming, allocation-bounded MIME walker shared by the mail server, zig-anti-virus and possibly zig-waf"
@@ -425,9 +424,9 @@
  "key": "P2.01",
  "goal": "zig-regex can compile patterns over raw bytes instead of UTF-8 text, which ClamAV PCRE subsignatures, YARA regex strings and zig-waf @rx on binary bodies all need.",
  "refs": [
-  "~/Code/Libraries/zig-regex/src/parser.zig",
-  "~/Code/Libraries/zig-regex/src/utf8_class.zig",
-  "~/Code/Libraries/zig-regex/src/compiler.zig"
+  "zig-utils/zig-regex:src/parser.zig",
+  "zig-utils/zig-regex:src/utf8_class.zig",
+  "zig-utils/zig-regex:src/compiler.zig"
  ],
  "scope": [
   "A `bytes` compile option",
@@ -455,9 +454,9 @@
  "key": "P2.02",
  "goal": "A matcher that never allocates during a match: the caller passes scratch memory once and reuses it, so the scan hot path in zig-anti-virus and zig-waf stays allocation-free.",
  "refs": [
-  "~/Code/Libraries/zig-regex/src/dfa.zig",
-  "~/Code/Libraries/zig-regex/src/vm.zig",
-  "~/Code/Libraries/zig-regex/src/backtrack.zig"
+  "zig-utils/zig-regex:src/dfa.zig",
+  "zig-utils/zig-regex:src/vm.zig",
+  "zig-utils/zig-regex:src/backtrack.zig"
  ],
  "scope": [
   "A `Scratch` type sized from the compiled program, created once per thread",
@@ -478,7 +477,7 @@
 {
  "key": "P2.03",
  "goal": "Callers can bound how much memory and time one match may use, so hostile input cannot blow up a scan: a configurable lazy-DFA state cap and a per-match step budget.",
- "refs": ["~/Code/Libraries/zig-regex/src/dfa.zig", "~/Code/Libraries/zig-regex/src/backtrack.zig"],
+ "refs": ["zig-utils/zig-regex:src/dfa.zig", "zig-utils/zig-regex:src/backtrack.zig"],
  "scope": [
   "Configurable DFA state cap (fixed at 16384 today, up to about 16 MiB per regex per thread); zig-anti-virus wants about 256",
   "When the cap is hit, fall back to the NFA without failing",
@@ -497,7 +496,7 @@
 {
  "key": "P2.04",
  "goal": "An API that tells the caller which literal strings every match must contain, so prefilters (zig-anti-virus atoms, zig-waf phrase sets) can skip regex evaluation entirely when no required literal is present.",
- "refs": ["~/Code/Libraries/zig-regex/src/optimizer.zig", "~/Code/Libraries/zig-regex/src/pattern_analyzer.zig"],
+ "refs": ["zig-utils/zig-regex:src/optimizer.zig", "zig-utils/zig-regex:src/pattern_analyzer.zig"],
  "scope": [
   "Public function returning required literal factors: prefix, suffix and inner factors, each with whether it is case-folded",
   "Works in UTF-8 and bytes mode",
@@ -517,7 +516,7 @@
 {
  "key": "P2.05",
  "goal": "Compiled regex programs can be written into a file and loaded later without allocation, so zig-anti-virus stores PCRE and YARA regexes inside its mmapped signature database instead of compiling them at startup.",
- "refs": ["~/Code/Libraries/zig-regex/src/compiler.zig", "~/Code/Libraries/zig-regex/src/regex.zig"],
+ "refs": ["zig-utils/zig-regex:src/compiler.zig", "zig-utils/zig-regex:src/regex.zig"],
  "scope": [
   "Serialise a compiled program to a relocatable byte blob: offsets, not pointers, little-endian, versioned",
   "Load from a borrowed slice (for example an mmapped region) with no allocation and validation of bounds",
@@ -557,7 +556,7 @@
 {
  "key": "P2.07",
  "goal": "A binary-safe Aho-Corasick automaton with pattern ids, optional case folding and a relocatable serialised form, replacing the ASCII-only matcher in zig-waf and serving large literal sets everywhere.",
- "refs": ["~/Code/Libraries/zig-waf/src/phrase.zig"],
+ "refs": ["zig-utils/zig-waf:src/phrase.zig"],
  "scope": [
   "src/literals/aho_corasick.zig: build from any byte strings, report (pattern id, start, end) for every match, leftmost-longest and all-matches modes",
   "Dense root table and compact transitions; option for a full DFA when the automaton is small",
@@ -599,7 +598,7 @@
 {
  "key": "P2.09",
  "goal": "Measured numbers for byte-mode regex and every literals matcher, so later decisions rest on data instead of estimates.",
- "refs": ["~/Code/Libraries/zig-regex/src/benchmark.zig"],
+ "refs": ["zig-utils/zig-regex:src/benchmark.zig"],
  "scope": [
   "Benchmarks for Teddy, Aho-Corasick and the Bloom prefilter across set sizes 8, 1k, 100k and 400k, on text and binary corpora",
   "Byte-mode regex against PCRE2 on a set of ClamAV-style and CRS patterns, run as an external comparison script",
@@ -634,8 +633,8 @@
  "key": "P2.11",
  "goal": "A streaming MIME walker that processes a message chunk by chunk with bounded memory, finds boundaries with SIMD, and walks nested multiparts, so mail scanning never buffers whole messages.",
  "refs": [
-  "~/Code/Libraries/mail/packages/zig/src/message/mime.zig",
-  "~/Code/Libraries/mail/packages/zig/src/message/streaming_parser.zig"
+  "mail-os/mail:packages/zig/src/message/mime.zig",
+  "mail-os/mail:packages/zig/src/message/streaming_parser.zig"
  ],
  "scope": [
   "Push API: feed bytes, receive events (part start with headers, body chunk, part end, message end)",
@@ -673,7 +672,7 @@
 {
  "key": "P2.13",
  "goal": "Header parsing for the walker, including RFC 2047 encoded words and RFC 2231 parameters, with ContentType and boundary validation ported from the mail server so both behave the same.",
- "refs": ["~/Code/Libraries/mail/packages/zig/src/message/mime.zig", "~/Code/Libraries/mail/packages/zig/src/message/headers.zig"],
+ "refs": ["mail-os/mail:packages/zig/src/message/mime.zig", "mail-os/mail:packages/zig/src/message/headers.zig"],
  "scope": [
   "Unfold continuation lines without per-line allocation",
   "Content-Type, Content-Disposition and Content-Transfer-Encoding with parameters, including RFC 2231 continuations and charsets",
@@ -726,7 +725,7 @@
 {
  "key": "P2.16",
  "goal": "zig-xml can tokenize from a reader instead of requiring the whole document in memory, so OOXML parts can be streamed out of zip archives during a scan.",
- "refs": ["~/Code/Libraries/zig-xml"],
+ "refs": ["zig-utils/zig-xml"],
  "scope": [
   "Pull tokenizer that accepts a std.Io.Reader, with a bounded internal buffer",
   "Tokens that straddle buffer refills handled correctly",
@@ -744,7 +743,7 @@
 {
  "key": "P2.17",
  "goal": "zig-cli covers what the zav command line needs, so the engine's CLI is built on it without local workarounds.",
- "refs": ["~/Code/Libraries/zig-cli/src/cli/CommandBuilder.zig", "~/Code/Libraries/zig-cli/src/cli/Parser.zig", "~/Code/Libraries/zig-cli/src/cli/Option.zig"],
+ "refs": ["zig-utils/zig-cli:src/cli/CommandBuilder.zig", "zig-utils/zig-cli:src/cli/Parser.zig", "zig-utils/zig-cli:src/cli/Option.zig"],
  "scope": [
   "Nested subcommands at least two levels deep (`zav db build`)",
   "Repeatable options collected into slices (`--exclude a --exclude b`)",
@@ -763,7 +762,7 @@
 {
  "key": "P2.18",
  "goal": "zig-config can layer a file, environment variables and defaults the way zavd needs, without the daemon writing its own merging code.",
- "refs": ["~/Code/Libraries/zig-config/src/merge.zig", "~/Code/Libraries/zig-config/src/config_loader.zig"],
+ "refs": ["zig-utils/zig-config:src/merge.zig", "zig-utils/zig-config:src/config_loader.zig"],
  "scope": [
   "Environment overlay with a prefix (ZAVD_*) mapped onto nested fields",
   "Deterministic precedence: defaults, then file, then environment, then explicit overrides",
@@ -779,10 +778,10 @@
  "key": "P2.19",
  "goal": "The Home compression package stops presenting custom formats under standard names: its zstd, brotli and lz4 implementations cannot read or write the real formats today.",
  "refs": [
-  "~/Code/Home/lang/packages/compression/src/zstd.zig",
-  "~/Code/Home/lang/packages/compression/src/brotli.zig",
-  "~/Code/Home/lang/packages/compression/src/lz4.zig",
-  "~/Code/Home/lang/packages/compression/src/gzip.zig"
+  "home-lang/home:packages/compression/src/zstd.zig",
+  "home-lang/home:packages/compression/src/brotli.zig",
+  "home-lang/home:packages/compression/src/lz4.zig",
+  "home-lang/home:packages/compression/src/gzip.zig"
  ],
  "scope": [
   "zstd: replace the custom LZ77 with escape bytes by real Zstandard frames, or wrap std.compress.zstd for decoding",
@@ -842,8 +841,8 @@
  "key": "P3.03",
  "goal": "zav reads ClamAV database files directly and verifies they are genuine, so a host can compile its own database from the files it downloads.",
  "refs": [
-  "~/.local/share/zig-0.17-master/lib/std/tar.zig",
-  "~/.local/share/zig-0.17-master/lib/std/compress/flate.zig"
+  "Zig std lib/std/tar.zig",
+  "Zig std lib/std/compress/flate.zig"
  ],
  "scope": [
   "src/compile/cvd.zig: parse the 512-byte header (build time, version, signature count, functionality level, MD5, digital signature, builder)",
@@ -906,9 +905,9 @@
  "key": "P3.06",
  "goal": "The compiled database format: one signed, versioned, offset-only blob that the daemon maps read-only, so signatures cost no private memory and loading takes milliseconds.",
  "refs": [
-  "~/.local/share/zig-0.17-master/lib/std/crypto/blake3.zig",
-  "~/.local/share/zig-0.17-master/lib/std/crypto/25519/ed25519.zig",
-  "~/.local/share/zig-0.17-master/lib/std/Io/Threaded.zig"
+  "Zig std lib/std/crypto/blake3.zig",
+  "Zig std lib/std/crypto/25519/ed25519.zig",
+  "Zig std lib/std/Io/Threaded.zig"
  ],
  "scope": [
   "src/db/format.zig: 4 KiB header (magic, versions, feature flags, database version, source versions, BLAKE3 root, key id, ed25519 signature), section table with xxh3 per section",
@@ -958,9 +957,9 @@
  "key": "P3.08",
  "goal": "Hashing runs in one pass that computes only the algorithms a file needs, using hardware SHA instructions whenever the CPU has them, even from a single distributed binary.",
  "refs": [
-  "~/.local/share/zig-0.17-master/lib/std/crypto/sha2.zig",
-  "~/.local/share/zig-0.17-master/lib/std/crypto/Sha1.zig",
-  "~/.local/share/zig-0.17-master/lib/std/crypto/md5.zig"
+  "Zig std lib/std/crypto/sha2.zig",
+  "Zig std lib/std/crypto/Sha1.zig",
+  "Zig std lib/std/crypto/md5.zig"
  ],
  "scope": [
   "src/hash/multihash.zig: update any subset of MD5, SHA1 and SHA256 over the same cache-resident block",
@@ -1050,7 +1049,7 @@
 {
  "key": "P3.13",
  "goal": "The zav command line exists with its first commands, so every later feature has a place to be exercised by hand and in tests.",
- "refs": ["~/Code/Libraries/zig-cli/src/root.zig"],
+ "refs": ["zig-utils/zig-cli:src/root.zig"],
  "scope": [
   "src/cli/main.zig on zig-cli",
   "`zav compile <sources...> -o db.zavdb`, `zav info <db>`, `zav coverage <db>`, `zav scan <paths...> --db <db>`",
