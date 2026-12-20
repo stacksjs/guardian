@@ -29,6 +29,7 @@ import {
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 import { cveIndex, resignCveHeader, ruleBundle } from '../support/feed-artifacts'
+import { engineAvailable, ZAV_BIN, ZAV_CHECKOUT } from '../support/zav'
 
 /**
  * Feed distribution, exercised through the real routes: requests go through the router's
@@ -36,23 +37,16 @@ import { cveIndex, resignCveHeader, ruleBundle } from '../support/feed-artifacts
  * host updater talks to it through an injected `fetch`. No network is used.
  *
  * Real artifacts come from the zav binary: `GUARDIAN_ZAV_BIN`, else the sibling checkout's
- * `zig-anti-virus/zig-out/bin/zav`. Tests that need it are skipped, with the reason printed,
- * when it is absent. The CVE index is compiled, and signed with the feed key, from zav's own
+ * `zig-anti-virus/zig-out/bin/zav` (tests/support/zav.ts). Tests that need it are skipped, with
+ * the reason printed, when it is absent, and fail instead under `GUARDIAN_REQUIRE_ZAV=1`. The CVE index is compiled, and signed with the feed key, from zav's own
  * fixtures (zig-anti-virus src/cve/fixtures) laid out the way `zav cve fetch` writes them.
  */
 
-const ROOT = resolve(import.meta.dir, '../..')
-const ZAV_CHECKOUT = process.env.GUARDIAN_ZAV_REPO
-  || (existsSync(resolve(ROOT, '../zig-anti-virus'))
-    ? resolve(ROOT, '../zig-anti-virus')
-    : resolve(ROOT, '../../Libraries/zig-anti-virus'))
-const ZAV = process.env.GUARDIAN_ZAV_BIN || join(ZAV_CHECKOUT, 'zig-out/bin/zav')
-const HAVE_ZAV = existsSync(ZAV)
+const ZAV = ZAV_BIN
 const RULES_DIR = join(ZAV_CHECKOUT, 'rules')
 const CVE_FIXTURES = join(ZAV_CHECKOUT, 'src/cve/fixtures')
-const HAVE_ARTIFACTS = HAVE_ZAV && existsSync(RULES_DIR) && existsSync(CVE_FIXTURES)
-if (!HAVE_ARTIFACTS)
-  console.warn(`feed tests: skipping the zav-backed tests: no zav binary at ${ZAV} (set GUARDIAN_ZAV_BIN) or no rules/fixtures in ${ZAV_CHECKOUT}`)
+const HAVE_ZAV = engineAvailable(existsSync(ZAV), `no zav binary at ${ZAV} (set GUARDIAN_ZAV_BIN)`)
+const HAVE_ARTIFACTS = HAVE_ZAV && engineAvailable(existsSync(RULES_DIR) && existsSync(CVE_FIXTURES), `no rules or CVE fixtures in ${ZAV_CHECKOUT} (set GUARDIAN_ZAV_REPO)`)
 
 const work = mkdtempSync(join(tmpdir(), 'guardian-feed-'))
 const seed = randomBytes(32)

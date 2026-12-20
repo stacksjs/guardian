@@ -5,18 +5,13 @@ import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
 import { tryLoadZavFfi } from '../../packages/core/src/engine'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, EngineClient } from '../../packages/core/src/index'
+import { engineAvailable, ZAV_BIN } from '../support/zav'
 
-const REPO_ROOT = path.resolve(import.meta.dir, '../..')
-const ZAV_CHECKOUT = process.env.GUARDIAN_ZAV_REPO
-  || (fs.existsSync(path.resolve(REPO_ROOT, '../zig-anti-virus'))
-    ? path.resolve(REPO_ROOT, '../zig-anti-virus')
-    : path.resolve(REPO_ROOT, '../../Libraries/zig-anti-virus'))
-const ZAV_BIN = process.env.GUARDIAN_ZAV_BIN || path.join(ZAV_CHECKOUT, 'zig-out/bin/zav')
-const HAVE_ZAV = fs.existsSync(ZAV_BIN)
+const HAVE_ZAV = engineAvailable(fs.existsSync(ZAV_BIN), `no zav binary at ${ZAV_BIN} (set GUARDIAN_ZAV_BIN)`)
 // Both tests drive the native library through bun:ffi, not just the CLI. A
 // checkout can hold a built `zav` without `libzav` (a partial `zig build`),
 // so the precondition is the module actually loading, not the binary existing.
-const HAVE_NATIVE = HAVE_ZAV && (await tryLoadZavFfi()) !== null
+const HAVE_NATIVE = HAVE_ZAV && engineAvailable((await tryLoadZavFfi()) !== null, 'the zav FFI module did not load (run `zig build lib`, or set GUARDIAN_ZAV_FFI_MODULE)')
 
 describe('native @zig-utils/anti-virus FFI and macOS FSEvents integration (#51)', () => {
   it.skipIf(!HAVE_NATIVE)('scans real compiled .zavdb buffers, files, and reloads cleanly via bun:ffi', async () => {
