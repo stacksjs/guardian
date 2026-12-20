@@ -67,11 +67,12 @@ describe.skipIf(onPostgres)('dashboard deep links', () => {
 
   it('opens the linked host, with an anchor on each of its findings', async () => {
     const html = await renderAt(`/dashboard/hosts?host=${quietHostId}`)
-    expect(html).toContain(`(selectedHostId() || ${quietHostId})`)
+    // Only the opened host's detail is built.
+    expect(html.match(/data-host-id="(\d+)"/g)).toEqual([`data-host-id="${quietHostId}"`])
     expect(html).toContain(`id="finding-${findingId}"`)
     expect(html).toContain(`href="/dashboard/hosts?host=${quietHostId}#finding-${findingId}"`)
     // Not a number, or no such host: the page opens its usual default instead.
-    expect(await renderAt('/dashboard/hosts?host=abc')).not.toContain(`(selectedHostId() || ${quietHostId})`)
+    expect(await renderAt('/dashboard/hosts?host=abc')).not.toContain(`data-host-id="${quietHostId}"`)
   }, 60_000)
 
   it('narrows the vulnerabilities page to a CVE or to KEV', async () => {

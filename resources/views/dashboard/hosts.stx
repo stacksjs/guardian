@@ -7,20 +7,22 @@ import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 const pageTitle = 'Hosts'
 const navKey = 'hosts'
 const hosts = listHosts()
+// `?host=<id>` opens that host, which is where risk deductions, incidents and search link to;
+// without one, the first host that has lost points, or the first host. Only the open host's
+// detail is built: a panel per host would read every host's findings, scans and commands on
+// every visit to show one of them.
+const requestedHostId = queryId(pageQuery().host)
+const openHostId = (hosts.find(h => h.id === requestedHostId) ?? hosts.find(h => h.score < 100) ?? hosts[0])?.id
 // On a page with a client script, stx renders a nested @foreach on the server only when its list
 // starts with a server variable or an enclosing loop variable; `detail?.x` or `Object.entries(...)`
 // is handed to the browser instead, where `detail` does not exist and the list comes out empty.
-// So each loop below walks a plain property of a panel built here.
-const hostPanels = hosts.map((h) => {
-  const detail = getHostDetail(h.id)
-  return {
-    ...detail,
-    categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
-  }
-})
-// `?host=<id>` opens that host, which is where risk deductions, incidents and search link to.
-const requestedHostId = queryId(pageQuery().host)
-const defaultHostId = (hosts.find(h => h.id === requestedHostId) ?? hosts.find(h => h.score < 100) ?? hosts[0])?.id ?? 0
+// So each loop below walks a plain property of a panel built here, in a list of at most one.
+const hostPanels = openHostId === undefined
+  ? []
+  : [getHostDetail(openHostId)].map(detail => ({
+      ...detail,
+      categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
+    }))
 // Host names are chosen by the agent, so confirmations read them from the escaped payload.
 const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
 defineClientPayload({ hostNames })
@@ -28,7 +30,6 @@ defineClientPayload({ hostNames })
 <script client>
 const mintedToken = state('')
 const tokenLabel = state('')
-const selectedHostId = state<number>(0)
 const suppressFindingId = state<number | null>(null)
 const suppressReason = state('')
 const suppressExpires = state('')
@@ -52,11 +53,6 @@ async function mintToken(): Promise<void> {
   catch (err) {
     errorMsg.set(err instanceof Error ? err.message : 'Unable to mint enrolment token.')
   }
-}
-
-function selectHost(id: number): void {
-  errorMsg.set('')
-  selectedHostId.set(id)
 }
 
 async function submitSuppression(): Promise<void> {
@@ -205,7 +201,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
           @foreach(hosts as host)
             <tr>
               <td>
-                <button type="button" class="font-medium text-left gd-link" @click="selectHost({{ host.id }})">{{ host.name }}</button>
+                <a href="/dashboard/hosts?host={{ host.id }}" class="font-medium text-left gd-link" aria-current="{{ host.id === openHostId ? 'true' : 'false' }}">{{ host.name }}</a>
                 <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || '0.1.0' }} / db {{ host.databaseVersion || 'n/a' }}</div>
               </td>
               <td class="text-xs">{{ host.platform }}</td>
@@ -226,7 +222,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
               </td>
               <td class="whitespace-nowrap">
                 <div class="flex gap-1.5 items-center">
-                  <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary" @click="selectHost({{ host.id }})">Inspect</button>
+                  <a href="/dashboard/hosts?host={{ host.id }}" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary">Inspect</a>
                   <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})">Revoke</button>
                 </div>
               </td>
@@ -258,7 +254,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
 </section>
 
 @foreach(hostPanels as detail)
-  <section :if="(selectedHostId() || {{ defaultHostId }}) === {{ detail.host.id }}" class="p-5 gd-panel">
+  <section id="host-detail" class="p-5 gd-panel" data-host-id="{{ detail.host.id }}">
     <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
       <div>
         <h2 class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
