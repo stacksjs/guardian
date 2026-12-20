@@ -9,8 +9,8 @@ const lastUpdated = { iso: '2026-12-20', text: 'December 20, 2026' }
 </script>
 
 <article class="mx-auto px-5 py-14 md:px-8 md:py-20 max-w-3xl">
-  <p class="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">Stacks.js, Inc. &middot; Guardian</p>
-  <h1 class="mt-3 font-semibold text-3xl md:text-4xl tracking-tight section-title">Privacy &amp; Security Policy</h1>
+  <p class="font-semibold text-[var(--accent)] text-xs tracking-wider uppercase">Stacks.js, Inc. &middot; Guardian</p>
+  <h1 class="mt-3 font-semibold text-3xl tracking-tight md:text-4xl section-title">Privacy &amp; Security Policy</h1>
   <p class="mt-2 text-[var(--muted)] text-sm">Last updated <time datetime="{{ lastUpdated.iso }}">{{ lastUpdated.text }}</time></p>
   <p class="mt-4 leading-relaxed text-[var(--muted)] text-lg">Guardian is built as local-first security software. File scanning, real-time monitoring, and quarantine run directly on your Mac or server without uploading your files to external servers.</p>
 
@@ -22,7 +22,7 @@ const lastUpdated = { iso: '2026-12-20', text: 'December 20, 2026' }
   <section class="mt-8 pt-8 section-border">
     <h2 class="font-semibold text-xl tracking-tight">2. macOS permissions and Endpoint Security</h2>
     <p class="mt-3 leading-relaxed text-[var(--muted)] text-base">On macOS, Guardian requests only the permissions required for the protection mode you choose:</p>
-    <ul class="mt-4 space-y-2.5 list-disc pl-5 text-[var(--muted)] text-base leading-relaxed">
+    <ul class="mt-4 pl-5 space-y-2.5 leading-relaxed list-disc text-[var(--muted)] text-base">
       <li><strong class="text-[var(--text)]">User folder access (Downloads, Desktop, Documents):</strong> used for on-demand scans and FSEvents detection in watched folders.</li>
       <li><strong class="text-[var(--text)]">Full Disk Access (optional):</strong> granted explicitly by the user in System Settings so Guardian can inspect protected locations during full system scans.</li>
       <li><strong class="text-[var(--text)]">Endpoint Security System Extension (<code class="inline-code">com.stacksjs.guardian.endpoint-security</code>):</strong> when approved by the user in System Settings, evaluates <code class="inline-code">ES_EVENT_TYPE_AUTH_EXEC</code>, <code class="inline-code">ES_EVENT_TYPE_AUTH_OPEN</code>, and <code class="inline-code">ES_EVENT_TYPE_NOTIFY_CLOSE</code> events locally to block known-malicious binaries before execution. Clean verdicts are cached by macOS (<code class="inline-code">cache=true</code>) and strict deadline margins fail open so system responsiveness is preserved.</li>
