@@ -1,6 +1,6 @@
 import { sign } from 'node:crypto'
-import type { FeedSigningKey } from '../../app/Guardian/feed-format'
-import { blake3, CVE_MAGIC, RULES_MAGIC } from '../../app/Guardian/feed-format'
+import type { FeedSigningKey } from '../../packages/core/src/feeds/format'
+import { blake3, CVE_MAGIC, RULES_MAGIC } from '../../packages/core/src/feeds/format'
 
 /**
  * Feed artifacts built in TypeScript, so the distribution tests run with no zav binary (in CI).

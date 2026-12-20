@@ -8,9 +8,9 @@ import { serverResponse } from '@stacksjs/router'
 import { FEED_DIR_ENV, feedDirectory, feedKeyInfo, loadFeedSigningKey, PUBLIC_KEY_ENV, publishedBlobPath, publishFeed, requireFeedSigningKey, SIGNING_KEY_ENV } from '../../app/Guardian/feed'
 import type { FeedLogger } from '../../app/Guardian/feed-build'
 import { DEFAULT_OSV_ECOSYSTEMS, fetchWithZav, publishRulePack, rebuildCveIndex, runScheduledCveRebuild, ZAV_BIN_ENV, zavEnvironment } from '../../app/Guardian/feed-build'
-import { acquireLock } from '../../app/Guardian/feed-files'
-import { updateFeed } from '../../app/Guardian/feed-client'
-import type { FeedErrorCode, FeedKind, SignedManifest } from '../../app/Guardian/feed-format'
+import { acquireLock } from '../../packages/core/src/feeds/files'
+import { updateFeed } from '../../packages/core/src/feeds/client'
+import type { FeedErrorCode, FeedKind, SignedManifest } from '../../packages/core/src/feeds/format'
 import {
   blake3,
   CLAMAV_MAGIC,
@@ -25,7 +25,7 @@ import {
   signManifest,
   verifySignedManifest,
   ZAVDB_MAGIC,
-} from '../../app/Guardian/feed-format'
+} from '../../packages/core/src/feeds/format'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 import { cveIndex, resignCveHeader, ruleBundle } from '../support/feed-artifacts'

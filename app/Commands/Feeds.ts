@@ -3,7 +3,7 @@
 import process from 'node:process'
 import { defineCommand } from '@stacksjs/cli'
 import { publishRulePack, runScheduledCveRebuild } from '../Guardian/feed-build'
-import { FeedError } from '../Guardian/feed-format'
+import { FeedError } from '../../packages/core/src/feeds/format'
 
 interface PublishRulesOptions {
   source?: string

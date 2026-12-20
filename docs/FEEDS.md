@@ -138,7 +138,7 @@ bytes streamed come from the descriptor those checks read. Anything else is 503.
 
 The manifest has six fields, `kind`, `version`, `sha256`, `size`, `createdAt` and `keyId`. The
 signature is Ed25519 over `guardian-feed-manifest-v1`, one LF, then the manifest as JSON with keys
-in lexicographic order and no whitespace. `app/Guardian/feed-format.ts` documents the exact bytes.
+in lexicographic order and no whitespace. `packages/core/src/feeds/format.ts` documents the exact bytes.
 
 ## Hosts
 
@@ -152,7 +152,7 @@ decision (re-enrol the host or re-pin the key), never automatic.
 
 ### Updating
 
-The updater is `updateFeed` in `app/Guardian/feed-client.ts`. For each kind it:
+The updater is `updateFeed` in `packages/core/src/feeds/client.ts`. For each kind it:
 
 1. requests the manifest with the last manifest ETag in `If-None-Match`, and stops on 304;
 2. verifies the manifest signature with the pinned key;

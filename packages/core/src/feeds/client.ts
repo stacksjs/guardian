@@ -1,7 +1,7 @@
 /**
  * The host side of feed distribution: what a host agent runs to update its Guardian rule pack or
  * CVE index from the Guardian server (endpoints in routes/guardian.ts, format in
- * app/Guardian/feed-format.ts). It uses only `fetch` and the filesystem, no database.
+ * packages/core/src/feeds/format.ts). It uses only `fetch` and the filesystem, no database.
  *
  * One update, in order, keeping the installed file untouched on any failure:
  *
@@ -29,8 +29,8 @@
  * trusts independently (docs/FEEDS.md, "Freshness").
  */
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from 'node:fs'
-import { commitFile, readHead, removeQuietly, sha256OfFd, tempPathBeside, writeStreamDurably } from './feed-files'
-import type { FeedKind, FeedManifest } from './feed-format'
+import { commitFile, readHead, removeQuietly, sha256OfFd, tempPathBeside, writeStreamDurably } from './files'
+import type { FeedKind, FeedManifest } from './format'
 import {
   FeedError,
   inspectCveIndex,
@@ -40,7 +40,7 @@ import {
   magicFor,
   parsePublicKey,
   verifySignedManifest,
-} from './feed-format'
+} from './format'
 
 export interface FeedUpdateOptions {
   /** The Guardian server's origin, e.g. `https://guardian.example.test`. */

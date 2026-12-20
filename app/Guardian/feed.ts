@@ -1,6 +1,6 @@
 /**
  * Distribution of Guardian's own artifacts to enrolled hosts: the signed rule pack and the
- * compiled CVE index (formats in app/Guardian/feed-format.ts). Hosts update from this server
+ * compiled CVE index (formats in packages/core/src/feeds/format.ts). Hosts update from this server
  * instead of every host pulling every upstream feed.
  *
  * - **Key.** One Ed25519 seed, at the path `GUARDIAN_FEED_SIGNING_KEY_FILE` names (32 raw bytes,
@@ -30,8 +30,8 @@ import process from 'node:process'
 import { HttpError } from '@stacksjs/error-handling'
 import { log } from '@stacksjs/logging'
 import { storagePath } from '@stacksjs/path'
-import { acquireLock, commitFile, copyFileDurably, removeQuietly, sha256OfFd, tempPathBeside } from './feed-files'
-import type { FeedKind, FeedManifest, FeedSigningKey, SignedManifest } from './feed-format'
+import { acquireLock, commitFile, copyFileDurably, removeQuietly, sha256OfFd, tempPathBeside } from '../../packages/core/src/feeds/files'
+import type { FeedKind, FeedManifest, FeedSigningKey, SignedManifest } from '../../packages/core/src/feeds/format'
 import {
   assertMagic,
   FeedError,
@@ -50,7 +50,7 @@ import {
   signingKeyFromSeed,
   signManifest,
   strongEtag,
-} from './feed-format'
+} from '../../packages/core/src/feeds/format'
 
 export const SIGNING_KEY_ENV = 'GUARDIAN_FEED_SIGNING_KEY_FILE'
 /** The feed public key (64 hex digits), for processes that serve feeds but never sign them. */

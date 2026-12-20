@@ -1,7 +1,7 @@
 /**
  * The Guardian feed wire format, shared by the server (app/Guardian/feed.ts) and the host
- * updater (app/Guardian/feed-client.ts). Nothing here touches the database, so a host agent can
- * import it on its own.
+ * updater (packages/core/src/feeds/client.ts). Nothing here touches the database, so a host
+ * agent can import it on its own.
  *
  * Two artifacts are distributable, and nothing else ever is:
  *

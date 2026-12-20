@@ -8,7 +8,7 @@ import { closeSync, fstatSync, fsyncSync, linkSync, openSync, readFileSync, read
 import { hostname } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
-import { FeedError } from './feed-format'
+import { FeedError } from './format'
 
 /** A temporary path in the same directory as `target`, so the final rename never crosses filesystems. */
 export function tempPathBeside(target: string): string {
