@@ -657,7 +657,25 @@ export class DesktopAgentService {
     return {
       settings: this.settings,
       policy: this.loadPolicy(),
-      enrolled: loadEnrolmentConfig(this.enrolmentFile),
+      enrolled: this.publicEnrolment(),
+    }
+  }
+
+  /**
+   * The enrolment as the window may see it. The stored record also holds the host's bearer
+   * credential, which only the agent's own server calls use; it never leaves this process.
+   */
+  publicEnrolment(): { serverUrl: string, hostId: number, hostName: string, nodeId: string, enrolledAt: string, feedKeyPinned: boolean } | null {
+    const stored = loadEnrolmentConfig(this.enrolmentFile)
+    if (!stored)
+      return null
+    return {
+      serverUrl: stored.serverUrl,
+      hostId: stored.hostId,
+      hostName: stored.hostName,
+      nodeId: stored.nodeId,
+      enrolledAt: stored.enrolledAt,
+      feedKeyPinned: Boolean(stored.feedKey),
     }
   }
 

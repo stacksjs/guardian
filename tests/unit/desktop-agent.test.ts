@@ -94,3 +94,37 @@ describe('desktop agent real-time watcher and quarantine (P11.02 & P11.03)', () 
     }
   })
 })
+
+describe('desktop agent settings (P0 #3)', () => {
+  it('never returns the enrolment credential to the window', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-settings-'))
+    const dataDir = path.join(tmpDir, 'data')
+    fs.mkdirSync(dataDir, { recursive: true })
+    const credential = 'gd_host_secret_value_that_must_stay_inside_the_agent'
+    fs.writeFileSync(path.join(dataDir, 'enrolment.json'), JSON.stringify({
+      serverUrl: 'https://guardian.example.test',
+      hostId: 7,
+      hostName: 'laptop-7',
+      nodeId: 'node-7',
+      credential,
+      feedKey: { keyId: 'k1', publicKey: 'pk' },
+      enrolledAt: '2026-01-01T00:00:00.000Z',
+    }))
+    try {
+      const agent = new DesktopAgentService({ dataDir, watchedFolders: [] })
+      const settings = agent.getSettings()
+      expect(JSON.stringify(settings)).not.toContain(credential)
+      expect(settings.enrolled).toEqual({
+        serverUrl: 'https://guardian.example.test',
+        hostId: 7,
+        hostName: 'laptop-7',
+        nodeId: 'node-7',
+        enrolledAt: '2026-01-01T00:00:00.000Z',
+        feedKeyPinned: true,
+      })
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
