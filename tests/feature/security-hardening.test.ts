@@ -30,7 +30,7 @@ describe('defanged GDQR quarantine vault envelope (#57)', () => {
         severity: 'high',
       })
 
-      // On-disk blob must be framed with GDQR\x00\x01 and NEVER contain plaintext EICAR bytes
+      // The on-disk blob must carry the GDQR frame and NEVER contain the plaintext EICAR bytes
       const rawOnDisk = new Uint8Array(fs.readFileSync(rec.storedPath))
       expect(isQuarantineVaultFramed(rawOnDisk)).toBe(true)
       expect(Buffer.from(rawOnDisk).toString('utf8')).not.toContain('EICAR-STANDARD-ANTIVIRUS-TEST-FILE')

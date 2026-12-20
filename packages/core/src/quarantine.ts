@@ -32,9 +32,24 @@ import type { DetectionSource, Severity } from './report'
 
 const LOCK_WAIT_MS = 10_000
 
-const VAULT_MAGIC = new Uint8Array([0x47, 0x44, 0x51, 0x52, 0x00, 0x01]) // "GDQR\0\x01"
+/**
+ * A held file is stored framed and scrambled, so its bytes never sit on disk where another
+ * scanner, an indexer or a careless double-click would meet them as they were. This keeps them
+ * from being recognised or run; it is not secrecy, as the key comes from the record's id.
+ *
+ * The frame is "GDQR", a zero byte, a version byte, then a 16-byte nonce. Version 2 is
+ * AES-256-CTR, the key the SHA-256 of `guardian-quarantine-v2:<id>` and the nonce its counter.
+ * Version 1, still read, XORs each 32-byte block with SHA-256(`guardian-quarantine-v1:<id>`,
+ * nonce, block number). A blob without the frame is an older plain copy, also still read.
+ */
+const VAULT_PREFIX = [0x47, 0x44, 0x51, 0x52, 0x00] // "GDQR\0"
+const VAULT_V1 = 0x01
+const VAULT_V2 = 0x02
+const VAULT_MAGIC_BYTES = VAULT_PREFIX.length + 1
 const VAULT_NONCE_BYTES = 16
-const VAULT_HEADER_BYTES = VAULT_MAGIC.byteLength + VAULT_NONCE_BYTES
+const VAULT_HEADER_BYTES = VAULT_MAGIC_BYTES + VAULT_NONCE_BYTES
+/** How much of a file is read, scrambled and written at a time; a multiple of the v1 block. */
+const VAULT_CHUNK_BYTES = 1024 * 1024
 
 export type QuarantineState = 'held' | 'restored' | 'deleted'
 
@@ -98,57 +113,138 @@ function sameFile(a: fs.Stats, b: fs.Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino
 }
 
-function sha256Hex(bytes: Uint8Array): string {
-  return new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
-}
-
-/** Check whether a raw on-disk `.quar` blob starts with the versioned `GDQR\x00\x01` vault header. */
-export function isQuarantineVaultFramed(bytes: Uint8Array): boolean {
+/** The vault version a raw on-disk `.quar` blob is framed with, or null for an unframed blob. */
+function vaultVersion(bytes: Uint8Array): number | null {
   if (bytes.byteLength < VAULT_HEADER_BYTES)
-    return false
-  for (let i = 0; i < VAULT_MAGIC.byteLength; i++) {
-    if (bytes[i] !== VAULT_MAGIC[i])
-      return false
+    return null
+  for (let i = 0; i < VAULT_PREFIX.length; i++) {
+    if (bytes[i] !== VAULT_PREFIX[i])
+      return null
   }
-  return true
+  const version = bytes[VAULT_PREFIX.length]!
+  return version === VAULT_V1 || version === VAULT_V2 ? version : null
 }
 
-function xorVaultPayload(data: Uint8Array, nonce: Uint8Array, id: string): Uint8Array {
+/** Check whether a raw on-disk `.quar` blob starts with a `GDQR` vault header this build reads. */
+export function isQuarantineVaultFramed(bytes: Uint8Array): boolean {
+  return vaultVersion(bytes) !== null
+}
+
+function vaultCipher(id: string, nonce: Uint8Array, decrypt: boolean): crypto.Cipheriv | crypto.Decipheriv {
+  const key = crypto.createHash('sha256').update(`guardian-quarantine-v2:${id}`, 'utf8').digest()
+  return decrypt
+    ? crypto.createDecipheriv('aes-256-ctr', key, nonce)
+    : crypto.createCipheriv('aes-256-ctr', key, nonce)
+}
+
+/** The version 1 scrambler, kept to read blobs it wrote; `offset` is a multiple of 32. */
+function xorVaultV1(data: Uint8Array, nonce: Uint8Array, id: string, offset: number): Uint8Array {
   const out = new Uint8Array(data.byteLength)
   const idBytes = Buffer.from(`guardian-quarantine-v1:${id}`, 'utf8')
   const counter = new Uint8Array(4)
   const counterView = new DataView(counter.buffer)
-
-  for (let offset = 0, blockIdx = 0; offset < data.byteLength; offset += 32, blockIdx++) {
+  for (let at = 0, blockIdx = offset / 32; at < data.byteLength; at += 32, blockIdx++) {
     counterView.setUint32(0, blockIdx, false)
-    const keystream = crypto.createHash('sha256')
-      .update(idBytes)
-      .update(nonce)
-      .update(counter)
-      .digest()
-    const chunkLen = Math.min(32, data.byteLength - offset)
+    const keystream = crypto.createHash('sha256').update(idBytes).update(nonce).update(counter).digest()
+    const chunkLen = Math.min(32, data.byteLength - at)
     for (let j = 0; j < chunkLen; j++)
-      out[offset + j] = data[offset + j]! ^ keystream[j]!
+      out[at + j] = data[at + j]! ^ keystream[j]!
   }
   return out
 }
 
-function encodeVaultBlob(plaintext: Uint8Array, id: string): Uint8Array {
-  const nonce = new Uint8Array(crypto.randomBytes(VAULT_NONCE_BYTES))
-  const obfuscated = xorVaultPayload(plaintext, nonce, id)
-  const framed = new Uint8Array(VAULT_HEADER_BYTES + obfuscated.byteLength)
-  framed.set(VAULT_MAGIC, 0)
-  framed.set(nonce, VAULT_MAGIC.byteLength)
-  framed.set(obfuscated, VAULT_HEADER_BYTES)
-  return framed
+/** Read from `fd` until it is full or the file ends; returns how many bytes were read. */
+function readFully(fd: number, buffer: Uint8Array, position: number | null): number {
+  let filled = 0
+  while (filled < buffer.byteLength) {
+    const n = fs.readSync(fd, buffer, filled, buffer.byteLength - filled, position === null ? null : position + filled)
+    if (n === 0)
+      break
+    filled += n
+  }
+  return filled
 }
 
-function decodeVaultBlob(raw: Uint8Array, id: string): Uint8Array {
-  if (!isQuarantineVaultFramed(raw))
-    return raw
-  const nonce = raw.subarray(VAULT_MAGIC.byteLength, VAULT_HEADER_BYTES)
-  const body = raw.subarray(VAULT_HEADER_BYTES)
-  return xorVaultPayload(body, nonce, id)
+/**
+ * Copy the open file `sourceFd` into a new vault blob at `blobPath`, a chunk at a time, and
+ * return its size and the SHA-256 of what was read. Only a chunk is held in memory.
+ */
+function writeVaultBlob(sourceFd: number, blobPath: string, id: string): { size: number, sha256: string } {
+  const nonce = crypto.randomBytes(VAULT_NONCE_BYTES)
+  const cipher = vaultCipher(id, nonce, false)
+  const hasher = new Bun.CryptoHasher('sha256')
+  const out = fs.openSync(blobPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600)
+  let size = 0
+  try {
+    fs.writeSync(out, Uint8Array.from([...VAULT_PREFIX, VAULT_V2]))
+    fs.writeSync(out, nonce)
+    const chunk = new Uint8Array(VAULT_CHUNK_BYTES)
+    for (;;) {
+      const n = readFully(sourceFd, chunk, null)
+      if (n === 0)
+        break
+      const plain = chunk.subarray(0, n)
+      hasher.update(plain)
+      fs.writeSync(out, cipher.update(plain))
+      size += n
+      if (n < chunk.byteLength)
+        break
+    }
+    fs.writeSync(out, cipher.final())
+    fs.fsyncSync(out)
+  }
+  finally {
+    fs.closeSync(out)
+  }
+  return { size, sha256: hasher.digest('hex') }
+}
+
+/**
+ * Read a vault blob back, handing each chunk of the original bytes to `sink` in order, and
+ * return the SHA-256 of all of them. Reads every version, and unframed blobs as they are. A
+ * chunk is valid only during the call: the sink copies what it keeps.
+ */
+function readVaultBlob(blobPath: string, id: string, sink: (chunk: Uint8Array) => void): string {
+  const hasher = new Bun.CryptoHasher('sha256')
+  const emit = (chunk: Uint8Array) => {
+    if (chunk.byteLength === 0)
+      return
+    hasher.update(chunk)
+    sink(chunk)
+  }
+  const fd = fs.openSync(blobPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+  try {
+    const header = new Uint8Array(VAULT_HEADER_BYTES)
+    const headerBytes = readFully(fd, header, 0)
+    const version = vaultVersion(header.subarray(0, headerBytes))
+    const nonce = header.slice(VAULT_MAGIC_BYTES, VAULT_HEADER_BYTES)
+    const cipher = version === VAULT_V2 ? vaultCipher(id, nonce, true) : null
+    let position = version === null ? 0 : VAULT_HEADER_BYTES
+    let plainOffset = 0
+    const chunk = new Uint8Array(VAULT_CHUNK_BYTES)
+    for (;;) {
+      const n = readFully(fd, chunk, position)
+      if (n === 0)
+        break
+      const body = chunk.subarray(0, n)
+      if (version === VAULT_V2)
+        emit(cipher!.update(body))
+      else if (version === VAULT_V1)
+        emit(xorVaultV1(body, nonce, id, plainOffset))
+      else
+        emit(body)
+      position += n
+      plainOffset += n
+      if (n < chunk.byteLength)
+        break
+    }
+    if (cipher)
+      emit(cipher.final())
+  }
+  finally {
+    fs.closeSync(fd)
+  }
+  return hasher.digest('hex')
 }
 
 export class QuarantineStore {
@@ -261,29 +357,37 @@ export class QuarantineStore {
         throw new Error(`Refusing to quarantine symlink directly: ${original}`)
       throw error
     }
+    const id = crypto.randomUUID()
+    const storedPath = path.join(this.blobsDir, `${id}.quar`)
+    // Scrambled into a temporary blob as it is read, a chunk at a time, so a large file is never
+    // held in memory; the blob takes its place under the index lock.
+    const tmp = `${storedPath}.tmp`
     let stat: fs.Stats
-    let bytes: Uint8Array
+    let copied: { size: number, sha256: string }
     try {
+      this.ensureDirs()
       stat = fs.fstatSync(fd)
       if (!stat.isFile())
         throw new Error(`Not a regular file: ${original}`)
-      bytes = new Uint8Array(fs.readFileSync(fd))
+      copied = writeVaultBlob(fd, tmp, id)
+    }
+    catch (error) {
+      fs.rmSync(tmp, { force: true })
+      throw error
     }
     finally {
       fs.closeSync(fd)
     }
 
-    const id = crypto.randomUUID()
-    const storedPath = path.join(this.blobsDir, `${id}.quar`)
     const record: QuarantineRecord = {
       id,
       // The path as the caller named it, which scan reports and the server match on. The
       // canonical folder is pinned separately by parentDev and parentIno.
       originalPath: resolved,
       storedPath,
-      size: bytes.byteLength,
+      size: copied.size,
       mode: stat.mode & 0o7777,
-      sha256: sha256Hex(bytes),
+      sha256: copied.sha256,
       signature: meta.signature,
       source: meta.source,
       severity: meta.severity,
@@ -303,10 +407,7 @@ export class QuarantineStore {
     }
 
     return this.withIndexLock(() => {
-      // Wrap in versioned GDQR vault envelope so raw malware signatures never sit plaintext on
-      // disk, written with 0600 permissions (never executable).
-      const tmp = `${storedPath}.tmp`
-      fs.writeFileSync(tmp, encodeVaultBlob(bytes, id), { mode: 0o600, flag: 'wx' })
+      // The blob is framed and scrambled, and 0600: never plain, never executable.
       fs.renameSync(tmp, storedPath)
 
       const index = this.readIndex()
@@ -349,9 +450,7 @@ export class QuarantineStore {
       return { ok: false, reason: `Record is ${record.state}, not held` }
     if (!fs.existsSync(record.storedPath))
       return { ok: false, reason: 'Quarantined blob is missing from disk' }
-    const raw = new Uint8Array(fs.readFileSync(record.storedPath))
-    const bytes = decodeVaultBlob(raw, record.id)
-    if (sha256Hex(bytes) !== record.sha256)
+    if (readVaultBlob(record.storedPath, record.id, () => {}) !== record.sha256)
       return { ok: false, reason: 'SHA-256 mismatch on quarantined blob' }
     return { ok: true }
   }
@@ -370,12 +469,21 @@ export class QuarantineStore {
     if (!fs.existsSync(snapshot.storedPath))
       throw new Error(`Quarantined blob missing for record ${id}`)
 
-    const bytes = decodeVaultBlob(new Uint8Array(fs.readFileSync(snapshot.storedPath)), snapshot.id)
-    if (sha256Hex(bytes) !== snapshot.sha256)
-      throw new Error(`Integrity failure: quarantined blob SHA-256 mismatch for ${id}`)
-
-    // The override accepts whatever a rescan would say, including that none can be made.
+    const integrityFailure = () => new Error(`Integrity failure: quarantined blob SHA-256 mismatch for ${id}`)
+    // The override accepts whatever a rescan would say, including that none can be made. A rescan
+    // scans the bytes in memory, so only then is the file read back whole; otherwise it is read
+    // a chunk at a time straight into the restored file.
     if (options.rescan && !options.overrideSignature) {
+      const bytes = new Uint8Array(snapshot.size)
+      let filled = 0
+      const digest = readVaultBlob(snapshot.storedPath, snapshot.id, (chunk) => {
+        if (filled + chunk.byteLength > bytes.byteLength)
+          throw integrityFailure()
+        bytes.set(chunk, filled)
+        filled += chunk.byteLength
+      })
+      if (filled !== bytes.byteLength || digest !== snapshot.sha256)
+        throw integrityFailure()
       const matched = await options.rescan(bytes)
       if (matched)
         throw new Error(`File still matches signature "${matched}". Pass overrideSignature to restore anyway.`)
@@ -422,7 +530,9 @@ export class QuarantineStore {
       const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600)
       try {
         try {
-          fs.writeFileSync(fd, bytes)
+          // Written from the blob again, and checked as it is, so what lands is what was held.
+          if (readVaultBlob(record.storedPath, record.id, chunk => fs.writeSync(fd, chunk)) !== record.sha256)
+            throw integrityFailure()
           if (process.getuid?.() === 0 && record.uid !== undefined && record.gid !== undefined)
             fs.fchownSync(fd, record.uid, record.gid)
           fs.fchmodSync(fd, record.mode & 0o1777)

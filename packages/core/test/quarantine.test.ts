@@ -154,3 +154,82 @@ for (let i = 0; i < Number(count); i++) {
     }
   })
 })
+
+/** The version 1 vault, written as it was before version 2, to prove those blobs still read. */
+function writeV1Blob(storedPath: string, id: string, plain: Uint8Array): void {
+  const nonce = new Uint8Array(16).fill(7)
+  const body = new Uint8Array(plain.byteLength)
+  const idBytes = Buffer.from(`guardian-quarantine-v1:${id}`, 'utf8')
+  for (let offset = 0, block = 0; offset < plain.byteLength; offset += 32, block++) {
+    const counter = new Uint8Array(4)
+    new DataView(counter.buffer).setUint32(0, block, false)
+    const keystream = new Bun.CryptoHasher('sha256').update(idBytes).update(nonce).update(counter).digest()
+    for (let j = 0; j < Math.min(32, plain.byteLength - offset); j++)
+      body[offset + j] = plain[offset + j]! ^ keystream[j]!
+  }
+  fs.writeFileSync(storedPath, Buffer.concat([Buffer.from([0x47, 0x44, 0x51, 0x52, 0x00, 0x01]), nonce, body]), { mode: 0o600 })
+}
+
+describe('quarantine vault', () => {
+  // Past one read chunk, and not a multiple of any block size.
+  const large = new Uint8Array(3 * 1024 * 1024 + 17).map((_, i) => (i * 31 + (i >> 11)) & 0xFF)
+
+  it('stores a file larger than a chunk as version 2, and gives back exactly its bytes', async () => {
+    const { dir, store, cleanup } = workspace()
+    try {
+      const file = path.join(dir, 'large.bin')
+      fs.writeFileSync(file, large)
+      const record = store.quarantineFile(file, meta)
+      expect(record.size).toBe(large.byteLength)
+      expect(record.sha256).toBe(new Bun.CryptoHasher('sha256').update(large).digest('hex'))
+      const raw = fs.readFileSync(record.storedPath)
+      expect([...raw.subarray(0, 6)]).toEqual([0x47, 0x44, 0x51, 0x52, 0x00, 0x02])
+      expect(raw.byteLength).toBe(22 + large.byteLength)
+      expect(raw.subarray(22).equals(Buffer.from(large))).toBe(false)
+      expect(store.verify(record.id).ok).toBe(true)
+
+      let scanned: Uint8Array | null = null
+      await store.restore(record.id, { rescan: (bytes) => { scanned = bytes.slice(); return null } })
+      expect(Buffer.from(scanned!).equals(Buffer.from(large))).toBe(true)
+      expect(fs.readFileSync(file).equals(Buffer.from(large))).toBe(true)
+    }
+    finally {
+      cleanup()
+    }
+  })
+
+  it('still verifies and restores a version 1 blob', async () => {
+    const { dir, store, cleanup } = workspace()
+    try {
+      const file = path.join(dir, 'old.bin')
+      fs.writeFileSync(file, large)
+      const record = store.quarantineFile(file, meta)
+      writeV1Blob(record.storedPath, record.id, large)
+      expect(store.verify(record.id).ok).toBe(true)
+      await store.restore(record.id, { overrideSignature: true, reason: 'v1 read-back' })
+      expect(fs.readFileSync(file).equals(Buffer.from(large))).toBe(true)
+    }
+    finally {
+      cleanup()
+    }
+  })
+
+  it('restores nothing from a blob cut short', async () => {
+    const { dir, store, cleanup } = workspace()
+    try {
+      const file = path.join(dir, 'cut.bin')
+      fs.writeFileSync(file, large)
+      const record = store.quarantineFile(file, meta)
+      fs.truncateSync(record.storedPath, 22 + 1024)
+      expect(store.verify(record.id).ok).toBe(false)
+      await expect(store.restore(record.id, { overrideSignature: true, reason: 'cut' })).rejects.toThrow(/Integrity failure/)
+      await expect(store.restore(record.id, { rescan: () => null })).rejects.toThrow(/Integrity failure/)
+      expect(fs.existsSync(file)).toBe(false)
+      expect(fs.readdirSync(dir).filter(name => name.includes('guardian-restore'))).toEqual([])
+      expect(store.get(record.id)!.state).toBe('held')
+    }
+    finally {
+      cleanup()
+    }
+  })
+})
