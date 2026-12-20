@@ -381,23 +381,46 @@ export function getDetectionDetail(detectionId: number) {
 }
 
 /** List quarantine items across the fleet (P10.07). */
-export function listQuarantineItems(filter: { state?: string, hostId?: number } = {}) {
+/** The rows of `table` whose `column` is one of `values`, read in bounded `IN` lists. */
+function rowsWhereIn(table: 'detections' | 'scans' | 'quarantine_items', column: string, values: number[]): Array<Record<string, unknown>> {
+  const unique = [...new Set(values)]
+  const rows: Array<Record<string, unknown>> = []
+  for (let i = 0; i < unique.length; i += 500)
+    rows.push(...db.selectFrom(table).selectAll().where(column, 'in', unique.slice(i, i + 500)).get() as Array<Record<string, unknown>>)
+  return rows
+}
+
+/**
+ * Quarantine items, newest first, with the host and the detection each came from. Only the
+ * detections and scans the items name are read, not the tables; `ids` reads only those items.
+ */
+export function listQuarantineItems(filter: { state?: string, hostId?: number, ids?: number[] } = {}) {
   const hosts = db.selectFrom('hosts').select(['id', 'name']).get() as Array<{ id: number, name: string }>
   const hostMap = new Map<number, string>()
   for (const h of hosts)
     hostMap.set(Number(h.id), String(h.name))
 
-  const scans = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
-  const scanHost = new Map<number, number>()
-  for (const s of scans)
-    scanHost.set(Number(s.id), Number(s.host_id))
+  let rows: Array<Record<string, unknown>>
+  if (filter.ids) {
+    rows = rowsWhereIn('quarantine_items', 'id', filter.ids).sort((a, b) => Number(b.id) - Number(a.id))
+    if (filter.state)
+      rows = rows.filter(q => String(q.state ?? 'held') === filter.state)
+  }
+  else {
+    let query = db.selectFrom('quarantine_items').selectAll()
+    if (filter.state)
+      query = query.where('state', '=', filter.state)
+    rows = query.orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+  }
 
-  const detections = db.selectFrom('detections').select(['id', 'scan_id', 'signature', 'sha256', 'severity']).get() as Array<Record<string, unknown>>
   const detMap = new Map<number, Record<string, unknown>>()
-  for (const d of detections)
+  for (const d of rowsWhereIn('detections', 'id', rows.filter(q => q.detection_id).map(q => Number(q.detection_id))))
     detMap.set(Number(d.id), d)
+  const scanHost = new Map<number, number>()
+  const unhosted = rows.filter(q => !q.host_id && q.detection_id && detMap.has(Number(q.detection_id)))
+  for (const scan of rowsWhereIn('scans', 'id', unhosted.map(q => Number(detMap.get(Number(q.detection_id))!.scan_id))))
+    scanHost.set(Number(scan.id), Number(scan.host_id))
 
-  const rows = db.selectFrom('quarantine_items').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
   return rows.map((q) => {
     const det = q.detection_id ? detMap.get(Number(q.detection_id)) : undefined
     const hostId = q.host_id
@@ -480,13 +503,14 @@ export function queueQuarantineAction(input: QuarantineCommandInput): {
 } {
   if (!Array.isArray(input.ids) || input.ids.length === 0)
     throw new HttpError(422, 'Select at least one quarantine item.')
+  if (!input.ids.every(id => Number.isSafeInteger(id) && id > 0))
+    throw new HttpError(422, 'Quarantine items are named by their whole-number ids.')
   if (new Set(input.ids).size !== input.ids.length)
     throw new HttpError(422, 'Each quarantine item can be selected only once.')
   if (!input.confirmed || input.expectedCount !== input.ids.length)
     throw new HttpError(422, `Confirmation required: expectedCount must equal ${input.ids.length} and confirmed must be true.`)
 
-  const allItems = listQuarantineItems()
-  const byId = new Map(allItems.map(item => [item.id, item]))
+  const byId = new Map(listQuarantineItems({ ids: input.ids }).map(item => [item.id, item]))
   const selected = input.ids.map((id) => {
     const item = byId.get(id)
     if (!item)
