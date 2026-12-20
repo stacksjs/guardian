@@ -6,6 +6,7 @@ import { listAuditLogs } from '../../../app/Guardian/operator-api'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { getSettingsSnapshot } from '../../../app/Guardian/settings'
+import { formatDateTime, isoInstant } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -336,7 +337,7 @@ async function saveSettings(): Promise<void> {
           <tbody>
             @foreach(alertConfig.recentDeliveries.slice(0, 10) as del)
               <tr>
-                <td class="font-mono text-xs gd-muted">{{ del.timestamp }}</td>
+                <td class="text-xs whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(del.timestamp) }}" title="{{ isoInstant(del.timestamp) }}">{{ formatDateTime(del.timestamp) }}</time></td>
                 <td class="font-medium text-xs">{{ del.channelName }}</td>
                 <td class="font-mono text-xs">{{ del.eventKind }}</td>
                 <td><span class="gd-badge {{ del.status === 'delivered' ? 'gd-badge-ok' : (del.status === 'failed' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ del.status }}</span></td>
@@ -405,7 +406,7 @@ async function saveSettings(): Promise<void> {
         <tbody>
           @foreach(auditLogs as log)
             <tr>
-              <td class="font-mono text-xs gd-muted">{{ log.createdAt }}</td>
+              <td class="text-xs whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(log.createdAt) }}" title="{{ isoInstant(log.createdAt) }}">{{ formatDateTime(log.createdAt) }}</time></td>
               <td class="font-medium text-xs">{{ log.actor }}</td>
               <td class="font-mono text-xs">{{ log.action }}</td>
               <td class="font-mono text-xs">{{ log.targetType }}:{{ log.targetId }}</td>

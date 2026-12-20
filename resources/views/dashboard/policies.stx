@@ -35,6 +35,7 @@ const { canMutate } = await pageAccess()
 defineClientPayload({ canMutate, policyNames, assignmentTargets, defaultSurfaces })
 </script>
 <script client>
+import { formatBytes } from '../../functions/format'
 import { errorText, operatorApi } from '../../functions/operator-api'
 
 const name = state('')
@@ -58,17 +59,6 @@ const errorMsg = state('')
 function toggleSurface(surface: string, checked: boolean): void {
   const current = surfaces()
   surfaces.set(checked ? [...new Set([...current, surface])] : current.filter(s => s !== surface))
-}
-
-/** A size in bytes, for the simulator's results. */
-function formatBytes(bytes: number | null): string {
-  if (bytes === null || bytes === undefined)
-    return 'unknown size'
-  if (bytes >= 1024 * 1024)
-    return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`
-  if (bytes >= 1024)
-    return `${Math.round((bytes / 1024) * 10) / 10} KB`
-  return `${bytes} B`
 }
 
 /** What the policy does with a sample path. */

@@ -89,7 +89,7 @@ async function saveMalwareBazaar(): Promise<void> {
               <td class="font-mono text-xs">{{ feed.version || 'unversioned' }}</td>
               <td class="text-xs gd-muted">{{ feed.ageHours === null ? 'never' : `${feed.ageHours}h ago` }}</td>
               <td><span class="gd-badge {{ feed.enabled ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ feed.enabled ? 'Enabled' : 'Off' }}</span></td>
-              <td class="font-mono text-xs gd-muted">{{ feed.sha256 ? `${feed.sha256.slice(0, 16)}...` : 'host-compiled' }}</td>
+              <td class="font-mono text-xs gd-muted" title="{{ feed.sha256 || 'Compiled on each host' }}">{{ feed.sha256 ? `${feed.sha256.slice(0, 16)}...` : 'host-compiled' }}</td>
             </tr>
           @endforeach
         </tbody>

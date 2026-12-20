@@ -6,6 +6,7 @@ import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 import { severityBadgeClass } from '../../functions/severity'
+import { formatDateTime, isoInstant } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -218,9 +219,15 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                   {{ host.stale ? 'Stale' : (host.protection.realtime ? 'Real-time on' : 'Real-time off') }}
                 </span>
               </td>
-              <td class="text-xs gd-muted">{{ host.lastSeenAt || 'Never' }}</td>
-              <td class="text-xs whitespace-nowrap">
-                C:{{ host.findingsBySeverity.critical }} H:{{ host.findingsBySeverity.high }} M:{{ host.findingsBySeverity.medium }}
+              <td class="text-xs whitespace-nowrap gd-muted">
+                @if(host.lastSeenAt)
+                  <time datetime="{{ isoInstant(host.lastSeenAt) }}" title="{{ isoInstant(host.lastSeenAt) }}">{{ formatDateTime(host.lastSeenAt) }}</time>
+                @else
+                  Never
+                @endif
+              </td>
+              <td class="text-xs">
+                {{ host.findingsBySeverity.critical }} critical, {{ host.findingsBySeverity.high }} high, {{ host.findingsBySeverity.medium }} medium
               </td>
               <td>
                 <span class="gd-badge {{ host.status === 'healthy' ? 'gd-badge-ok' : (host.status === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn') }}">
@@ -314,7 +321,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                     <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : severityBadgeClass(f.severity) }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>
                   </div>
                   @if(f.resolvedAt)
-                    <p class="mt-1 gd-muted">No longer reported since {{ f.resolvedAt }}.</p>
+                    <p class="mt-1 gd-muted">No longer reported since <time datetime="{{ isoInstant(f.resolvedAt) }}" title="{{ isoInstant(f.resolvedAt) }}">{{ formatDateTime(f.resolvedAt) }}</time>.</p>
                   @elseif(f.remediation)
                     <p class="mt-1 gd-muted">{{ f.remediation }}</p>
                   @endif
@@ -351,7 +358,13 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                   <td class="font-mono text-xs">{{ cmd.kind }}</td>
                   <td><span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' || cmd.status === 'expired' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span></td>
                   <td class="text-xs gd-muted">{{ cmd.issuedBy || 'system' }}</td>
-                  <td class="font-mono text-xs gd-muted">{{ cmd.completedAt || cmd.createdAt || 'pending' }}</td>
+                  <td class="text-xs whitespace-nowrap gd-muted">
+                    @if(cmd.completedAt || cmd.createdAt)
+                      <time datetime="{{ isoInstant(cmd.completedAt || cmd.createdAt) }}" title="{{ isoInstant(cmd.completedAt || cmd.createdAt) }}">{{ formatDateTime(cmd.completedAt || cmd.createdAt) }}</time>
+                    @else
+                      pending
+                    @endif
+                  </td>
                 </tr>
               @endforeach
             </tbody>

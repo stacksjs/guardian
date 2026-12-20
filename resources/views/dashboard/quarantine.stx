@@ -4,6 +4,7 @@
 import { listQuarantineItems } from '../../../app/Guardian/operator-api'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
+import { formatBytes } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -212,7 +213,7 @@ async function confirmQuarantineAction(): Promise<void> {
               <td class="font-mono text-xs">{{ item.originalPath }}</td>
               <td class="font-medium text-xs">{{ item.signature || 'Unknown' }}</td>
               <td class="text-xs">{{ item.hostName }}</td>
-              <td class="text-xs gd-muted">{{ item.size }} B</td>
+              <td class="text-xs whitespace-nowrap gd-muted" title="{{ item.size }} bytes">{{ formatBytes(item.size) }}</td>
               <td><span class="gd-badge {{ item.state === 'held' ? 'gd-badge-warn' : (item.state === 'restored' ? 'gd-badge-ok' : 'gd-badge-neutral') }}">{{ item.state }}</span></td>
               <td class="space-x-2 whitespace-nowrap">
                 @if(item.state === 'held')

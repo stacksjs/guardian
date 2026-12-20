@@ -5,6 +5,7 @@ import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryFlag, queryText } from '../../../app/Guardian/page-query'
+import { formatDate } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -179,7 +180,7 @@ async function rollbackPatch(id: number): Promise<void> {
               <td class="font-mono text-xs">{{ cve.fixedVersion || 'none' }}</td>
               <td class="font-semibold text-xs">{{ cve.cvss === null ? 'n/a' : cve.cvss.toFixed(1) }}</td>
               <td class="text-xs">{{ cve.hostsAffected }}</td>
-              <td class="font-mono text-xs gd-muted">{{ cve.kevDueDate || 'n/a' }}</td>
+              <td class="text-xs whitespace-nowrap gd-muted">{{ formatDate(cve.kevDueDate, 'n/a') }}</td>
             </tr>
           @endforeach
         </tbody>

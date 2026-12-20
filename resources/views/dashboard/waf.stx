@@ -7,6 +7,7 @@ import { loadPageDataAsync } from '../../../app/Guardian/page-load'
 import { pageQuery, queryText } from '../../../app/Guardian/page-query'
 import { renderWafConsoleSections } from '../../../app/Guardian/waf-console-adapter'
 import { renderWafConfig } from '../../../app/Guardian/waf-enforcement'
+import { formatDateTime, isoInstant } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -337,7 +338,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
           <tbody>
             @foreach(recentEvents as ev)
               <tr class="border-t gd-border">
-                <td class="px-5 py-2 font-mono whitespace-nowrap gd-muted">{{ ev.occurredAt }}</td>
+                <td class="px-5 py-2 whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(ev.occurredAt) }}" title="{{ isoInstant(ev.occurredAt) }}">{{ formatDateTime(ev.occurredAt) }}</time></td>
                 <td class="px-3 py-2">{{ ev.site }}</td>
                 <td class="px-3 py-2 font-mono">{{ ev.ruleId ?? 'none' }}</td>
                 <td class="px-3 py-2">{{ ev.anomalyScore }}</td>

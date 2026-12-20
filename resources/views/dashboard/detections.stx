@@ -5,6 +5,7 @@ import { getDetectionDetail, listDetections } from '../../../app/Guardian/operat
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 import { severityBadgeClass } from '../../functions/severity'
+import { formatDateTime, isoInstant } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -30,6 +31,7 @@ defineClientPayload({ openedDetection, missingDetectionId })
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 import { severityBadgeClass } from '../../functions/severity'
+import { formatDateTime, isoInstant } from '../../functions/format'
 
 const filterSeverity = state('')
 const filterSource = state('')
@@ -214,7 +216,7 @@ function closeDetail(): void {
           <td class="text-xs" x-text="grp.source"></td>
           <td class="font-mono font-semibold text-xs" x-text="grp.count"></td>
           <td class="text-xs" x-text="(grp.hosts || []).join(', ')"></td>
-          <td class="text-xs gd-muted" x-text="grp.latestAt"></td>
+          <td class="text-xs whitespace-nowrap gd-muted"><time :datetime="isoInstant(grp.latestAt)" :title="isoInstant(grp.latestAt)" x-text="formatDateTime(grp.latestAt)"></time></td>
         </tr>
       </tbody>
     </table>
@@ -247,9 +249,9 @@ function closeDetail(): void {
           <td><span class="gd-badge" :class="severityBadgeClass(det.severity)" x-text="det.severity"></span></td>
           <td class="text-xs" x-text="det.source"></td>
           <td class="text-xs" x-text="det.hostName"></td>
-          <td class="max-w-xs font-mono text-xs truncate" x-text="det.path"></td>
+          <td class="max-w-xs font-mono text-xs truncate" :title="det.path" x-text="det.path"></td>
           <td><span class="gd-badge gd-badge-neutral" x-text="det.action"></span></td>
-          <td class="text-xs gd-muted" x-text="det.createdAt"></td>
+          <td class="text-xs whitespace-nowrap gd-muted"><time :datetime="isoInstant(det.createdAt)" :title="isoInstant(det.createdAt)" x-text="formatDateTime(det.createdAt)"></time></td>
         </tr>
       </tbody>
     </table>
@@ -292,9 +294,9 @@ function closeDetail(): void {
               <td><span class="gd-badge {{ severityBadgeClass(det.severity) }}">{{ det.severity }}</span></td>
               <td class="text-xs">{{ det.source }}</td>
               <td><a href="/dashboard/hosts?host={{ det.hostId }}#host-detail" class="text-xs gd-link">{{ det.hostName }}</a></td>
-              <td class="max-w-xs font-mono text-xs truncate">{{ det.path }}</td>
+              <td class="max-w-xs font-mono text-xs truncate" title="{{ det.path }}">{{ det.path }}</td>
               <td><span class="gd-badge gd-badge-neutral">{{ det.action }}</span></td>
-              <td class="text-xs gd-muted">{{ det.createdAt }}</td>
+              <td class="text-xs whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(det.createdAt) }}" title="{{ isoInstant(det.createdAt) }}">{{ formatDateTime(det.createdAt) }}</time></td>
             </tr>
           @endforeach
         </tbody>
