@@ -138,10 +138,10 @@ export interface SystemExtensionLayout {
   infoPlist: string
   database: string
   profile: string
-  activationTool: string
+  activationLibrary: string
 }
 
-/** Where the Endpoint Security extension and its activation tool go inside Guardian.app (P11.09). */
+/** Where the Endpoint Security extension and its activation library go inside Guardian.app (P11.09). */
 export function systemExtensionLayout(appDir: string): SystemExtensionLayout {
   const p = path.posix
   const bundle = p.join(appDir, 'Contents', 'Library', 'SystemExtensions', `${ES_EXTENSION_BUNDLE_ID}.systemextension`)
@@ -153,7 +153,7 @@ export function systemExtensionLayout(appDir: string): SystemExtensionLayout {
     infoPlist: p.join(contents, 'Info.plist'),
     database: p.join(contents, 'Resources', 'guardian.zavdb'),
     profile: p.join(contents, 'embedded.provisionprofile'),
-    activationTool: p.join(appDir, 'Contents', 'MacOS', 'guardian-sysext'),
+    activationLibrary: p.join(appDir, 'Contents', 'Frameworks', 'libguardian-sysext.dylib'),
   }
 }
 
@@ -184,9 +184,10 @@ export function plistXml(values: Record<string, string | boolean>): string {
 }
 
 /**
- * Entitlements for the extension, and the extra ones the app (and guardian-sysext, which submits
- * the request) need to install it. Both are restricted: they only load with a provisioning profile
- * that grants them, so a build without the profiles must leave them out.
+ * Entitlements for the extension, and the extra ones the app's main executable (which submits
+ * the request through libguardian-sysext) needs to install it. Both are restricted: they only
+ * load with a provisioning profile that grants them, so a build without the profiles must leave
+ * them out.
  */
 export function endpointSecurityEntitlements(teamId: string): { extension: Record<string, string | boolean>, installer: Record<string, string | boolean> } {
   return {
@@ -208,22 +209,22 @@ export interface CodesignPlanOptions {
   identity: string
   appEntitlements: string
   extension?: { bundle: string, entitlements: string }
-  activationTool?: string
+  activationLibrary?: string
 }
 
 /**
  * Ordered codesign invocations. `--deep` signs every nested item with the app's entitlements, so
- * the extension (and the activation tool) are re-signed with their own afterwards, and the app is
- * sealed again without `--deep` so its signature covers their final signatures.
+ * the extension is re-signed with its own and the activation library with none afterwards, and
+ * the app is sealed again without `--deep` so its signature covers their final signatures.
  */
 export function codesignPlan(options: CodesignPlanOptions): string[][] {
   const base = ['codesign', '--force', '--options', 'runtime', '--timestamp']
   const plan = [[...base, '--deep', '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir]]
   if (options.extension)
     plan.push([...base, '--entitlements', options.extension.entitlements, '--sign', options.identity, options.extension.bundle])
-  if (options.activationTool)
-    plan.push([...base, '--entitlements', options.appEntitlements, '--sign', options.identity, options.activationTool])
-  if (options.extension || options.activationTool)
+  if (options.activationLibrary)
+    plan.push([...base, '--sign', options.identity, options.activationLibrary])
+  if (options.extension || options.activationLibrary)
     plan.push([...base, '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir])
   return plan
 }

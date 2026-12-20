@@ -1,12 +1,18 @@
-// guardian-sysext: submits OSSystemExtensionRequest activation or deactivation for Guardian's
+// libguardian-sysext: submits OSSystemExtensionRequest activation or deactivation for Guardian's
 // Endpoint Security extension and prints the outcome as one JSON object (P11.09).
 //
-//   guardian-sysext activate|deactivate BUNDLE_ID [TIMEOUT_SECONDS]
+// It is built as Guardian.app/Contents/Frameworks/libguardian-sysext.dylib and called through
+// bun:ffi by `Guardian sysext activate|deactivate BUNDLE_ID [TIMEOUT_SECONDS]`, so the request
+// comes from the app's main executable. That matters twice over: the SystemExtensions framework
+// looks for the extension in the requesting process's main bundle, and AMFI only honours the
+// restricted com.apple.developer.system-extension.install entitlement on a bundle's main
+// executable, which is the only code an embedded provisioning profile can cover. A separate tool
+// in Contents/MacOS is killed at launch with "No matching profile found".
 //
-// It lives in Guardian.app/Contents/MacOS, so its main bundle is the app that contains the
-// extension, which is what the SystemExtensions framework requires. The agent runs it and shows
-// the result. Exit codes: 0 activated, deactivated or awaiting the user's approval, 1 failed,
-// 2 usage, 3 timed out. A request awaiting approval stays pending in sysextd after this exits.
+// guardian_sysext_run never returns: it parks the main thread in dispatch_main and exits the
+// process with 0 activated, deactivated or awaiting the user's approval, 1 failed, 2 usage,
+// 3 timed out. A request awaiting approval stays pending in sysextd after the process exits.
+// Building with -DGUARDIAN_SYSEXT_TOOL adds a main() for tests that run it unsigned.
 #import <Foundation/Foundation.h>
 #import <SystemExtensions/SystemExtensions.h>
 
@@ -49,15 +55,17 @@ static void emit(NSDictionary *object, int code) {
 }
 @end
 
-int main(int argc, const char *argv[]) {
+__attribute__((visibility("default")))
+int guardian_sysext_run(const char *action, const char *bundleId, double timeout) {
   @autoreleasepool {
-    if (argc < 3 || (strcmp(argv[1], "activate") != 0 && strcmp(argv[1], "deactivate") != 0)) {
-      fprintf(stderr, "usage: guardian-sysext activate|deactivate BUNDLE_ID [TIMEOUT_SECONDS]\n");
-      return 2;
+    if (action == NULL || bundleId == NULL || (strcmp(action, "activate") != 0 && strcmp(action, "deactivate") != 0)) {
+      fprintf(stderr, "usage: Guardian sysext activate|deactivate BUNDLE_ID [TIMEOUT_SECONDS]\n");
+      exit(2);
     }
-    BOOL activate = strcmp(argv[1], "activate") == 0;
-    NSString *identifier = [NSString stringWithUTF8String:argv[2]];
-    double timeout = argc > 3 ? atof(argv[3]) : 30;
+    BOOL activate = strcmp(action, "activate") == 0;
+    NSString *identifier = [NSString stringWithUTF8String:bundleId];
+    if (!(timeout > 0))
+      timeout = 30;
     dispatch_queue_t queue = dispatch_get_main_queue();
     OSSystemExtensionRequest *request = activate
       ? [OSSystemExtensionRequest activationRequestForExtension:identifier queue:queue]
@@ -71,3 +79,9 @@ int main(int argc, const char *argv[]) {
     dispatch_main();
   }
 }
+
+#ifdef GUARDIAN_SYSEXT_TOOL
+int main(int argc, const char *argv[]) {
+  return guardian_sysext_run(argc > 1 ? argv[1] : NULL, argc > 2 ? argv[2] : NULL, argc > 3 ? atof(argv[3]) : 30);
+}
+#endif

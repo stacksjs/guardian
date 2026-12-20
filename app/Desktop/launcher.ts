@@ -16,6 +16,7 @@ import process from 'node:process'
 import { DesktopAgentService } from './agent-service'
 import { type DesktopPlatform, bundleLayout, dataDir, runtimeSupports, windowArgs } from './bundle'
 import { createLoopbackGuard } from './loopback-guard'
+import { SYSEXT_COMMAND, runSysextCommand } from './system-extension'
 
 const APP_NAME = 'Guardian'
 const STARTUP_TIMEOUT_MS = 15_000
@@ -122,6 +123,11 @@ async function runBundledAgent(): Promise<void> {
 }
 
 if (import.meta.main) {
+  // `Guardian sysext activate|deactivate BUNDLE_ID`: the extension request has to come from the
+  // app's main executable, the only code its provisioning profile covers (P11.09).
+  if (process.argv[2] === SYSEXT_COMMAND)
+    await runSysextCommand(process.argv.slice(3))
+
   if (process.argv[2] === 'agent') {
     await runBundledAgent()
     await new Promise(() => {})

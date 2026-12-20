@@ -292,8 +292,14 @@ export function isExtensionBundled(execPath: string = process.execPath): boolean
 
 // Activation ---------------------------------------------------------------------------------------
 
-/** The activation tool built from `app/Desktop/native/guardian-sysext.m` into Contents/MacOS. */
-export const SYSEXT_TOOL = 'guardian-sysext'
+/**
+ * The activation code, built from `app/Desktop/native/guardian-sysext.m` into
+ * Contents/Frameworks. The app's main executable loads it (`Guardian sysext ...`): AMFI only
+ * honours the restricted system-extension.install entitlement on a bundle's main executable.
+ */
+export const SYSEXT_LIBRARY = 'libguardian-sysext.dylib'
+/** The subcommand of the main executable that submits the request. */
+export const SYSEXT_COMMAND = 'sysext'
 
 export type ActivationOutcome =
   | { status: 'activated' }
@@ -333,7 +339,7 @@ export function parseActivationOutput(stdout: string, exitCode: number | null, a
     parsed = JSON.parse(line)
   }
   catch {
-    return { status: 'failed', code: -1, reason: 'tool-error', message: line || `${SYSEXT_TOOL} exited with ${exitCode}` }
+    return { status: 'failed', code: -1, reason: 'tool-error', message: line || `${SYSEXT_COMMAND} exited with ${exitCode}` }
   }
   switch (parsed.status) {
     case 'completed': return { status: action === 'activate' ? 'activated' : 'deactivated' }
@@ -349,9 +355,29 @@ export function parseActivationOutput(stdout: string, exitCode: number | null, a
   }
 }
 
-/** Where the activation tool sits for an app whose main executable is `execPath`. */
-export function sysextToolPath(execPath: string = process.execPath): string {
-  return path.posix.join(path.posix.dirname(execPath), SYSEXT_TOOL)
+/** Where the activation library sits for an app whose main executable is `execPath`. */
+export function sysextLibraryPath(execPath: string = process.execPath): string {
+  return path.posix.join(path.posix.dirname(path.posix.dirname(execPath)), 'Frameworks', SYSEXT_LIBRARY)
+}
+
+/**
+ * The body of `Guardian sysext activate|deactivate BUNDLE_ID [TIMEOUT_SECONDS]`: load the library
+ * and hand it the main thread. It prints one JSON line and exits the process; it never returns.
+ */
+export async function runSysextCommand(args: string[], libraryPath: string = process.env.GUARDIAN_SYSEXT_LIB || sysextLibraryPath()): Promise<never> {
+  if (!fs.existsSync(libraryPath)) {
+    console.log(JSON.stringify({ status: 'failed', code: 4, message: 'This build does not include the Endpoint Security extension.' }))
+    process.exit(1)
+  }
+  const { dlopen, FFIType } = await import('bun:ffi')
+  const lib = dlopen(libraryPath, {
+    guardian_sysext_run: { args: [FFIType.ptr, FFIType.ptr, FFIType.f64], returns: FFIType.i32 },
+  })
+  const cstr = (value: string) => Buffer.from(`${value}\0`, 'utf8')
+  const [action = '', bundleId = ES_EXTENSION_ID, timeout = '30'] = args
+  lib.symbols.guardian_sysext_run(cstr(action), cstr(bundleId), Number(timeout) || 30)
+  // Unreachable: the library exits the process from its dispatch_main loop.
+  process.exit(1)
 }
 
 /**
@@ -359,21 +385,25 @@ export function sysextToolPath(execPath: string = process.execPath): string {
  * `awaiting-approval`: the user then approves it in System Settings, and the request completes
  * in sysextd without the app. The request must come from the app installed in /Applications,
  * signed with `com.apple.developer.system-extension.install`; anything else fails with an
- * OSSystemExtensionErrorDomain code, returned rather than thrown.
+ * OSSystemExtensionErrorDomain code, returned rather than thrown. `command` is the argv prefix
+ * that runs the subcommand: the app's own executable by default.
  */
 export async function requestActivation(options: {
   action?: 'activate' | 'deactivate'
   bundleId?: string
   timeoutSeconds?: number
-  toolPath?: string
+  command?: string[]
+  libraryPath?: string
 } = {}): Promise<ActivationOutcome> {
   if (process.platform !== 'darwin')
     return { status: 'unsupported' }
   const action = options.action ?? 'activate'
-  const tool = options.toolPath ?? sysextToolPath()
-  if (!fs.existsSync(tool))
+  const libraryPath = options.libraryPath ?? sysextLibraryPath()
+  if (!fs.existsSync(libraryPath))
     return { status: 'failed', code: 4, reason: 'extension-not-found', message: 'This build does not include the Endpoint Security extension.' }
-  const proc = Bun.spawn([tool, action, options.bundleId ?? ES_EXTENSION_ID, String(options.timeoutSeconds ?? 30)], {
+  const command = options.command ?? [process.execPath, SYSEXT_COMMAND]
+  const proc = Bun.spawn([...command, action, options.bundleId ?? ES_EXTENSION_ID, String(options.timeoutSeconds ?? 30)], {
+    env: { ...process.env, GUARDIAN_SYSEXT_LIB: libraryPath },
     stdout: 'pipe',
     stderr: 'pipe',
   })

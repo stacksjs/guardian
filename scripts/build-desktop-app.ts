@@ -79,10 +79,11 @@ fs.copyFileSync(
   path.join(resourcesDir, 'PrivacyInfo.xcprivacy'),
 )
 
-// Endpoint Security system extension and its activation tool (P11.09).
+// Endpoint Security system extension and its activation library (P11.09).
 const esLayout = systemExtensionLayout(appDir)
 fs.rmSync(esLayout.bundle, { recursive: true, force: true })
-fs.rmSync(esLayout.activationTool, { force: true })
+fs.rmSync(esLayout.activationLibrary, { force: true })
+fs.rmSync(path.join(contentsDir, 'MacOS', 'guardian-sysext'), { force: true })
 fs.rmSync(path.join(contentsDir, 'embedded.provisionprofile'), { force: true })
 const entitlementsDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'entitlements')
 let appEntitlements = path.join(root, 'app', 'Desktop', 'Entitlements.plist')
@@ -109,14 +110,16 @@ if (esHelper) {
     fs.copyFileSync(esDatabase, esLayout.database)
   }
 
+  fs.mkdirSync(path.dirname(esLayout.activationLibrary), { recursive: true })
   const tool = Bun.spawnSync([
-    'clang', '-fobjc-arc', '-O2', '-mmacosx-version-min=13.0',
+    'clang', '-fobjc-arc', '-O2', '-mmacosx-version-min=13.0', '-dynamiclib',
+    '-install_name', '@rpath/libguardian-sysext.dylib',
     '-framework', 'Foundation', '-framework', 'SystemExtensions',
-    '-o', esLayout.activationTool,
+    '-o', esLayout.activationLibrary,
     path.join(root, 'app', 'Desktop', 'native', 'guardian-sysext.m'),
   ], { stdout: 'inherit', stderr: 'inherit' })
   if (tool.exitCode !== 0) {
-    console.error('Failed to build guardian-sysext.')
+    console.error('Failed to build libguardian-sysext.')
     process.exit(tool.exitCode ?? 1)
   }
 
@@ -149,7 +152,7 @@ if (identity && process.platform === 'darwin') {
     identity,
     appEntitlements,
     extension: extensionEntitlements ? { bundle: esLayout.bundle, entitlements: extensionEntitlements } : undefined,
-    activationTool: esHelper ? esLayout.activationTool : undefined,
+    activationLibrary: esHelper ? esLayout.activationLibrary : undefined,
   })
   for (const argv of plan) {
     const sign = Bun.spawnSync(argv, { stdout: 'inherit', stderr: 'inherit' })

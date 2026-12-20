@@ -192,18 +192,19 @@ describe('extension activation (P11.09)', () => {
     expect(parseActivationOutput('', 139)).toMatchObject({ status: 'failed', reason: 'tool-error' })
   })
 
-  it('fails cleanly when this build has no activation tool', async () => {
-    const outcome = await requestActivation({ toolPath: path.join(tmpDir(), 'missing') })
+  it('fails cleanly when this build has no activation library', async () => {
+    const outcome = await requestActivation({ libraryPath: path.join(tmpDir(), 'missing') })
     expect(outcome.status).toBe(process.platform === 'darwin' ? 'failed' : 'unsupported')
   })
 
   const clang = process.platform === 'darwin' ? Bun.which('clang') : null
-  it.skipIf(!clang)('submits a real request that sysextd refuses for an unsigned tool', async () => {
-    const out = path.join(tmpDir(), 'guardian-sysext')
-    const build = Bun.spawnSync([clang!, '-fobjc-arc', '-mmacosx-version-min=13.0', '-framework', 'Foundation', '-framework', 'SystemExtensions', '-o', out, path.join(import.meta.dir, '../../app/Desktop/native/guardian-sysext.m')], { stderr: 'pipe' })
+  it.skipIf(!clang)('submits a real request through the launcher that sysextd refuses unsigned', async () => {
+    const out = path.join(tmpDir(), 'libguardian-sysext.dylib')
+    const build = Bun.spawnSync([clang!, '-fobjc-arc', '-mmacosx-version-min=13.0', '-dynamiclib', '-framework', 'Foundation', '-framework', 'SystemExtensions', '-o', out, path.join(import.meta.dir, '../../app/Desktop/native/guardian-sysext.m')], { stderr: 'pipe' })
     expect(build.exitCode).toBe(0)
-    const outcome = await requestActivation({ toolPath: out, timeoutSeconds: 15 })
-    // Not signed with com.apple.developer.system-extension.install and not inside an app bundle.
+    const launcher = path.join(import.meta.dir, '../../app/Desktop/launcher.ts')
+    const outcome = await requestActivation({ libraryPath: out, command: [process.execPath, launcher, 'sysext'], timeoutSeconds: 15 })
+    // bun is neither signed with com.apple.developer.system-extension.install nor inside an app bundle.
     expect(outcome.status).toBe('failed')
     if (outcome.status === 'failed')
       expect(outcome.code).toBeGreaterThan(0)
@@ -215,7 +216,7 @@ describe('extension bundling and signing (P11.09)', () => {
     const { codesignPlan, endpointSecurityEntitlements, plistXml, systemExtensionInfoPlist, systemExtensionLayout } = await import('../../app/Desktop/bundle')
     const layout = systemExtensionLayout('/build/Guardian.app')
     expect(layout.executable).toBe(`/build/Guardian.app/Contents/Library/SystemExtensions/${ES_EXTENSION_ID}.systemextension/Contents/MacOS/zav-es-helper`)
-    expect(layout.activationTool).toBe('/build/Guardian.app/Contents/MacOS/guardian-sysext')
+    expect(layout.activationLibrary).toBe('/build/Guardian.app/Contents/Frameworks/libguardian-sysext.dylib')
 
     const info = systemExtensionInfoPlist('1.2.3')
     expect(info).toMatchObject({ CFBundleIdentifier: ES_EXTENSION_ID, CFBundlePackageType: 'SYSX', CFBundleVersion: '1.2.3' })
@@ -230,9 +231,10 @@ describe('extension bundling and signing (P11.09)', () => {
       identity: 'ID',
       appEntitlements: '/app.plist',
       extension: { bundle: layout.bundle, entitlements: '/es.plist' },
-      activationTool: layout.activationTool,
+      activationLibrary: layout.activationLibrary,
     })
-    expect(plan.map(argv => argv.at(-1))).toEqual(['/A.app', layout.bundle, layout.activationTool, '/A.app'])
+    expect(plan.map(argv => argv.at(-1))).toEqual(['/A.app', layout.bundle, layout.activationLibrary, '/A.app'])
+    expect(plan[2]).not.toContain('--entitlements')
     expect(plan[0]).toContain('--deep')
     expect(plan[1]).toContain('/es.plist')
     expect(plan[3]).not.toContain('--deep')

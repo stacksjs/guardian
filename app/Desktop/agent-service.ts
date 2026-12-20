@@ -86,8 +86,10 @@ export interface EndpointSecurityOptions {
   listExtensions?: () => string
   /** Whether this build carries the extension; probed from the app bundle when omitted. */
   bundled?: boolean
-  /** Activation tool path; Contents/MacOS/guardian-sysext when omitted. */
-  toolPath?: string
+  /** Activation library; Contents/Frameworks/libguardian-sysext.dylib when omitted. */
+  libraryPath?: string
+  /** Argv prefix that runs the activation subcommand; `<app executable> sysext` when omitted. */
+  activationCommand?: string[]
   pollMs?: number
   /** Poll the helper's log even off macOS (tests). */
   forcePolling?: boolean
@@ -307,7 +309,7 @@ export class DesktopAgentService {
 
   /** Submit the activation request; macOS then asks the user to approve the extension. */
   async activateEndpointSecurity(): Promise<{ outcome: ActivationOutcome, endpointSecurity: ReturnType<DesktopAgentService['getEndpointSecurity']> }> {
-    const outcome = await requestActivation({ toolPath: this.esOptions.toolPath })
+    const outcome = await requestActivation({ libraryPath: this.esOptions.libraryPath, command: this.esOptions.activationCommand })
     this.esExtensionCache = null
     return { outcome, endpointSecurity: this.getEndpointSecurity() }
   }
