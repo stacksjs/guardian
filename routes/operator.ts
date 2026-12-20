@@ -29,7 +29,7 @@ import { listQuarantineItems, queueQuarantineAction } from '../app/Guardian/oper
 import { getWafOverview } from '../app/Guardian/operator/waf'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
 import { buildPostgresMonthlyPartitionSql, getRetentionPolicy, openAuditArchive, pruneExpiredTelemetry, writeAuditLogsArchive } from '../app/Guardian/retention'
-import { idParam } from '../app/Guardian/route-params'
+import { idParam, textField } from '../app/Guardian/route-params'
 import { searchFleet } from '../app/Guardian/search'
 import { applySecurityHeaders, computeAuditLogIntegrity } from '../app/Guardian/security-headers'
 import { getSettingsSnapshot, updateSettings } from '../app/Guardian/settings'
@@ -178,7 +178,6 @@ route.post('/quarantine/restore', async (request: any) => {
     confirmed?: boolean
     expectedCount?: number
     overrideSignature?: boolean
-    reason?: string
   }
   return response.json(queueQuarantineAction({
     action: 'restore',
@@ -186,7 +185,7 @@ route.post('/quarantine/restore', async (request: any) => {
     confirmed: body.confirmed === true,
     expectedCount: Number(body.expectedCount ?? -1),
     overrideSignature: body.overrideSignature === true,
-    reason: body.reason,
+    reason: textField(body, 'reason'),
     actor: await resolveActor(request),
   }))
 }).parseBody(false).middleware('auth').middleware('operator')
@@ -196,14 +195,13 @@ route.post('/quarantine/delete', async (request: any) => {
     ids?: number[]
     confirmed?: boolean
     expectedCount?: number
-    reason?: string
   }
   return response.json(queueQuarantineAction({
     action: 'delete',
     ids: Array.isArray(body.ids) ? body.ids.map(Number) : [],
     confirmed: body.confirmed === true,
     expectedCount: Number(body.expectedCount ?? -1),
-    reason: body.reason,
+    reason: textField(body, 'reason'),
     actor: await resolveActor(request),
   }))
 }).parseBody(false).middleware('auth').middleware('operator')
@@ -234,14 +232,13 @@ route.post('/hosts/{id}/commands', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as {
     kind?: 'scan_now' | 'feed_update' | 'policy_sync'
     payload?: Record<string, unknown>
-    reason?: string
   }
   const command = queueRemoteHostCommand(
     idParam(request, 'Host'),
     {
       kind: body.kind as 'scan_now' | 'feed_update' | 'policy_sync',
       payload: body.payload,
-      reason: body.reason,
+      reason: textField(body, 'reason'),
     },
     await resolveActor(request),
   )
@@ -249,15 +246,15 @@ route.post('/hosts/{id}/commands', async (request: any) => {
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.delete('/hosts/{id}', async (request: any) => {
-  const body = await readJsonBody(request, SMALL).catch(() => ({})) as { reason?: string }
-  return response.json(removeHost(idParam(request, 'Host'), await resolveActor(request), body.reason))
+  const body = await readJsonBody(request, SMALL).catch(() => ({})) as Record<string, unknown>
+  return response.json(removeHost(idParam(request, 'Host'), await resolveActor(request), textField(body, 'reason')))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/findings/{id}/suppress', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as { reason?: string, expiresAt?: string | null }
+  const body = await readJsonBody(request, SMALL) as Record<string, unknown>
   return response.json(suppressFinding(
     idParam(request, 'Finding'),
-    { reason: String(body.reason ?? ''), expiresAt: body.expiresAt ?? null },
+    { reason: textField(body, 'reason') ?? '', expiresAt: textField(body, 'expiresAt') ?? null },
     await resolveActor(request),
   ))
 }).parseBody(false).middleware('auth').middleware('operator')
@@ -349,20 +346,20 @@ route.patch('/waf/sites/{site}/checklist', async (request: any) => {
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/waf/sites/{site}/graduate', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as { reason?: string }
+  const body = await readJsonBody(request, SMALL) as Record<string, unknown>
   return response.json(graduateSiteToBlocking(
     String(request.params.site),
     await resolveActor(request),
-    String(body.reason ?? ''),
+    textField(body, 'reason') ?? '',
   ))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/waf/sites/{site}/rollback', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as { reason?: string }
+  const body = await readJsonBody(request, SMALL) as Record<string, unknown>
   return response.json(rollbackSiteToDetection(
     String(request.params.site),
     await resolveActor(request),
-    String(body.reason ?? ''),
+    textField(body, 'reason') ?? '',
   ))
 }).parseBody(false).middleware('auth').middleware('operator')
 

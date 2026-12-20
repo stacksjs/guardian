@@ -325,6 +325,12 @@ describe.skipIf(onPostgres)('operator dashboard API routes (P10.06-P10.14)', () 
       body: { reason: 'x'.repeat(1001) },
     })
     expect(tooLong.status).toBe(422)
+    // A reason that is not text is refused too, rather than stored as "[object Object]".
+    const notText = await http.post(`/api/operator/findings/${findingId}/suppress`, {
+      actingAs: operator,
+      body: { reason: { text: 'Temporary bastion migration' } },
+    })
+    expect(notText.status).toBe(422)
     const sup = await http.post(`/api/operator/findings/${findingId}/suppress`, {
       actingAs: operator,
       body: { reason: 'Temporary bastion migration', expiresAt: '2099-01-01T00:00:00Z' },

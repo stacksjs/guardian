@@ -11,3 +11,17 @@ export function idParam(request: { params?: Record<string, unknown> }, what: str
     throw new HttpError(404, `${what} not found`)
   return Number(value)
 }
+
+/**
+ * An optional text field of a request body: the text, or undefined when it is absent or null.
+ * Any other type is a 422 naming the field, rather than String() turning an object into
+ * "[object Object]" or a missing check failing on `.trim()` as a 500.
+ */
+export function textField(body: Record<string, unknown>, field: string): string | undefined {
+  const value = body[field]
+  if (value === undefined || value === null)
+    return undefined
+  if (typeof value !== 'string')
+    throw new HttpError(422, `${field} must be text.`)
+  return value
+}
