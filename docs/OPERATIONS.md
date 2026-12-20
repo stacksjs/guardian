@@ -24,7 +24,9 @@ Guardian separates operator mutations from read-only analyst and auditor visibil
 
 Each host credential has its own request budget on every host route (heartbeat, command poll,
 policy, ingest and feeds), so a fleet behind one address is never limited as a whole; a coarse
-per-address flood guard sits in front of them.
+per-address flood guard sits in front of them. Each signed-in account may make 600 requests a
+minute to `/api/operator`, counted per account, so operators sharing an office address do not
+spend each other's budget; past it the API answers `429` with `Retry-After`.
 
 Provision an operator or read-only analyst using the CLI:
 
