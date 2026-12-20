@@ -1,16 +1,30 @@
 /**
- * Operational telemetry for Guardian: `/api/health` readiness probe and Prometheus
- * text-format `/api/operator/metrics` exposition (#53).
+ * Operational telemetry for Guardian (#53):
+ * - `GET /api/health`: a public readiness probe. It pings the database and
+ *   reports only `ok` or `unhealthy`, so a load balancer or anyone on the
+ *   internet can call it at any rate without reaching other systems or
+ *   learning anything about the fleet.
+ * - `GET /api/operator/health`: the detailed report for signed-in viewers,
+ *   with host counts, feed key state and the WAF controller probe.
+ * - `GET /api/operator/metrics`: Prometheus text exposition.
  */
 import { getOverviewData } from './operator-api'
-import { parseUtcMs } from './risk-score'
+import { isHostStale, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
+import { createFederatedWafClient } from './waf-federation'
 
 export interface HealthCheckOptions {
   nowMs?: number
   dbProbe?: () => number | Promise<number>
   fetchImpl?: typeof fetch
   wafTimeoutMs?: number
+  /** How long a controller probe result is reused. Defaults to 30 seconds. */
+  wafProbeCacheMs?: number
+}
+
+export interface GuardianReadiness {
+  status: 'ok' | 'unhealthy'
+  timestamp: string
 }
 
 export interface GuardianHealthReport {
@@ -47,6 +61,76 @@ function defaultDbProbe(): number {
   return Math.round((performance.now() - start) * 100) / 100
 }
 
+/** Public readiness: the database answers or it does not. Nothing else is touched or reported. */
+export async function checkGuardianReadiness(options: Pick<HealthCheckOptions, 'nowMs' | 'dbProbe'> = {}): Promise<{
+  httpStatus: 200 | 503
+  report: GuardianReadiness
+}> {
+  const timestamp = new Date(options.nowMs ?? Date.now()).toISOString()
+  try {
+    await (options.dbProbe ?? defaultDbProbe)()
+    return { httpStatus: 200, report: { status: 'ok', timestamp } }
+  }
+  catch {
+    return { httpStatus: 503, report: { status: 'unhealthy', timestamp } }
+  }
+}
+
+type WafCheck = GuardianHealthReport['checks']['wafController']
+
+const wafProbeCache = new Map<string, { atMs: number, result: WafCheck }>()
+
+async function probeWafController(wafUrl: string, options: HealthCheckOptions, nowMs: number): Promise<WafCheck> {
+  const cacheMs = options.wafProbeCacheMs ?? 30_000
+  const cached = wafProbeCache.get(wafUrl)
+  if (cached && cacheMs > 0 && nowMs - cached.atMs < cacheMs)
+    return cached.result
+
+  let result: WafCheck
+  try {
+    // The generated client owns the contract's path (/api/v1/health) and
+    // the pinned transport; a hand-built URL here had drifted from both.
+    const client = createFederatedWafClient({ baseUrl: wafUrl, fetchImpl: options.fetchImpl, timeoutMs: options.wafTimeoutMs ?? 2_000 })
+    if (!client)
+      return { configured: false, reachable: null, status: 'unconfigured' }
+    await client.health()
+    result = { configured: true, reachable: true, status: 'ok', httpStatus: 200 }
+  }
+  catch (err) {
+    const httpStatus = typeof (err as { status?: unknown }).status === 'number' ? (err as { status: number }).status : undefined
+    result = {
+      configured: true,
+      reachable: false,
+      status: 'unreachable',
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      error: err instanceof Error ? err.message : 'Controller probe failed',
+    }
+  }
+  wafProbeCache.set(wafUrl, { atMs: nowMs, result })
+  return result
+}
+
+/** Fleet counts the report needs, read column by column rather than through the full overview. */
+function fleetHealthCounts(nowMs: number): { totalHosts: number, staleHosts: number, staleThresholdMinutes: number, feedRecordsEnabled: boolean } {
+  const staleThresholdMinutes = getSetting('stale_host_minutes')
+  const hosts = db.selectFrom('hosts').select(['enrolment_state', 'last_seen_at']).get() as Array<{ enrolment_state?: string, last_seen_at?: string | null }>
+  let staleHosts = 0
+  for (const h of hosts) {
+    if (String(h.enrolment_state ?? 'active') === 'revoked')
+      continue
+    if (isHostStale(h.last_seen_at ? String(h.last_seen_at) : null, staleThresholdMinutes, nowMs).stale)
+      staleHosts++
+  }
+  const feeds = db.selectFrom('signature_feeds').select(['enabled']).get() as Array<{ enabled?: boolean | number }>
+  return {
+    totalHosts: hosts.length,
+    staleHosts,
+    staleThresholdMinutes,
+    feedRecordsEnabled: feeds.some(f => f.enabled === true || f.enabled === 1),
+  }
+}
+
+/** Detailed health for signed-in viewers. */
 export async function checkGuardianHealth(options: HealthCheckOptions = {}): Promise<{
   httpStatus: 200 | 503
   report: GuardianHealthReport
@@ -74,11 +158,11 @@ export async function checkGuardianHealth(options: HealthCheckOptions = {}): Pro
 
   if (dbOk) {
     try {
-      const overview = getOverviewData(nowMs)
-      totalHosts = overview.totalHosts
-      staleHosts = overview.hostStates.stale
-      hasFeedRecords = overview.feedAges.some(f => f.enabled)
-      staleThresholdMinutes = getSetting('stale_host_minutes')
+      const counts = fleetHealthCounts(nowMs)
+      totalHosts = counts.totalHosts
+      staleHosts = counts.staleHosts
+      staleThresholdMinutes = counts.staleThresholdMinutes
+      hasFeedRecords = counts.feedRecordsEnabled
       wafUrl = getSetting('waf_controller_url').trim()
     }
     catch (err) {
@@ -89,38 +173,9 @@ export async function checkGuardianHealth(options: HealthCheckOptions = {}): Pro
 
   const feedConfigured = envFeedKey.length > 0 || hasFeedRecords
 
-  let wafCheck: GuardianHealthReport['checks']['wafController'] = {
-    configured: false,
-    reachable: null,
-    status: 'unconfigured',
-  }
-
-  if (dbOk && wafUrl.length > 0) {
-    const fetchFn = options.fetchImpl ?? fetch
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), options.wafTimeoutMs ?? 2_000)
-    try {
-      const target = `${wafUrl.replace(/\/+$/, '')}/v1/fleet/health`
-      const res = await fetchFn(target, { method: 'GET', signal: controller.signal })
-      wafCheck = {
-        configured: true,
-        reachable: res.ok,
-        status: res.ok ? 'ok' : 'unreachable',
-        httpStatus: res.status,
-      }
-    }
-    catch (err) {
-      wafCheck = {
-        configured: true,
-        reachable: false,
-        status: 'unreachable',
-        error: err instanceof Error ? err.message : 'Controller probe failed',
-      }
-    }
-    finally {
-      clearTimeout(timer)
-    }
-  }
+  const wafCheck: WafCheck = dbOk && wafUrl.length > 0
+    ? await probeWafController(wafUrl, options, nowMs)
+    : { configured: false, reachable: null, status: 'unconfigured' }
 
   const degraded = dbOk && ((wafCheck.configured && !wafCheck.reachable) || staleHosts > 0)
   const status: GuardianHealthReport['status'] = !dbOk

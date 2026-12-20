@@ -15,7 +15,7 @@ import {
 import { sweepSecurityAlerts } from '../app/Guardian/alert-sweeper'
 import { recordAudit, resolveActor } from '../app/Guardian/audit'
 import { generateCompliancePostureReport, postureReportToMarkdown, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
-import { renderPrometheusMetrics } from '../app/Guardian/observability'
+import { checkGuardianHealth, renderPrometheusMetrics } from '../app/Guardian/observability'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
 import { buildPostgresMonthlyPartitionSql, exportAuditLogsArchive, getRetentionPolicy, pruneExpiredTelemetry } from '../app/Guardian/retention'
 import { searchFleet } from '../app/Guardian/search'
@@ -85,6 +85,12 @@ route.get('/me', async (request: any) => {
     email: user?.email ?? null,
     ...access,
   })
+}).middleware('auth').middleware('viewer')
+
+// Detailed health: host counts, feed key state and the WAF controller probe.
+route.get('/health', async () => {
+  const { httpStatus, report } = await checkGuardianHealth()
+  return response.json(report, httpStatus)
 }).middleware('auth').middleware('viewer')
 
 route.get('/metrics', () => {

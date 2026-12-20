@@ -20,7 +20,7 @@ const clientError = state('')
 const healthStatus = state('checking')
 
 onMount(() => {
-  void fetch('/api/health')
+  void fetch('/api/operator/health')
     .then(res => res.json())
     .then((data: { status?: string }) => {
       healthStatus.set(data.status || 'ok')
@@ -56,7 +56,7 @@ async function refreshOverview(): Promise<void> {
     <p class="mt-1 text-sm gd-muted">Combined security posture across file scanning, host checks, CVE exposure, and web firewall.</p>
   </div>
   <div class="flex flex-wrap gap-2 items-center">
-    <a href="/api/health" class="gd-badge" :class="healthStatus() === 'ok' ? 'gd-badge-ok' : (healthStatus() === 'degraded' ? 'gd-badge-warn' : 'gd-badge-neutral')" x-text="'Health: ' + healthStatus()">Health: checking</a>
+    <a href="/api/operator/health" class="gd-badge" :class="healthStatus() === 'ok' ? 'gd-badge-ok' : (healthStatus() === 'degraded' ? 'gd-badge-warn' : 'gd-badge-neutral')" x-text="'Health: ' + healthStatus()">Health: checking</a>
     <a href="/api/operator/reports/posture?format=markdown" class="gd-btn gd-btn-secondary">Posture report</a>
     <button type="button" class="gd-btn gd-btn-secondary" @click="refreshOverview()" :disabled="refreshing()">
       <i aria-hidden="true" class="h-4 w-4 i-hugeicons-refresh"></i>

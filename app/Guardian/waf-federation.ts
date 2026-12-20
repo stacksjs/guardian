@@ -43,6 +43,8 @@ export interface ControllerOverride {
   baseUrl?: string
   token?: string
   fetchImpl?: typeof fetch
+  /** Per-request deadline; the generated client defaults to 15 seconds. */
+  timeoutMs?: number
 }
 
 /** Build a federated zig-waf client from Guardian settings or an explicit test override. */
@@ -55,12 +57,13 @@ export function createFederatedWafClient(override: ControllerOverride = {}): Zig
   return new ZigWafFleetClient({
     baseUrl,
     token,
+    ...(override.timeoutMs !== undefined ? { timeoutMs: override.timeoutMs } : {}),
     // The controller is usually on an internal network, so private ranges are
     // allowed; link-local and metadata addresses are not, whatever the
     // controller's name resolves to, and redirects are never followed.
     fetchImpl: override.fetchImpl ?? createPinnedFetch({
       policy: { allowPrivateNetworks: true },
-      timeoutMs: 15_000,
+      timeoutMs: override.timeoutMs ?? 15_000,
       maxResponseBytes: 8 * 1024 * 1024,
     }),
   })

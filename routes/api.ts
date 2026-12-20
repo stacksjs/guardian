@@ -1,5 +1,5 @@
 import { response, route } from '@stacksjs/router'
-import { checkGuardianHealth } from '../app/Guardian/observability'
+import { checkGuardianReadiness } from '../app/Guardian/observability'
 import { buildGuardianOpenApiSpec } from '../app/Guardian/openapi'
 
 /**
@@ -23,9 +23,11 @@ import { buildGuardianOpenApiSpec } from '../app/Guardian/openapi'
 // Your custom routes go here. This one answers `GET /api/hello`:
 route.get('/hello', () => response.text('hello world'))
 
-// Structured readiness probe (returns 200 when database is ready, 503 when unavailable).
+// Public readiness probe: 200 when the database answers, 503 when it does not.
+// It reports nothing else and reaches no other system, so it is safe to leave
+// open and to poll often. The detailed report is GET /api/operator/health.
 route.get('/health', async () => {
-  const { httpStatus, report } = await checkGuardianHealth()
+  const { httpStatus, report } = await checkGuardianReadiness()
   return response.json(report, httpStatus)
 })
 

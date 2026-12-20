@@ -4,7 +4,7 @@ import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
-import { checkGuardianHealth, renderPrometheusMetrics } from '../../app/Guardian/observability'
+import { checkGuardianHealth, checkGuardianReadiness, renderPrometheusMetrics } from '../../app/Guardian/observability'
 import { setSetting } from '../../app/Guardian/settings'
 import { freshDatabase } from '../support/database'
 
@@ -84,8 +84,28 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
     }).execute()
   })
 
-  it('serves GET /api/health with readiness telemetry and returns 503 on database failure', async () => {
+  it('serves a public GET /api/health that reports readiness and nothing else', async () => {
     const res = await http.get('/api/health')
+    expect(res.status).toBe(200)
+    const body = await res.json() as Record<string, unknown>
+    expect(body.status).toBe('ok')
+    expect(typeof body.timestamp).toBe('string')
+    expect(Object.keys(body).sort()).toEqual(['status', 'timestamp'])
+
+    const failed = await checkGuardianReadiness({
+      dbProbe: () => {
+        throw new Error('SQLITE_CANTOPEN: database file unavailable')
+      },
+    })
+    expect(failed.httpStatus).toBe(503)
+    expect(failed.report).toEqual({ status: 'unhealthy', timestamp: failed.report.timestamp })
+  })
+
+  it('serves the detailed report at GET /api/operator/health to viewers only', async () => {
+    expect((await http.get('/api/operator/health')).status).toBe(401)
+    expect((await http.get('/api/operator/health', { actingAs: plainUser })).status).toBe(403)
+
+    const res = await http.get('/api/operator/health', { actingAs: viewerUser })
     expect(res.status).toBe(200)
     const body = await res.json() as {
       status: string
@@ -114,18 +134,39 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
     expect(failed.report.status).toBe('unhealthy')
     expect(failed.report.checks.database.ok).toBe(false)
     expect(failed.report.checks.database.error).toContain('SQLITE_CANTOPEN')
+  })
 
-    // Configured unreachable WAF controller marks health as degraded (still 200 because DB is up).
-    setSetting('waf_controller_url', 'http://127.0.0.1:19999', 'test')
-    const degraded = await checkGuardianHealth({
-      fetchImpl: (async () => {
-        throw new Error('connection refused')
-      }) as unknown as typeof fetch,
-    })
-    expect(degraded.httpStatus).toBe(200)
-    expect(degraded.report.status).toBe('degraded')
-    expect(degraded.report.checks.wafController.status).toBe('unreachable')
-    setSetting('waf_controller_url', '', 'test')
+  it('probes the WAF controller on the contract path and reuses the result briefly', async () => {
+    const probed: string[] = []
+    const healthy = (async (input: string | URL | Request) => {
+      probed.push(String(input))
+      return new Response(JSON.stringify({ status: 'ok' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+
+    setSetting('waf_controller_url', 'http://10.20.30.40:8443', 'test')
+    try {
+      const ok = await checkGuardianHealth({ fetchImpl: healthy, nowMs: 1_000_000 })
+      expect(ok.report.checks.wafController.status).toBe('ok')
+      expect(probed).toEqual(['http://10.20.30.40:8443/api/v1/health'])
+
+      // Within the cache window the controller is not asked again.
+      await checkGuardianHealth({ fetchImpl: healthy, nowMs: 1_010_000 })
+      expect(probed.length).toBe(1)
+
+      // A configured but unreachable controller marks health as degraded (still 200 because the DB is up).
+      const degraded = await checkGuardianHealth({
+        nowMs: 2_000_000,
+        fetchImpl: (async () => {
+          throw new Error('connection refused')
+        }) as unknown as typeof fetch,
+      })
+      expect(degraded.httpStatus).toBe(200)
+      expect(degraded.report.status).toBe('degraded')
+      expect(degraded.report.checks.wafController.status).toBe('unreachable')
+    }
+    finally {
+      setSetting('waf_controller_url', '', 'test')
+    }
   })
 
   it('exposes Prometheus 0.0.4 gauges at GET /api/operator/metrics', async () => {

@@ -64,6 +64,14 @@ export function buildGuardianOpenApiSpec() {
         },
       },
       schemas: {
+        Readiness: {
+          type: 'object',
+          required: ['status', 'timestamp'],
+          properties: {
+            status: { type: 'string', enum: ['ok', 'unhealthy'] },
+            timestamp: { type: 'string', format: 'date-time' },
+          },
+        },
         HealthReport: {
           type: 'object',
           required: ['status', 'timestamp', 'checks'],
@@ -101,11 +109,11 @@ export function buildGuardianOpenApiSpec() {
         get: op('Basic API connectivity greeting', 'Observability', PUBLIC),
       },
       '/api/health': {
-        get: op('Structured readiness probe (200 ok/degraded, 503 on database failure)', 'Observability', PUBLIC, {
+        get: op('Public readiness probe: database reachable (200 ok) or not (503 unhealthy), nothing else', 'Observability', PUBLIC, {
           responses: {
             200: {
               description: 'Database reachable',
-              content: { 'application/json': { schema: { $ref: '#/components/schemas/HealthReport' } } },
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/Readiness' } } },
             },
             503: { description: 'Database unavailable' },
           },
@@ -165,6 +173,17 @@ export function buildGuardianOpenApiSpec() {
       // Operator & Viewer Control Plane (routes/operator.ts)
       '/api/operator/me': {
         get: op('Return signed-in user role and mutation capability', 'Operator Control Plane', VIEWER_AUTH),
+      },
+      '/api/operator/health': {
+        get: op('Detailed health: database, feed key, host staleness and WAF controller reachability (200 ok/degraded, 503 on database failure)', 'Observability', VIEWER_AUTH, {
+          responses: {
+            200: {
+              description: 'Database reachable',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/HealthReport' } } },
+            },
+            503: { description: 'Database unavailable' },
+          },
+        }),
       },
       '/api/operator/metrics': {
         get: op('Prometheus text exposition format (0.0.4) fleet gauges', 'Observability', VIEWER_AUTH),

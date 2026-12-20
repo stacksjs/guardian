@@ -62,7 +62,8 @@ guardian doctor --json
 
 ## Health, Metrics, and OpenAPI
 
-- **Readiness probe:** `GET /api/health` returns `200` (`status: ok` or `degraded`) when the database is reachable, and `503` (`status: unhealthy`) if database connectivity fails.
+- **Readiness probe:** `GET /api/health` is public and returns only `{ status, timestamp }`: `200` (`ok`) when the database answers and `503` (`unhealthy`) when it does not. It touches nothing else, so load balancers can poll it freely.
+- **Detailed health:** `GET /api/operator/health` (requires `viewer`, `auditor`, or `operator` auth) adds the feed key state, host and stale host counts, and WAF controller reachability. It returns `status: degraded` when a configured controller is unreachable or hosts are stale. The controller probe result is reused for 30 seconds.
 - **Prometheus scrape endpoint:** `GET /api/operator/metrics` (`text/plain; version=0.0.4`, requires `viewer`, `auditor`, or `operator` auth) exports:
   - `guardian_fleet_score`
   - `guardian_hosts_total{state}`
