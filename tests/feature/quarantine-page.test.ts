@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestScans } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
-import { renderView } from '../support/render'
+import { clientValue, renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
 
@@ -34,8 +34,7 @@ describe.skipIf(onPostgres)('the quarantine page', () => {
   })
 
   it('ticks each held file from the selection, and offers to tick them all', () => {
-    expect(html).toMatch(/(?:const|var) heldIds = \[(\d+),(\d+)\];/)
-    expect((JSON.parse(html.match(/(?:const|var) heldIds = (\[[^\]]*\]);/)![1]!) as number[]).sort((a, b) => a - b)).toEqual(held)
+    expect((clientValue(html, 'heldIds') as number[]).toSorted((a, b) => a - b)).toEqual(held)
     for (const id of held)
       expect(html).toContain(`:checked="selectedIds().includes(${id})"`)
     expect(html).toContain('aria-label="Select every held file" :checked="allHeldSelected()"')

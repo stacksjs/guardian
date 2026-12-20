@@ -4,7 +4,7 @@ import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
 import { config, enterRequestScope, installRequestScope } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { freshDatabase } from '../support/database'
-import { renderView } from '../support/render'
+import { clientValue, renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
 const adminRole = config.auth?.adminRole
@@ -51,7 +51,7 @@ describe.skipIf(onPostgres)('the dashboard for a read-only visitor', () => {
 
   it('turns off the controls that change something, and says so', async () => {
     const html = await renderAs('settings', tokens.viewer)
-    expect(html).toMatch(/(?:const|var) canMutate = false;/)
+    expect(clientValue(html, 'canMutate')).toBe(false)
     expect(html).toContain('Signed in with read-only access.')
     expect(html).toContain('Read-only (viewer)')
     const changing = controls(html, /^(saveSettings|addAlertChannel|runAlertSweep|saveRetention|runPruneNow)\(/)
@@ -73,7 +73,7 @@ describe.skipIf(onPostgres)('the dashboard for a read-only visitor', () => {
 
   it('offers an operator every control', async () => {
     const html = await renderAs('settings', tokens.operator)
-    expect(html).toMatch(/(?:const|var) canMutate = true;/)
+    expect(clientValue(html, 'canMutate')).toBe(true)
     expect(html).not.toContain('Signed in with read-only access.')
     expect(html).toContain('Operator console')
   }, 60_000)

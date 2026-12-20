@@ -3,7 +3,7 @@ import { config } from '@stacksjs/config'
 import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { SCAN_SURFACES, defaultPolicy } from '../../packages/core/src/policy'
 import { freshDatabase } from '../support/database'
-import { renderView } from '../support/render'
+import { clientValue, renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
 
@@ -20,7 +20,7 @@ describe.skipIf(onPostgres)('the policies page', () => {
   it('offers every scan surface, starting from the default policy\'s', () => {
     for (const surface of SCAN_SURFACES)
       expect(html).toContain(`:checked="surfaces().includes('${surface}')" @change="toggleSurface('${surface}', $event.target.checked)"`)
-    expect(JSON.parse(html.match(/(?:const|var) defaultSurfaces = (\[[^\]]*\]);/)![1]!)).toEqual(defaultPolicy().surfaces)
+    expect(clientValue(html, 'defaultSurfaces')).toEqual(defaultPolicy().surfaces)
     // The policy is created with the surfaces chosen, not a fixed list.
     expect(html).toContain('surfaces: surfaces(),')
   })

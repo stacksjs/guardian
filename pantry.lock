@@ -6,16 +6,17 @@
       "name": "guardian",
       "dependencies": {
         "@stacksjs/actions": "^0.75.805",
+        "@stacksjs/desktop-build": "^0.75.805",
         "@stacksjs/env": "^0.75.805",
         "@stacksjs/path": "^0.75.805",
-        "@stacksjs/stx": "0.2.1021",
+        "@stacksjs/stx": "0.2.1053",
         "stacks": "^0.75.805"
       },
       "devDependencies": {
         "@actions/expressions": "0.3.61",
-        "@stacksjs/components": "0.2.1021",
+        "@stacksjs/components": "0.2.1053",
         "better-dx": "^0.2.39",
-        "bun-plugin-stx": "0.2.1021"
+        "bun-plugin-stx": "0.2.1053"
       },
       "system": {
         "bun.sh": "1.4.4",

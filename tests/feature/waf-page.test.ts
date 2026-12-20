@@ -4,7 +4,7 @@ import { authenticateHost, createEnrolmentToken, enrolHost, ingestWafEvents } fr
 import { setSetting } from '../../app/Guardian/settings'
 import { addSiteExclusion } from '../../app/Guardian/waf-enforcement'
 import { freshDatabase } from '../support/database'
-import { renderView } from '../support/render'
+import { clientValue, renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
 
@@ -67,7 +67,7 @@ describe.skipIf(onPostgres)('the WAF page and the zig-waf controller', () => {
     expect(page).not.toMatch(/Ed25519 signed|Valid SecLang|waf-seclang-source/)
     // The impact preview is worked out from the recorded events, not given a fixed risk.
     expect(page).not.toMatch(/low risk|Blast radius preview/)
-    expect(page).toContain('exclusionSamples = [{"site":"shop.example","ruleId":941100,"path":"/editor","action":"logged"}')
+    expect((clientValue(page, 'exclusionSamples') as unknown[])[0]).toEqual({ site: 'shop.example', ruleId: 941100, path: '/editor', action: 'logged' })
   }, 60_000)
 })
 

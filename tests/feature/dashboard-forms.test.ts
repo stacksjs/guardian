@@ -3,16 +3,9 @@ import { config } from '@stacksjs/config'
 import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { setSetting } from '../../app/Guardian/settings'
 import { freshDatabase } from '../support/database'
-import { eventBindings, renderView } from '../support/render'
+import { clientValue, eventBindings, renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
-
-/** The value a page hands its client script under `name`. */
-function payload(html: string, name: string): unknown {
-  const match = html.match(new RegExp(`var ${name} = (.*);\\n`))
-  expect(match).not.toBeNull()
-  return JSON.parse(match![1]!)
-}
 
 /** The `<input>` with this id, as rendered. */
 function input(html: string, id: string): string {
@@ -35,7 +28,7 @@ describe.skipIf(onPostgres)('dashboard forms start from what is saved', () => {
 
   it('seeds the settings and retention forms with the saved values', async () => {
     const html = await renderView('dashboard/settings')
-    expect(payload(html, 'savedSettings')).toMatchObject({
+    expect(clientValue(html, 'savedSettings')).toMatchObject({
       staleHostMinutes: 45,
       correlationWindowMinutes: 15,
       wafControllerUrl: 'https://waf.internal.example:9443',
@@ -58,7 +51,7 @@ describe.skipIf(onPostgres)('dashboard forms start from what is saved', () => {
 
   it('seeds the MalwareBazaar form with the feed as saved', async () => {
     const html = await renderView('dashboard/feeds')
-    expect(payload(html, 'savedMalwareBazaar')).toEqual({ enabled: true, termsAccepted: true })
+    expect(clientValue(html, 'savedMalwareBazaar')).toEqual({ enabled: true, termsAccepted: true })
     expect(html).toMatch(/(?:const|var) mbEnabled = state\(savedMalwareBazaar\.enabled\)/)
   }, 60_000)
 

@@ -6,7 +6,7 @@ import { listCveExposures } from '../../app/Guardian/operator/cves'
 import { getHostDetail } from '../../app/Guardian/operator/hosts'
 import { searchFleet } from '../../app/Guardian/search'
 import { freshDatabase } from '../support/database'
-import { renderView } from '../support/render'
+import { clientValue, renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
 
@@ -16,13 +16,6 @@ async function renderAt(url: string): Promise<string> {
   enterRequestScope(new Request(`http://guardian.test${url}`))
   const view = new URL(url, 'http://guardian.test').pathname.replace(/^\//, '')
   return renderView(view)
-}
-
-/** The value a page hands its client script under `name`. */
-function payload(html: string, name: string): unknown {
-  const match = html.match(new RegExp(`var ${name} = (.*);\\n`))
-  expect(match).not.toBeNull()
-  return JSON.parse(match![1]!)
 }
 
 /** The rows of the CVE exposure table, by CVE id. */
@@ -95,21 +88,21 @@ describe.skipIf(onPostgres)('dashboard deep links', () => {
   }, 60_000)
 
   it('opens the linked detection, and says so when it is gone', async () => {
-    const opened = payload(await renderAt(`/dashboard/detections?id=${detectionId}`), 'openedDetection') as { detection: { id: number } }
+    const opened = clientValue(await renderAt(`/dashboard/detections?id=${detectionId}`), 'openedDetection') as { detection: { id: number } }
     expect(opened.detection.id).toBe(detectionId)
     const gone = await renderAt('/dashboard/detections?id=987654')
-    expect(payload(gone, 'openedDetection')).toBeNull()
-    expect(payload(gone, 'missingDetectionId')).toBe(987654)
+    expect(clientValue(gone, 'openedDetection')).toBeNull()
+    expect(clientValue(gone, 'missingDetectionId')).toBe(987654)
   }, 60_000)
 
   it('narrows the WAF page to the linked site, without creating one', async () => {
     const shop = await renderAt('/dashboard/waf?site=shop.example')
-    expect((payload(shop, 'wafTargets') as Array<{ site: string }>).map(t => t.site)).toEqual(['shop.example'])
+    expect((clientValue(shop, 'wafTargets') as Array<{ site: string }>).map(t => t.site)).toEqual(['shop.example'])
     const graduations = db.selectFrom('waf_graduations').selectAll().get().length
     const unknown = await renderAt('/dashboard/waf?site=nowhere.example')
     expect(unknown).toContain('No site named nowhere.example')
     expect(db.selectFrom('waf_graduations').selectAll().get().length).toBe(graduations)
-    expect((payload(await renderAt('/dashboard/waf'), 'wafTargets') as unknown[]).length).toBe(2)
+    expect((clientValue(await renderAt('/dashboard/waf'), 'wafTargets') as unknown[]).length).toBe(2)
   }, 60_000)
 
   it('links each record to the page that shows it', () => {

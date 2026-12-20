@@ -4,7 +4,7 @@ import { upsertAlertChannel } from '../../app/Guardian/alerts'
 import { createEnrolmentToken, enrolHost, ingestWafEvents } from '../../app/Guardian/ingest'
 import { exactPathPattern } from '../../app/Guardian/waf-enforcement'
 import { freshDatabase } from '../support/database'
-import { eventBindings, renderView } from '../support/render'
+import { clientValue, eventBindings, renderView } from '../support/render'
 
 const HOSTILE_PATH = `/x');alert(document.domain);('`
 const HOSTILE_SITE = `shop'.example`
@@ -49,8 +49,11 @@ describe.skipIf(onPostgres)('dashboard event handlers never carry attacker-contr
     expect(handlers).not.toContain('alert(document.domain)')
     expect(handlers).not.toContain('shop')
     // The wizard prefill still reaches the client, as an anchored pattern
-    // inside the escaped script payload.
-    expect(html).toContain(JSON.stringify(exactPathPattern(HOSTILE_PATH)))
+    // in the client payload.
+    expect(clientValue(html, 'wafTargets')).toContainEqual({
+      site: HOSTILE_SITE,
+      rules: [{ ruleId: 941100, pathPattern: exactPathPattern(HOSTILE_PATH) }],
+    })
   }, 60_000)
 
   it('keeps caller-chosen alert channel ids out of handler attributes', async () => {
@@ -62,6 +65,6 @@ describe.skipIf(onPostgres)('dashboard event handlers never carry attacker-contr
     for (const call of channelCalls)
       expect(call).toMatch(/^\w+\(\d+(?:, (?:true|false))?\)$/)
     expect(handlers).not.toContain('alert(1)')
-    expect(html).toContain(JSON.stringify(HOSTILE_CHANNEL_ID))
+    expect(clientValue(html, 'channelIds')).toContain(HOSTILE_CHANNEL_ID)
   }, 60_000)
 })
