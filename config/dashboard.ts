@@ -41,7 +41,42 @@ export default {
    *
    * A model's own generated API is gated on the model instead, with
    * `dashboard: { roles: [...] }` or `useApi.middleware`.
+   *
+   * Guardian names every group, all for its operator role (`admin`). None of
+   * these generic views applies Guardian's viewer and auditor split or writes
+   * to its audit log, and some reach far: `/api/data/users` lists accounts,
+   * `/voide` opens local repositories and pushes to GitHub, and `/payments`
+   * ships with no role at all, even in production. Without this, viewers and
+   * auditors could reach all of them, and on a deployment that looks local
+   * so could any signed-in user. tests/unit/dashboard-access.test.ts fails
+   * when the framework adds a group this list does not name.
    */
+  access: {
+    '/ai': ['admin'],
+    '/api/analytics': ['admin'],
+    '/api/commerce': ['admin'],
+    '/api/data': ['admin'],
+    '/api/marketing': ['admin'],
+    '/api/monitoring': ['admin'],
+    '/api/notifications': ['admin'],
+    '/api/queries': ['admin'],
+    '/api/settings': ['admin'],
+    '/cms': ['admin'],
+    '/dashboard': ['admin'],
+    '/dashboard/cms': ['admin'],
+    '/dashboard/commerce': ['admin'],
+    '/deployments': ['admin'],
+    '/infrastructure': ['admin'],
+    '/jobs': ['admin'],
+    '/library': ['admin'],
+    '/models': ['admin'],
+    '/payments': ['admin'],
+    '/queue': ['admin'],
+    '/queues': ['admin'],
+    '/realtime': ['admin'],
+    '/releases': ['admin'],
+    '/voide': ['admin'],
+  },
 
   sections: {
     library: { enabled: true },
