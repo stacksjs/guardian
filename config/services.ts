@@ -201,11 +201,6 @@ export default {
     embeddingModel: String(env.OLLAMA_EMBEDDING_MODEL || 'nomic-embed-text'),
   },
 
-  stripe: {
-    secretKey: String(env.STRIPE_SECRET_KEY || ''),
-    publicKey: String(env.STRIPE_PUBLISHABLE_KEY || ''),
-  },
-
   /**
    * HQ services. They are separate products: each has its own account, keys,
    * plan and subscription, so each entry carries its own credentials.
