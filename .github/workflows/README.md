@@ -2,11 +2,12 @@
 
 This folder contains the following GitHub Actions. Every action is pinned to a commit SHA.
 
-- [CI][CI]: all CI jobs for the project
-  - lints the code
-  - `typecheck`s the code
-  - runs the test suite
-  - runs on `ubuntu-latest`
+- [CI][CI]: every check a change must pass
+  - Lint: pickier, the copy and STX hygiene check, and the zig-waf OpenAPI contract and console parity checks
+  - Typecheck: the app, its tests, the packages and the STX views
+  - Test: the app's suite and the packages' suites, on Linux
+  - Engine Integration: builds `zav` and `libzav` from zig-anti-virus and runs the suites that call them, on Linux
+  - macOS Desktop: the same engine build, then the desktop, FSEvents and Endpoint Security suites, on macOS
 - [Release][Release]: on a `v*` tag, creates the GitHub release once the `release` environment approves it. Guardian publishes no npm packages.
 - [Labeler][Labeler]: labels pull requests from `.github/labeler.yml`
 - [Deploy][Deploy]: deploys each green push to `main` with `buddy deploy`. A manual run deploys `main` only.
