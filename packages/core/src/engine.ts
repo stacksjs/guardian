@@ -402,6 +402,7 @@ interface NativeAntiVirusQueue {
 
 interface NativeAntiVirusEngine {
   scanBuffer(bytes: Uint8Array, options?: { detectPua?: boolean }): NativeAntiVirusResult
+  scanFd(fd: number, options?: { detectPua?: boolean }): NativeAntiVirusResult
   scanPath(filePath: string, options?: { detectPua?: boolean }): NativeAntiVirusResult
   reload(dbPath: string): void
   queue(threads?: number): NativeAntiVirusQueue
@@ -413,6 +414,33 @@ interface NativeAntiVirusPackage {
   version?: () => number
   openEngine?: (dbPath: string, options?: ZavFfiOpenOptions) => NativeAntiVirusEngine
   open?: ZavFfiModule['open']
+}
+
+/**
+ * The SHA-256 of the open file `fd`, read a chunk at a time from its start, or '' when the file
+ * changed after `before` was taken (its size, modification or change time moved), since the
+ * digest would then not be of the bytes that were scanned.
+ */
+function digestIfUnchanged(fd: number, before: fs.Stats): string {
+  const hasher = new Bun.CryptoHasher('sha256')
+  const chunk = new Uint8Array(1024 * 1024)
+  let position = 0
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, chunk, 0, chunk.byteLength, position)
+      if (n === 0)
+        break
+      hasher.update(chunk.subarray(0, n))
+      position += n
+    }
+    const after = fs.fstatSync(fd)
+    const unchanged = after.size === before.size && position === before.size
+      && after.mtimeMs === before.mtimeMs && after.ctimeMs === before.ctimeMs
+    return unchanged ? hasher.digest('hex') : ''
+  }
+  catch {
+    return ''
+  }
 }
 
 function formatNumericVersion(encoded: number): string {
@@ -456,16 +484,21 @@ function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null 
             }
           },
           scanPath(filePath: string): BufferScanVerdict {
-            const res = native.scanPath(filePath, opts?.detectPua ? { detectPua: true } : undefined)
-            // Only a detection needs the digest, so a clean file is not read a second time.
+            const scanOptions = opts?.detectPua ? { detectPua: true } : undefined
+            // The engine reads the file itself. Only a detection needs a digest, so a clean
+            // file is read once; an infected one is hashed through the same open file the engine
+            // scanned, and the digest is kept only if the file did not change in between.
+            let res: NativeAntiVirusResult
             let digest = ''
-            if (res.verdict === 'infected') {
-              try {
-                digest = sha256Hex(new Uint8Array(fs.readFileSync(filePath)))
-              }
-              catch {
-                digest = ''
-              }
+            const fd = fs.openSync(filePath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+            try {
+              const before = fs.fstatSync(fd)
+              res = native.scanFd(fd, scanOptions)
+              if (res.verdict === 'infected')
+                digest = digestIfUnchanged(fd, before)
+            }
+            finally {
+              fs.closeSync(fd)
             }
             return {
               outcome: res.verdict,

@@ -129,6 +129,67 @@ export function open() { throw new Error('unused') }
   })
 })
 
+describe('the native package adapter', () => {
+  it('hashes an infected file through the descriptor it scanned, and only while it is unchanged', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-native-fd-'))
+    const saved = process.env.GUARDIAN_ZAV_FFI_MODULE
+    const reads = path.join(dir, 'reads.log')
+    const module = path.join(dir, 'native.ts')
+    // A stand-in for the package: it scans the descriptor it is given, flags any file holding
+    // "MALWARE", and appends to a file holding "GROWS" while scanning it, as a writer might.
+    fs.writeFileSync(module, `import * as fs from 'node:fs'
+export function isAvailable() { return true }
+export function version() { return 10203 }
+export function openEngine() {
+  const verdict = (text: string) => ({ verdict: text.includes('MALWARE') ? 'infected' : 'clean', signature: text.includes('MALWARE') ? 'Test.Malware' : null, offset: 0, bytesScanned: text.length, containerPath: null, limitEvent: 0 })
+  return {
+    scanFd(fd: number) {
+      const text = fs.readFileSync(fd, 'utf8')
+      fs.appendFileSync(${JSON.stringify(reads)}, 'fd\\n')
+      if (text.includes('GROWS'))
+        fs.appendFileSync(${JSON.stringify(path.join(dir, 'grows'))}, ' and more')
+      return verdict(text)
+    },
+    scanPath(filePath: string) { fs.appendFileSync(${JSON.stringify(reads)}, 'path\\n'); return verdict(fs.readFileSync(filePath, 'utf8')) },
+    scanBuffer(bytes: Uint8Array) { return verdict(new TextDecoder().decode(bytes)) },
+    reload() {},
+    queue() { throw new Error('unused') },
+    close() {},
+  }
+}
+`)
+    try {
+      process.env.GUARDIAN_ZAV_FFI_MODULE = module
+      const native = await tryLoadZavFfi({ allowDevelopmentSources: true })
+      const engine = await native!.open('/unused.zavdb')
+      const steady = path.join(dir, 'steady')
+      fs.writeFileSync(steady, 'MALWARE inside')
+      const found = await engine.scanPath!(steady)
+      expect(found.signature).toBe('Test.Malware')
+      expect(found.sha256).toBe(new Bun.CryptoHasher('sha256').update('MALWARE inside').digest('hex'))
+
+      // Changed between the scan and the hash: no digest rather than one of other bytes.
+      const grows = path.join(dir, 'grows')
+      fs.writeFileSync(grows, 'MALWARE inside GROWS')
+      const changed = await engine.scanPath!(grows)
+      expect(changed.signature).toBe('Test.Malware')
+      expect(changed.sha256).toBe('')
+
+      const clean = path.join(dir, 'clean')
+      fs.writeFileSync(clean, 'nothing here')
+      expect((await engine.scanPath!(clean)).sha256).toBe('')
+      // Every file went to the engine as an open descriptor, none by path.
+      expect(fs.readFileSync(reads, 'utf8').trim().split('\n')).toEqual(['fd', 'fd', 'fd'])
+    }
+    finally {
+      if (saved === undefined)
+        delete process.env.GUARDIAN_ZAV_FFI_MODULE
+      else process.env.GUARDIAN_ZAV_FFI_MODULE = saved
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('what a scan counts', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-scan-count-'))
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
