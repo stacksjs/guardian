@@ -9,65 +9,67 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { escapeSecLang } from './waf-enforcement'
+import type { ZigWafFleetClient } from './waf-client.generated'
 import { type ControllerOverride, createFederatedWafClient } from './waf-federation'
 
 export interface VirtualPatchTemplate {
   packages: string[]
   ruleKind: 'crs_enable' | 'custom_secrule'
-  ruleId: number
   title: string
-  secRule: (cveId: string, pkg: string) => string
+  /** The rule, under the id given: each patch gets its own, so a site's bundle never repeats one. */
+  secRule: (ruleId: number, cveId: string, pkg: string) => string
 }
+
+/**
+ * Guardian's virtual-patch rules take ids from this band, the lowest one free on the site, so
+ * every rule in a site's bundle has its own id and the stored id is the one in the rule.
+ */
+export const VPATCH_RULE_ID_FIRST = 108_100
+export const VPATCH_RULE_ID_LAST = 108_999
 
 /** Starter set of web-facing virtual patch rules for common KEV and critical web stacks. */
 export const VIRTUAL_PATCH_TEMPLATES: readonly VirtualPatchTemplate[] = [
   {
     packages: ['nginx', 'openresty', 'caddy', 'apache2', 'httpd'],
     ruleKind: 'custom_secrule',
-    ruleId: 108_100,
     title: 'Block HTTP request smuggling and path traversal headers',
-    secRule: (cveId, pkg) =>
-      `SecRule REQUEST_URI|REQUEST_HEADERS "@rx (?:\\.\\./|%2e%2e|%00|transfer-encoding:\\s*chunked.*,\\s*chunked)" "id:108100,phase:1,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
+    secRule: (ruleId, cveId, pkg) =>
+      `SecRule REQUEST_URI|REQUEST_HEADERS "@rx (?:\\.\\./|%2e%2e|%00|transfer-encoding:\\s*chunked.*,\\s*chunked)" "id:${ruleId},phase:1,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
   },
   {
     packages: ['openssl', 'libssl', 'curl', 'libcurl'],
     ruleKind: 'crs_enable',
-    ruleId: 920_270,
     title: 'Enforce strict protocol byte-range and header validation (CRS 920270)',
-    secRule: (cveId, pkg) =>
-      `SecRule REQUEST_HEADERS_NAMES|REQUEST_HEADERS "@validateByteRange 9,10,13,32-126" "id:108101,phase:1,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
+    secRule: (ruleId, cveId, pkg) =>
+      `SecRule REQUEST_HEADERS_NAMES|REQUEST_HEADERS "@validateByteRange 9,10,13,32-126" "id:${ruleId},phase:1,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
   },
   {
     packages: ['next', 'express', 'fastify', 'koa', 'lodash', 'axios', 'hono'],
     ruleKind: 'custom_secrule',
-    ruleId: 108_102,
     title: 'Detect prototype pollution, middleware bypass, and SSRF headers',
-    secRule: (cveId, pkg) =>
-      `SecRule ARGS_NAMES|ARGS|REQUEST_HEADERS:x-middleware-subrequest "@rx (?:__proto__|constructor\\[prototype\\]|x-middleware-subrequest)" "id:108102,phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
+    secRule: (ruleId, cveId, pkg) =>
+      `SecRule ARGS_NAMES|ARGS|REQUEST_HEADERS:x-middleware-subrequest "@rx (?:__proto__|constructor\\[prototype\\]|x-middleware-subrequest)" "id:${ruleId},phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
   },
   {
     packages: ['php', 'php-fpm', 'wordpress', 'laravel', 'symfony'],
     ruleKind: 'crs_enable',
-    ruleId: 933_100,
     title: 'Detect PHP injection, wrapper abuse, and CGI argument injection',
-    secRule: (cveId, pkg) =>
-      `SecRule ARGS|REQUEST_URI "@rx (?:php://|phar://|%ad-d\\s+allow_url_include|auto_prepend_file)" "id:108103,phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
+    secRule: (ruleId, cveId, pkg) =>
+      `SecRule ARGS|REQUEST_URI "@rx (?:php://|phar://|%ad-d\\s+allow_url_include|auto_prepend_file)" "id:${ruleId},phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
   },
   {
     packages: ['libxml2', 'expat', 'nokogiri', 'lxml', 'xerces'],
     ruleKind: 'custom_secrule',
-    ruleId: 108_104,
     title: 'Detect XXE external entity declarations in XML request bodies',
-    secRule: (cveId, pkg) =>
-      `SecRule REQUEST_BODY "@rx <!DOCTYPE[^>]*<!ENTITY" "id:108104,phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
+    secRule: (ruleId, cveId, pkg) =>
+      `SecRule REQUEST_BODY "@rx <!DOCTYPE[^>]*<!ENTITY" "id:${ruleId},phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
   },
   {
     packages: ['struts', 'spring', 'spring-core', 'tomcat', 'jetty', 'log4j'],
     ruleKind: 'custom_secrule',
-    ruleId: 108_105,
     title: 'Detect OGNL, SpEL, and JNDI lookup exploit payloads',
-    secRule: (cveId, pkg) =>
-      `SecRule REQUEST_URI|ARGS|REQUEST_HEADERS "@rx (?:\\$\\{jndi:|class\\.module\\.classLoader|%\\{#[a-z]+)" "id:108105,phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
+    secRule: (ruleId, cveId, pkg) =>
+      `SecRule REQUEST_URI|ARGS|REQUEST_HEADERS "@rx (?:\\$\\{jndi:|class\\.module\\.classLoader|%\\{#[a-z]+)" "id:${ruleId},phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian virtual patch for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`,
   },
 ]
 
@@ -171,10 +173,6 @@ export function proposeVirtualPatchesForHost(hostId: number): VirtualPatchDto[] 
       continue
 
     const ruleKind = template?.ruleKind ?? 'custom_secrule'
-    const ruleId = template?.ruleId ?? (108_200 + (Math.abs(hashSimple(cveId)) % 700))
-    const secRule = template
-      ? template.secRule(cveId, pkg)
-      : `SecRule REQUEST_URI|ARGS "@rx (?:\\.\\./|<script|union\\s+select)" "id:${ruleId},phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian KEV detection rule for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`
 
     for (const site of sites) {
       const existing = db.selectFrom('virtual_patches')
@@ -188,13 +186,16 @@ export function proposeVirtualPatchesForHost(hostId: number): VirtualPatchDto[] 
         continue
       }
 
-      const policyName = `site-${site.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`
+      const ruleId = freeRuleId(site)
+      const secRule = template
+        ? template.secRule(ruleId, cveId, pkg)
+        : `SecRule REQUEST_URI|ARGS "@rx (?:\\.\\./|<script|union\\s+select)" "id:${ruleId},phase:2,pass,log,auditlog,tag:'guardian-vpatch',tag:'${escapeSecLang(cveId)}',msg:'Guardian KEV detection rule for ${escapeSecLang(cveId)} (${escapeSecLang(pkg)})'"`
       db.insertInto('virtual_patches').values({
         host_id: hostId,
         cve_id: cveId,
         package_name: pkg,
         site,
-        policy_name: policyName,
+        policy_name: sitePolicyName(site),
         policy_version: null,
         rule_kind: ruleKind,
         rule_id: ruleId,
@@ -220,11 +221,83 @@ export function proposeVirtualPatchesForHost(hostId: number): VirtualPatchDto[] 
   return created
 }
 
-function hashSimple(input: string): number {
-  let h = 0
-  for (let i = 0; i < input.length; i++)
-    h = ((h << 5) - h + input.charCodeAt(i)) | 0
-  return h
+/** One zig-waf policy per site, holding every virtual patch rolled out to it. */
+function sitePolicyName(site: string): string {
+  return `site-${site.replace(/[^a-z0-9-]/gi, '-').toLowerCase()}`
+}
+
+/** Patches that hold a rule id on their site: any not rolled back or rejected. */
+const LIVE_PATCH_STATUSES = ['proposed', 'approved', 'rolled_out'] as const
+
+function freeRuleId(site: string): number {
+  const taken = new Set((db.selectFrom('virtual_patches')
+    .select(['rule_id'])
+    .where('site', '=', site)
+    .where('status', 'in', [...LIVE_PATCH_STATUSES])
+    .get() as Array<{ rule_id: unknown }>).map(r => Number(r.rule_id)))
+  for (let id = VPATCH_RULE_ID_FIRST; id <= VPATCH_RULE_ID_LAST; id++) {
+    if (!taken.has(id))
+      return id
+  }
+  throw new HttpError(409, `Site "${site}" has no free virtual-patch rule id left; roll back or reject patches it no longer needs.`)
+}
+
+/** The SecLang bundle for a site: its rolled-out patches, in rule id order. */
+function siteBundle(site: string, patches: VirtualPatchDto[]): string {
+  const ordered = [...patches].sort((a, b) => a.ruleId - b.ruleId)
+  const seen = new Map<number, VirtualPatchDto>()
+  for (const patch of ordered) {
+    const clash = seen.get(patch.ruleId)
+    if (clash)
+      throw new HttpError(409, `Virtual patches ${clash.id} and ${patch.id} on ${site} share rule id ${patch.ruleId}; roll one back before publishing.`)
+    seen.set(patch.ruleId, patch)
+  }
+  const lines = [`# Guardian virtual patches for ${escapeSecLang(site)}: ${ordered.length} rule(s)`]
+  for (const patch of ordered)
+    lines.push(`# ${escapeSecLang(patch.cveId)} (${escapeSecLang(patch.packageName)})`, patch.secRule)
+  return `${lines.join('\n')}\n`
+}
+
+/** The zig-waf node ids of the enrolled hosts that serve a site. */
+function nodesServingSite(site: string, alsoHostId: number): string[] {
+  const hostIds = new Set<number>([alsoHostId])
+  for (const r of db.selectFrom('waf_events').select(['host_id']).where('site', '=', site).get() as Array<{ host_id: unknown }>)
+    hostIds.add(Number(r.host_id))
+  for (const r of db.selectFrom('waf_graduations').select(['host_id']).where('site', '=', site).get() as Array<{ host_id: unknown }>) {
+    if (r.host_id)
+      hostIds.add(Number(r.host_id))
+  }
+  const hosts = db.selectFrom('hosts').select(['node_id', 'enrolment_state']).where('id', 'in', [...hostIds]).get() as Array<{ node_id: unknown, enrolment_state: unknown }>
+  return hosts.filter(h => h.node_id && String(h.enrolment_state ?? 'active') !== 'revoked').map(h => String(h.node_id)).sort()
+}
+
+/**
+ * Publish the site's bundle as its policy's next version and assign it to the nodes serving the
+ * site. A version is immutable on the controller, so the number is one past the latest.
+ */
+async function publishSiteBundle(client: ZigWafFleetClient, site: string, patches: VirtualPatchDto[], hostId: number): Promise<number> {
+  const name = sitePolicyName(site)
+  const content = siteBundle(site, patches)
+  const nodeIds = nodesServingSite(site, hostId)
+  if (nodeIds.length === 0)
+    throw new HttpError(409, `No enrolled zig-waf node serves ${site}, so there is nowhere to roll the patch out.`)
+  const { policies } = await client.listPolicies()
+  const latest = Number(policies.find(p => p.name === name)?.latest_version ?? 0)
+  const published = await client.publishPolicy({ name, version: (Number.isInteger(latest) && latest > 0 ? latest : 0) + 1, content })
+  await client.assignRollout(name, { version: Number(published.version), node_ids: nodeIds })
+  return Number(published.version)
+}
+
+function rolledOutOnSite(site: string): VirtualPatchDto[] {
+  const rows = db.selectFrom('virtual_patches').selectAll().where('site', '=', site).where('status', '=', 'rolled_out').get() as Array<Record<string, unknown>>
+  return rows.map(rowToPatch)
+}
+
+function requireController(override: ControllerOverride): ZigWafFleetClient {
+  const client = createFederatedWafClient(override)
+  if (!client)
+    throw new HttpError(503, 'No zig-waf controller is configured, so a virtual patch cannot be rolled out or back.')
+  return client
 }
 
 /** List all virtual patches, newest first. */
@@ -241,9 +314,10 @@ export function listVirtualPatches(filter: { cveId?: string, hostId?: number, st
 }
 
 /**
- * Operator approves and rolls out a proposed virtual patch in detection mode.
- * If a zig-waf fleet controller is configured (or injected in tests), publishes the rule as a new
- * policy version and advances the rollout.
+ * Operator approves and rolls out a proposed virtual patch in detection mode: the site's policy
+ * is published on the zig-waf controller as a new version holding this patch and every other one
+ * rolled out to the site, and assigned to the nodes that serve it. Refused when no controller is
+ * configured, since nothing would then be rolled out.
  */
 export async function approveVirtualPatch(
   patchId: number,
@@ -257,18 +331,13 @@ export async function approveVirtualPatch(
   const patch = rowToPatch(row)
   if (patch.status === 'rolled_out')
     return patch
+  if (patch.status !== 'proposed' && patch.status !== 'approved')
+    throw new HttpError(409, `Virtual patch ${patchId} is ${patch.status.replace('_', ' ')} and cannot be rolled out.`)
 
-  let policyVersion = patch.policyVersion ?? `vpatch-${patch.cveId.toLowerCase()}-${Date.now()}`
-  const client = createFederatedWafClient(override)
-  if (client) {
-    const published = await client.publishPolicy({
-      name: patch.policyName,
-      source: patch.secRule,
-      description: `Guardian virtual patch for ${patch.cveId} (${patch.packageName}) in detection mode`,
-    } as never)
-    policyVersion = String(published.version ?? policyVersion)
-    await client.advanceRollout(patch.policyName, { version: policyVersion })
-  }
+  // The site's policy carries every patch rolled out to it: publishing this one alone would
+  // replace the others.
+  const client = requireController(override)
+  const policyVersion = String(await publishSiteBundle(client, patch.site, [...rolledOutOnSite(patch.site), patch], patch.hostId))
 
   const now = new Date().toISOString()
   db.updateTable('virtual_patches')
@@ -297,7 +366,7 @@ export async function approveVirtualPatch(
   return rowToPatch(updated)
 }
 
-/** Operator rolls back a virtual patch, reverting its policy on the zig-waf controller if configured. */
+/** Operator rolls back a rolled-out virtual patch by republishing its site's policy without it. */
 export async function rollbackVirtualPatch(
   patchId: number,
   actor: string,
@@ -308,20 +377,20 @@ export async function rollbackVirtualPatch(
   if (!row)
     throw new HttpError(404, 'Virtual patch not found')
   const patch = rowToPatch(row)
+  if (patch.status !== 'rolled_out')
+    throw new HttpError(409, `Virtual patch ${patchId} is ${patch.status.replace('_', ' ')}, not rolled out.`)
 
-  const client = createFederatedWafClient(override)
-  if (client) {
-    await client.advanceRollout(patch.policyName, {
-      action: 'rollback',
-      previousVersion: patch.policyVersion,
-      reason,
-    })
-  }
+  // Rolling back one patch republishes the site's bundle without it, so the site's other
+  // patches stay in force.
+  const client = requireController(override)
+  const remaining = rolledOutOnSite(patch.site).filter(p => p.id !== patch.id)
+  const policyVersion = String(await publishSiteBundle(client, patch.site, remaining, patch.hostId))
 
   const now = new Date().toISOString()
   db.updateTable('virtual_patches')
     .set({
       status: 'rolled_back',
+      policy_version: policyVersion,
       rolled_back_by: actor,
       rolled_back_at: now,
       reason: reason.trim() || patch.reason,
@@ -336,7 +405,7 @@ export async function rollbackVirtualPatch(
     targetType: 'virtual_patch',
     targetId: patchId,
     reason,
-    metadata: { cveId: patch.cveId, site: patch.site, policyName: patch.policyName, policyVersion: patch.policyVersion },
+    metadata: { cveId: patch.cveId, site: patch.site, policyName: patch.policyName, policyVersion },
   })
 
   const updated = db.selectFrom('virtual_patches').selectAll().where('id', '=', patchId).first() as Record<string, unknown>

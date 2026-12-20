@@ -31,8 +31,10 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
   let server: ReturnType<typeof Bun.serve>
   let controllerUrl: string
   let hostNodeId: string
-  const publishedPolicies: Array<{ name: string, version: string, body: unknown }> = []
-  const rolloutsAdvanced: Array<{ name: string, body: unknown }> = []
+  const publishedPolicies: Array<{ name: string, version: number, content: string }> = []
+  const assignments: Array<{ name: string, version: number, nodeIds: string[] }> = []
+  // The controller's latest version per policy; publishing anything but the next one conflicts.
+  const latestVersions = new Map<string, number>([['site-shop-example', 3]])
 
   beforeAll(async () => {
     await freshDatabase()
@@ -64,20 +66,26 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
         }
         if (url.pathname === '/api/v1/policies' && req.method === 'GET') {
           return Response.json({
-            policies: [{ name: 'site-shop-example', latest_version: '3' }],
+            policies: [...latestVersions].map(([name, latest]) => ({ name, latest_version: latest })),
           })
         }
         if (url.pathname === '/api/v1/policies' && req.method === 'POST') {
-          const body = await req.json() as { name?: string }
-          const version = String(publishedPolicies.length + 1)
-          publishedPolicies.push({ name: body.name ?? 'unknown', version, body })
-          return Response.json({ name: body.name ?? 'unknown', version })
+          // PolicyPublication: exactly name, an integer version, and the SecLang content.
+          const body = await req.json() as Record<string, unknown>
+          const keys = Object.keys(body).sort().join(',')
+          if (keys !== 'content,name,version' || typeof body.name !== 'string' || typeof body.content !== 'string' || !Number.isInteger(body.version))
+            return Response.json({ error: `not a PolicyPublication: ${keys}` }, { status: 422 })
+          if (body.version !== (latestVersions.get(body.name) ?? 0) + 1)
+            return Response.json({ error: 'version exists or skips' }, { status: 409 })
+          latestVersions.set(body.name, body.version as number)
+          publishedPolicies.push({ name: body.name, version: body.version as number, content: body.content })
+          return Response.json({ name: body.name, version: body.version, content: body.content })
         }
-        if (url.pathname.startsWith('/api/v1/rollouts/') && url.pathname.endsWith('/advance')) {
+        if (url.pathname.startsWith('/api/v1/rollouts/') && url.pathname.endsWith('/assign') && req.method === 'POST') {
           const name = decodeURIComponent(url.pathname.split('/')[4] ?? '')
-          const body = await req.json()
-          rolloutsAdvanced.push({ name, body })
-          return Response.json({ name, version: '1', assigned: 1, healthy: 1, unconfirmed: 0, unresponsive: 0 })
+          const body = await req.json() as { version: number, node_ids: string[] }
+          assignments.push({ name, version: body.version, nodeIds: body.node_ids })
+          return Response.json({ name, version: body.version, assigned: body.node_ids.length, healthy: true, unconfirmed: 0, unresponsive: 0 })
         }
         if (url.pathname.startsWith('/api/v1/rollouts/') && url.pathname.endsWith('/drift'))
           return Response.json({ count: 0, drifted: [] })
@@ -151,27 +159,49 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
       }],
     })
 
-    const proposals = proposeVirtualPatchesForHost(host.id as number)
-    expect(proposals.length).toBe(1)
-    expect(proposals[0]!.status).toBe('proposed')
-    expect(proposals[0]!.mode).toBe('detection')
-    expect(proposals[0]!.secRule).toContain('CVE-2026-12345')
+    const controller = { baseUrl: controllerUrl, token: 'ops-token' }
+    // No controller, no rollout: approving would otherwise record a patch nothing enforces.
+    const unconfigured = proposeVirtualPatchesForHost(host.id as number)
+    await expect(approveVirtualPatch(unconfigured[0]!.id, 'ops@example.com', 'No controller')).rejects.toThrow(/No zig-waf controller/)
 
-    const rolled = await approveVirtualPatch(proposals[0]!.id, 'ops@example.com', 'Mitigate KEV until upgrade', {
-      baseUrl: controllerUrl,
-      token: 'ops-token',
+    // A second web-facing CVE on the same site gets its own rule id.
+    ingestCveExposure(host, {
+      inventoryRun: 'run-vpatch-2',
+      exposures: [
+        { package: 'nginx', ecosystem: 'dpkg', installedVersion: '1.24.0-1', fixedVersion: '1.24.0-2', cveId: 'CVE-2026-12345', cvss: 9.8, severity: 'critical', kev: true },
+        { package: 'httpd', ecosystem: 'dpkg', installedVersion: '2.4.57', cveId: 'CVE-2026-23456', cvss: 9.1, severity: 'critical', kev: false },
+      ],
     })
+    const proposals = proposeVirtualPatchesForHost(host.id as number)
+    expect(proposals.length).toBe(2)
+    expect(proposals.every(p => p.status === 'proposed' && p.mode === 'detection')).toBe(true)
+    const [first, second] = proposals
+    expect(first!.ruleId).not.toBe(second!.ruleId)
+    for (const p of proposals)
+      expect(p.secRule).toContain(`"id:${p.ruleId},`)
+
+    const rolled = await approveVirtualPatch(first!.id, 'ops@example.com', 'Mitigate KEV until upgrade', controller)
     expect(rolled.status).toBe('rolled_out')
     expect(rolled.approvedBy).toBe('ops@example.com')
-    expect(publishedPolicies.some(p => p.name === rolled.policyName)).toBe(true)
+    expect(rolled.policyVersion).toBe('4')
+    const both = await approveVirtualPatch(second!.id, 'ops@example.com', 'Mitigate httpd too', controller)
+    expect(both.policyVersion).toBe('5')
+    // The site's policy holds both patches, so the second did not replace the first.
+    const v5 = publishedPolicies.find(p => p.name === rolled.policyName && p.version === 5)!
+    expect(v5.content).toContain(`id:${first!.ruleId},`)
+    expect(v5.content).toContain(`id:${second!.ruleId},`)
+    expect(assignments.at(-1)).toEqual({ name: rolled.policyName, version: 5, nodeIds: [hostNodeId] })
 
-    const reverted = await rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Package upgraded to 1.24.0-2', {
-      baseUrl: controllerUrl,
-      token: 'ops-token',
-    })
+    const reverted = await rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Package upgraded to 1.24.0-2', controller)
     expect(reverted.status).toBe('rolled_back')
     expect(reverted.rolledBackBy).toBe('ops@example.com')
-    expect(rolloutsAdvanced.length).toBeGreaterThanOrEqual(2)
+    const v6 = publishedPolicies.find(p => p.name === rolled.policyName && p.version === 6)!
+    expect(v6.content).not.toContain(`id:${first!.ruleId},`)
+    expect(v6.content).toContain(`id:${second!.ruleId},`)
+    expect(assignments.at(-1)?.version).toBe(6)
+
+    await expect(rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Again', controller)).rejects.toThrow(/not rolled out/)
+    await expect(approveVirtualPatch(rolled.id, 'ops@example.com', 'Back on', controller)).rejects.toThrow(/cannot be rolled out/)
   })
 })
 
