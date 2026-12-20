@@ -28,6 +28,7 @@ import { updateHostFeeds } from './feeds'
 export interface DaemonLoopOptions {
   dataDir: string
   agentVersion?: string
+  /** Milliseconds between ticks (default 30 s, at least 50). */
   intervalMs?: number
   engineOptions?: EngineClientOptions
   fetchImpl?: typeof fetch
@@ -219,6 +220,16 @@ async function executeHostCommand(
   }
 }
 
+export const DEFAULT_DAEMON_INTERVAL_MS = 30_000
+const MIN_DAEMON_INTERVAL_MS = 50
+
+/** A usable tick interval: the default for a missing or non-finite value, never under 50 ms. */
+export function normalizeIntervalMs(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value))
+    return DEFAULT_DAEMON_INTERVAL_MS
+  return Math.max(MIN_DAEMON_INTERVAL_MS, value)
+}
+
 /**
  * Long-running autonomous host daemon agent loop with graceful shutdown.
  */
@@ -376,7 +387,7 @@ export class GuardianDaemonAgent {
     await this.runTick()
     if (this.stopped)
       return
-    const intervalMs = Math.max(50, this.options.intervalMs ?? 30_000)
+    const intervalMs = normalizeIntervalMs(this.options.intervalMs)
     this.timer = setInterval(() => {
       if (!this.stopped)
         void this.runTick()

@@ -14,6 +14,7 @@ import {
   runUpdateCommand,
   runWatchCommand,
 } from './commands'
+import { parseDurationMs } from './duration'
 
 function emit(result: CommandResult, json?: boolean): void {
   if (json)
@@ -161,10 +162,15 @@ export function createCLI(ctx: CliContext = {}) {
     .option('--service-dir <dir>', 'Override service directory for install/uninstall')
     .option('--once', 'Run one autonomous heartbeat, spool-flush, and command-poll tick and exit')
     .option('--foreground', 'Run the autonomous daemon loop in the foreground until SIGTERM/SIGINT')
-    .option('--interval <ms>', 'Polling interval in milliseconds for --foreground mode')
+    .option('--interval <duration>', 'Polling interval for --foreground: milliseconds, or 500ms, 30s, 5m, 1h (default 30s)')
     .action(async (action: string, options: Record<string, unknown>) => {
       if (!['start', 'stop', 'status', 'install', 'uninstall'].includes(action)) {
         emit({ exitCode: 4, data: { error: `Unknown daemon action "${action}"` }, humanText: 'Expected daemon action: start, stop, status, install, or uninstall.' }, Boolean(options.json))
+        return
+      }
+      const intervalMs = options.interval === undefined ? undefined : parseDurationMs(String(options.interval))
+      if (intervalMs === null || (intervalMs !== undefined && intervalMs < 1000)) {
+        emit({ exitCode: 4, data: { error: `Invalid --interval "${String(options.interval)}"` }, humanText: 'Error: --interval takes milliseconds or a duration such as 30s or 5m, of at least one second.' }, Boolean(options.json))
         return
       }
       const res = await runDaemonCommand(action as 'start' | 'stop' | 'status' | 'install' | 'uninstall', {
@@ -172,7 +178,7 @@ export function createCLI(ctx: CliContext = {}) {
         serviceDir: options.serviceDir ? String(options.serviceDir) : undefined,
         once: Boolean(options.once),
         foreground: Boolean(options.foreground),
-        intervalMs: options.interval ? Number(options.interval) : undefined,
+        intervalMs,
       }, defaultCtx)
       emit(res, Boolean(options.json))
     })
@@ -213,3 +219,4 @@ export function createCLI(ctx: CliContext = {}) {
 export * from './commands'
 export * from './daemon-loop'
 export * from './service'
+export * from './duration'

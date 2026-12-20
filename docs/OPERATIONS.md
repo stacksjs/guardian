@@ -53,8 +53,8 @@ guardian quarantine prune --include-orphans --yes   # also delete blobs no recor
 
 # Autonomous host daemon (heartbeats, offline spool flush, remote commands)
 guardian enrol https://guardian.example.com gde_...
-guardian daemon install
-guardian daemon start --foreground --interval 30000
+guardian daemon install                          # launchd or systemd runs `daemon start --foreground`
+guardian daemon start --foreground --interval 30s
 guardian daemon start --once --json
 
 # Day-2 operational diagnostics

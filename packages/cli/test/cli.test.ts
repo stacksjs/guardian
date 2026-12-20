@@ -5,7 +5,10 @@ import * as path from 'node:path'
 import * as zlib from 'node:zlib'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, validateScanReportForIngest } from '@guardian/core'
 import {
+  currentCliCommand,
   installDaemonService,
+  normalizeIntervalMs,
+  parseDurationMs,
   runAuditCommand,
   runDaemonCommand,
   runDoctorCommand,
@@ -199,9 +202,13 @@ describe('@guardian/cli commands', () => {
     const mac2 = installDaemonService({ platform: 'darwin', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
     expect(mac2.changed).toBe(false)
 
+    // The service runs the daemon loop itself, not the start command that only checks in.
+    expect(mac1.content).toContain('<string>/usr/local/bin/guardian</string>\n    <string>daemon</string>\n    <string>start</string>\n    <string>--foreground</string>')
+
     const lin1 = installDaemonService({ platform: 'linux', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
     expect(lin1.changed).toBe(true)
     expect(lin1.content).toContain('MemoryMax=128M')
+    expect(lin1.content).toContain('ExecStart="/usr/local/bin/guardian" "daemon" "start" "--foreground"')
     const lin2 = installDaemonService({ platform: 'linux', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
     expect(lin2.changed).toBe(false)
 
@@ -324,5 +331,50 @@ describe('engine fail-closed behaviour in the CLI', () => {
     finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('daemon service command line and interval', () => {
+  it('runs Bun and the script when installed from source, and quotes paths for each service manager', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-service-quote-'))
+    try {
+      const command = ['/opt/bun dir/bun', '/srv/guardian & co/bin/guardian.ts']
+      const mac = installDaemonService({ platform: 'darwin', serviceDir: dir, dataDir: '/data/100%', command })
+      expect(mac.content).toContain('<string>/opt/bun dir/bun</string>\n    <string>/srv/guardian &amp; co/bin/guardian.ts</string>')
+      const linux = installDaemonService({ platform: 'linux', serviceDir: dir, dataDir: '/data/100%', command })
+      expect(linux.content).toContain('ExecStart="/opt/bun dir/bun" "/srv/guardian & co/bin/guardian.ts" "daemon" "start" "--foreground"')
+      expect(linux.content).toContain('Environment="GUARDIAN_DATA_DIR=/data/100%%"')
+      expect(currentCliCommand()[0]).toBe(process.execPath)
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a plain `daemon start`, which used to exit after writing a pid file', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-daemon-start-'))
+    try {
+      const res = await runDaemonCommand('start', {}, { dataDir: dir })
+      expect(res.exitCode).toBe(4)
+      expect(res.humanText).toContain('--foreground')
+      expect(fs.existsSync(path.join(dir, 'daemon.pid'))).toBe(false)
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('parses intervals with units and rejects what is not one', () => {
+    expect(parseDurationMs('30000')).toBe(30_000)
+    expect(parseDurationMs('500ms')).toBe(500)
+    expect(parseDurationMs('30s')).toBe(30_000)
+    expect(parseDurationMs('5m')).toBe(300_000)
+    expect(parseDurationMs('1h')).toBe(3_600_000)
+    expect(parseDurationMs('30 seconds')).toBeNull()
+    expect(parseDurationMs('')).toBeNull()
+    expect(parseDurationMs('-5s')).toBeNull()
+    expect(normalizeIntervalMs(Number.NaN)).toBe(30_000)
+    expect(normalizeIntervalMs(undefined)).toBe(30_000)
+    expect(normalizeIntervalMs(1)).toBe(50)
   })
 })

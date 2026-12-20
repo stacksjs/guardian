@@ -799,7 +799,7 @@ export async function runDaemonCommand(
   if (options.foreground) {
     const agent = new GuardianDaemonAgent({
       dataDir: paths.dir,
-      intervalMs: options.intervalMs ?? 30_000,
+      intervalMs: options.intervalMs,
       engineOptions: ctx.engineOptions,
       fetchImpl: ctx.fetchImpl,
     })
@@ -812,7 +812,11 @@ export async function runDaemonCommand(
       }
       process.on('SIGTERM', shutdown)
       process.on('SIGINT', shutdown)
-      options.signal?.addEventListener('abort', shutdown, { once: true })
+      // A signal that fired during the first tick would never call a listener added now.
+      if (options.signal?.aborted)
+        shutdown()
+      else
+        options.signal?.addEventListener('abort', shutdown, { once: true })
     })
     return {
       exitCode: 0,
@@ -821,13 +825,17 @@ export async function runDaemonCommand(
     }
   }
 
-  fs.writeFileSync(paths.pidFile, `${process.pid}\n`, { mode: 0o600 })
-  const engine = new EngineClient(ctx.engineOptions)
-  const healthy = await engine.ping()
+  // Plain `start` used to write a pid file and exit, which looked like a running daemon to
+  // `status` and made launchd restart it every ten seconds without a single tick running.
   return {
-    exitCode: healthy ? 0 : 4,
-    data: { started: true, pid: process.pid, engineHealthy: healthy },
-    humanText: `Guardian daemon active (pid ${process.pid}).`,
+    exitCode: 4,
+    data: { error: 'Choose how to run the daemon' },
+    humanText: [
+      'The daemon runs under a service manager or in this terminal:',
+      '  guardian daemon install          install it as a launchd or systemd service',
+      '  guardian daemon start --foreground   run the loop here until Ctrl-C',
+      '  guardian daemon start --once         run a single tick and exit',
+    ].join('\n'),
   }
 }
 
