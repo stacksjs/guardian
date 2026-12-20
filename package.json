@@ -43,7 +43,7 @@
     "release:major": "./buddy release --bump major",
     "changelog": "./buddy changelog",
     "generate": "./buddy generate",
-    "typecheck": "bun run typecheck:app && bun run typecheck:tests && bun run typecheck:packages",
+    "typecheck": "bun run typecheck:app && bun run typecheck:tests && bun run typecheck:packages && bun run typecheck:views",
     "typecheck:app": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false",
     "typecheck:tests": "bun x --bun tsc --noEmit -p tsconfig.tests.json --pretty false",
     "typecheck:packages": "bun run --cwd packages/core typecheck && bun run --cwd packages/cli typecheck",
