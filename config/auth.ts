@@ -1,5 +1,6 @@
 import type { AuthConfig } from '@stacksjs/types'
 import { env } from '@stacksjs/env'
+import { isProductionEnv } from '../app/Guardian/app-key'
 
 const tokenExpiry = env.AUTH_TOKEN_EXPIRY || 60 * 60 * 1000
 
@@ -119,18 +120,23 @@ export default {
    * Browser cookie attributes shared by issuance and logout.
    *
    * Leave `maxAge` unset for framework browser sessions: their actual issued
-   * token lifetime is authoritative. `secure` also defaults from APP_URL.
+   * token lifetime is authoritative. Elsewhere `secure` defaults from APP_URL; in production the
+   * session cookie is always `secure`, so an APP_URL written without https:// cannot send it in
+   * plaintext.
    */
   cookie: {
     name: 'auth-token',
     path: '/',
     sameSite: 'Lax',
     // domain: '.example.com',
-    // secure: true,
+    ...(isProductionEnv(env.APP_ENV) ? { secure: true } : {}),
   },
 
   /**
-   * The token abilities that are granted by default.
+   * The token abilities that are granted by default. Guardian authorizes every route by the
+   * account's role (admin, auditor, viewer), and none checks a token ability, so this grants
+   * nothing a role does not. The framework reads '*' as a full administrator session, which only
+   * its impersonation start needs, and Guardian registers no route that starts one.
    */
   defaultAbilities: ['*'],
 

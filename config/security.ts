@@ -1,4 +1,19 @@
 import type { SecurityConfig } from '@stacksjs/types'
+import { env } from '@stacksjs/env'
+
+/**
+ * The proxies whose forwarding headers are believed. The framework's default trusts every
+ * loopback, private and link-local address, so on a network shared with other machines any of
+ * them could name itself as a different client, and spend that client's enrolment and request
+ * budgets or write a false address into the audit log. Guardian trusts only this machine (a
+ * reverse proxy on the same box) unless TRUSTED_PROXIES names the load balancer in front of it.
+ */
+export const TRUSTED_PROXIES_DEFAULT = ['127.0.0.0/8', '::1']
+
+export function trustedProxiesFrom(value: string | undefined): string[] {
+  const listed = (value ?? '').split(',').map(entry => entry.trim()).filter(Boolean)
+  return listed.length > 0 ? listed : TRUSTED_PROXIES_DEFAULT
+}
 
 /**
  * **Services**
@@ -35,10 +50,8 @@ export default {
     scale: 1,
   },
 
-  // Proxies whose forwarding headers name the client. Unset trusts loopback
-  // and private networks; list your load balancer's ranges instead when other
-  // hosts share that network, or [] when nothing sits in front of the app.
-  // trustedProxies: ['10.0.0.0/8'],
+  // Proxies whose forwarding headers name the client: this machine, or what TRUSTED_PROXIES lists.
+  trustedProxies: trustedProxiesFrom(env.TRUSTED_PROXIES),
 
   firewall: {
     enabled: true,

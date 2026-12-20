@@ -531,6 +531,13 @@ const envSchema = defineEnv({
     validation: schema.string(),
     default: '',
   },
+
+  // Comma-separated addresses or CIDR ranges of the proxies in front of Guardian whose forwarding
+  // headers name the client. Empty trusts only this machine (see config/security.ts).
+  TRUSTED_PROXIES: {
+    validation: schema.string(),
+    default: '',
+  },
 })
 
 export default envSchema

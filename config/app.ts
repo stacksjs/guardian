@@ -29,7 +29,9 @@ export default {
   timezone: 'America/Los_Angeles',
   locale: 'en',
   fallbackLocale: 'en',
-  cipher: 'aes-256-cbc',
+  // Not read: @stacksjs/security encrypts with AES-256-GCM, keyed from APP_KEY. Named here so the
+  // configuration does not claim a cipher nothing uses.
+  cipher: 'aes-256-gcm',
 
   // /sitemap.xml and /robots.txt are generated from resources/views, in dev
   // and production alike. A page that says `noindex` (a robots meta tag, or

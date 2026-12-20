@@ -233,6 +233,11 @@ With `APP_ENV=production` the server does not boot unless `APP_KEY` is a real ke
 placeholder, and at least 32 bytes (`./buddy key:generate` writes one). There is no default key,
 since a default would be the same published key on every install that forgot to set one.
 
+Guardian believes `X-Forwarded-For` and similar headers only from a proxy on the same machine.
+Behind a load balancer elsewhere, list its addresses or ranges in `TRUSTED_PROXIES`
+(comma-separated); otherwise every request appears to come from the balancer. In production the
+session cookie is always sent with `Secure`.
+
 ## Alert Webhooks and SSRF Safety
 
 Alert webhooks sign every delivery with HMAC-SHA256 using `X-Guardian-Timestamp` and `X-Guardian-Signature: sha256=<hex>` over `${timestamp}.${rawBody}`:
