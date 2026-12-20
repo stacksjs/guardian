@@ -6,6 +6,7 @@
       "name": "guardian",
       "dependencies": {
         "@stacksjs/actions": "^0.75.805",
+        "@stacksjs/desktop-build": "^0.75.805",
         "@stacksjs/env": "^0.75.805",
         "@stacksjs/path": "^0.75.805",
         "@stacksjs/stx": "0.2.1021",

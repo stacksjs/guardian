@@ -15,9 +15,32 @@ import * as path from 'node:path'
 import process from 'node:process'
 import { DesktopAgentService } from './agent-service'
 import { type DesktopPlatform, bundleLayout, dataDir, runtimeSupports, windowArgs } from './bundle'
+import { createLoopbackGuard } from './loopback-guard'
 
 const APP_NAME = 'Guardian'
 const STARTUP_TIMEOUT_MS = 15_000
+/** The agent's one stdout line for the launcher: its port and the window's single-use launch URLs. */
+const READY_PREFIX = 'GUARDIAN_AGENT_READY '
+
+export interface AgentHandshake {
+  port: number
+  windowUrl: string
+  trayUrl: string
+}
+
+export function parseAgentHandshake(line: string): AgentHandshake | null {
+  if (!line.startsWith(READY_PREFIX))
+    return null
+  try {
+    const value = JSON.parse(line.slice(READY_PREFIX.length)) as Partial<AgentHandshake>
+    if (!Number.isInteger(value.port) || (value.port as number) <= 0 || typeof value.windowUrl !== 'string' || typeof value.trayUrl !== 'string')
+      return null
+    return { port: value.port as number, windowUrl: value.windowUrl, trayUrl: value.trayUrl }
+  }
+  catch {
+    return null
+  }
+}
 
 async function runBundledAgent(): Promise<void> {
   const port = Number(process.env.GUARDIAN_AGENT_PORT ?? 0)
@@ -26,10 +49,16 @@ async function runBundledAgent(): Promise<void> {
   })
   await agent.start()
 
+  let boundPort = 0
+  const guard = createLoopbackGuard({ port: () => boundPort })
+
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port,
     async fetch(req) {
+      const denied = guard.check(req)
+      if (denied)
+        return denied
       const url = new URL(req.url)
       try {
         if (url.pathname === '/api/desktop/status')
@@ -76,7 +105,13 @@ async function runBundledAgent(): Promise<void> {
     },
   })
 
-  console.log(`GUARDIAN_AGENT_PORT=${server.port}`)
+  boundPort = server.port ?? 0
+  const handshake: AgentHandshake = {
+    port: boundPort,
+    windowUrl: guard.launchUrl(guard.mintLaunchToken(), '/dashboard'),
+    trayUrl: guard.launchUrl(guard.mintLaunchToken(), '/app/tray'),
+  }
+  console.log(`${READY_PREFIX}${JSON.stringify(handshake)}`)
   const shutdown = async () => {
     server.stop(true)
     await agent.stop()
@@ -109,35 +144,35 @@ if (import.meta.main) {
     stderr: 'inherit',
   })
 
-  let boundPort = rememberedPort
+  let handshake: AgentHandshake | null = null
   const deadline = Date.now() + STARTUP_TIMEOUT_MS
   const reader = agentProc.stdout.getReader()
   const decoder = new TextDecoder()
   let buf = ''
-  while (Date.now() < deadline) {
+  while (!handshake && Date.now() < deadline) {
     const chunk = await reader.read()
     if (chunk.done)
       break
-    buf += decoder.decode(chunk.value)
-    const match = /GUARDIAN_AGENT_PORT=(\d+)/.exec(buf)
-    if (match) {
-      boundPort = Number(match[1])
-      break
+    buf += decoder.decode(chunk.value, { stream: true })
+    let newline = buf.indexOf('\n')
+    while (!handshake && newline >= 0) {
+      handshake = parseAgentHandshake(buf.slice(0, newline).trim())
+      buf = buf.slice(newline + 1)
+      newline = buf.indexOf('\n')
     }
   }
   reader.releaseLock()
 
-  if (!boundPort) {
+  if (!handshake) {
     agentProc.kill('SIGTERM')
     console.error(`[${APP_NAME}] Agent server did not report a port within ${STARTUP_TIMEOUT_MS}ms.`)
     process.exit(1)
   }
-  fs.writeFileSync(portFile, `${boundPort}\n`, { mode: 0o600 })
+  fs.writeFileSync(portFile, `${handshake.port}\n`, { mode: 0o600 })
 
-  const baseUrl = `http://127.0.0.1:${boundPort}`
   const args = windowArgs({
-    url: `${baseUrl}/dashboard`,
-    trayUrl: `${baseUrl}/app/tray`,
+    url: handshake.windowUrl,
+    trayUrl: handshake.trayUrl,
     title: APP_NAME,
     width: 1120,
     height: 740,
