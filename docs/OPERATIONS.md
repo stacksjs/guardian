@@ -143,6 +143,11 @@ a restore needs the signature override (`--override`) even when nothing matches.
 
 ## Standard Security Exports & Compliance
 
+`GET /api/operator/detections` answers one page, newest first: `limit` (default 200, at most
+1000) and `before`, the `nextBefore` of the previous page, which is null on the last one. Grouped by
+signature, the groups count every match. The CSV and SARIF exports hold every match, whatever the
+page; the CSV is streamed.
+
 - **SARIF 2.1.0:** `GET /api/operator/detections?format=sarif`, `guardian scan --format sarif`, `guardian host --format sarif`
 - **CycloneDX 1.5 VEX:** `GET /api/operator/cves?format=cyclonedx`, `guardian audit --format cyclonedx`
 - **STIX 2.1 Bundle:** `GET /api/operator/incidents?format=stix`

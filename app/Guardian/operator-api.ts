@@ -6,6 +6,7 @@
  * consistent.
  */
 import { HttpError } from '@stacksjs/error-handling'
+import { raw } from '@stacksjs/query-builder'
 import { diffPolicies, parsePolicy } from '../../packages/core/src/policy'
 import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES } from '../../packages/core/src/report'
 import { listAuditLogs, recordAudit } from './audit'
@@ -152,97 +153,168 @@ export interface DetectionFilter {
   groupBy?: string
 }
 
-/** List detections across the fleet with rich filters and optional grouping by signature (P10.07). */
-export function listDetections(filter: DetectionFilter = {}) {
-  const hosts = db.selectFrom('hosts').select(['id', 'name', 'platform']).get() as Array<{ id: number, name: string, platform: string }>
-  const hostMap = new Map<number, { name: string, platform: string }>()
-  for (const h of hosts)
-    hostMap.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
+/** A detection as the dashboard, the API and the exports show it. */
+export interface DetectionItem {
+  id: number
+  scanId: number
+  hostId: number
+  hostName: string
+  platform: string
+  path: string
+  containerPath: string | null
+  signature: string
+  source: string
+  severity: Severity
+  sha256: string | null
+  action: string
+  quarantineId: number | null
+  quarantineState: string | null
+  createdAt: string
+}
 
-  const scans = db.selectFrom('scans').selectAll().get() as Array<Record<string, unknown>>
-  const scanMap = new Map<number, Record<string, unknown>>()
-  for (const s of scans)
-    scanMap.set(Number(s.id), s)
+export interface DetectionGroup {
+  signature: string
+  source: string
+  severity: Severity
+  count: number
+  hosts: string[]
+  latestAt: string
+}
 
-  const quarantineRows = db.selectFrom('quarantine_items').selectAll().get() as Array<Record<string, unknown>>
-  const quarantineByDet = new Map<number, Record<string, unknown>>()
-  for (const q of quarantineRows) {
-    if (q.detection_id)
-      quarantineByDet.set(Number(q.detection_id), q)
-  }
+/** How many detections one list response holds, by default and at most. */
+export const DETECTION_PAGE = { default: 200, max: 1000 }
+const DETECTION_SCAN_PAGE = 500
 
-  const rows = db.selectFrom('detections').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
-  const sinceMs = filter.since ? Date.parse(filter.since) : Number.NaN
-  const untilMs = filter.until ? Date.parse(filter.until) : Number.NaN
+/** A LIKE pattern matching `text` anywhere, with LIKE's own wildcards in it taken literally. */
+function containsPattern(text: string): string {
+  return `%${text.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`
+}
 
-  const items = rows.map((d) => {
-    const scan = scanMap.get(Number(d.scan_id))
-    const hostId = scan ? Number(scan.host_id) : 0
-    const host = hostMap.get(hostId)
-    const q = quarantineByDet.get(Number(d.id))
-    return {
-      id: Number(d.id),
-      scanId: Number(d.scan_id),
-      hostId,
-      hostName: host?.name ?? `host-${hostId}`,
-      platform: host?.platform ?? 'linux',
-      path: String(d.path),
-      containerPath: d.container_path ? String(d.container_path) : null,
-      signature: String(d.signature),
-      source: String(d.source ?? 'clamav'),
-      severity: String(d.severity ?? 'high') as Severity,
-      sha256: d.sha256 ? String(d.sha256) : null,
-      action: String(d.action ?? 'reported'),
-      quarantineId: q ? Number(q.id) : null,
-      quarantineState: q ? String(q.state) : null,
-      createdAt: String(d.created_at ?? ''),
+/**
+ * Every detection the filter matches, newest first, one page at a time, enriched with its host
+ * and quarantine state. Only a page is held at once, so the list, its grouping and the exports
+ * cost memory by page, not by table.
+ *
+ * Severity, source, host, signature and hash narrow the query itself; a time bound is selected
+ * from its UTC day and then applied exactly, as every stored timestamp form starts with its day.
+ */
+export function* walkDetections(filter: DetectionFilter = {}, options: { before?: number, pageSize?: number } = {}): Generator<DetectionItem[]> {
+  const pageSize = options.pageSize ?? DETECTION_SCAN_PAGE
+  const sinceMs = filter.since ? parseUtcMs(filter.since) : Number.NaN
+  const untilMs = filter.until ? parseUtcMs(filter.until) : Number.NaN
+  const hosts = new Map<number, { name: string, platform: string }>()
+  for (const h of db.selectFrom('hosts').select(['id', 'name', 'platform']).get() as Array<{ id: number, name: string, platform: string }>)
+    hosts.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
+
+  let before = options.before && options.before > 0 ? options.before : Number.MAX_SAFE_INTEGER
+  for (;;) {
+    let query = db.selectFrom('detections').selectAll().where('id', '<', before)
+    if (filter.severity)
+      query = query.where('severity', '=', filter.severity)
+    if (filter.source)
+      query = query.where('source', '=', filter.source)
+    if (filter.hostId)
+      query = query.whereRaw(raw`scan_id IN (SELECT id FROM scans WHERE host_id = ${Math.trunc(Number(filter.hostId))})`)
+    if (filter.signature)
+      query = query.whereRaw(raw`lower(signature) LIKE ${containsPattern(filter.signature)} ESCAPE '\\'`)
+    if (filter.sha256)
+      query = query.whereRaw(raw`lower(sha256) LIKE ${containsPattern(filter.sha256)} ESCAPE '\\'`)
+    if (Number.isFinite(sinceMs))
+      query = query.where('created_at', '>=', utcDay(sinceMs))
+    if (Number.isFinite(untilMs))
+      query = query.where('created_at', '<', utcDay(untilMs + 86_400_000))
+    const rows = query.orderBy('id', 'desc').limit(pageSize).get() as Array<Record<string, unknown>>
+    if (rows.length === 0)
+      return
+    before = Number(rows[rows.length - 1]!.id)
+
+    const scanHost = new Map<number, number>()
+    const scanIds = [...new Set(rows.map(d => Number(d.scan_id)))]
+    for (const scan of db.selectFrom('scans').select(['id', 'host_id']).where('id', 'in', scanIds).get() as Array<{ id: number, host_id: number }>)
+      scanHost.set(Number(scan.id), Number(scan.host_id))
+    const quarantine = new Map<number, Record<string, unknown>>()
+    for (const q of db.selectFrom('quarantine_items').selectAll().where('detection_id', 'in', rows.map(d => Number(d.id))).get() as Array<Record<string, unknown>>)
+      quarantine.set(Number(q.detection_id), q)
+
+    const page: DetectionItem[] = []
+    for (const d of rows) {
+      const createdMs = parseUtcMs(d.created_at ? String(d.created_at) : null)
+      if (Number.isFinite(sinceMs) && !(createdMs >= sinceMs))
+        continue
+      if (Number.isFinite(untilMs) && !(createdMs <= untilMs))
+        continue
+      const hostId = scanHost.get(Number(d.scan_id)) ?? 0
+      const host = hosts.get(hostId)
+      const q = quarantine.get(Number(d.id))
+      page.push({
+        id: Number(d.id),
+        scanId: Number(d.scan_id),
+        hostId,
+        hostName: host?.name ?? `host-${hostId}`,
+        platform: host?.platform ?? 'linux',
+        path: String(d.path),
+        containerPath: d.container_path ? String(d.container_path) : null,
+        signature: String(d.signature),
+        source: String(d.source ?? 'clamav'),
+        severity: String(d.severity ?? 'high') as Severity,
+        sha256: d.sha256 ? String(d.sha256) : null,
+        action: String(d.action ?? 'reported'),
+        quarantineId: q ? Number(q.id) : null,
+        quarantineState: q ? String(q.state) : null,
+        createdAt: String(d.created_at ?? ''),
+      })
     }
-  }).filter((item) => {
-    if (filter.hostId && item.hostId !== filter.hostId)
-      return false
-    if (filter.severity && item.severity !== filter.severity)
-      return false
-    if (filter.source && item.source !== filter.source)
-      return false
-    if (filter.signature && !item.signature.toLowerCase().includes(filter.signature.toLowerCase()))
-      return false
-    if (filter.sha256 && !(item.sha256 ?? '').toLowerCase().includes(filter.sha256.toLowerCase()))
-      return false
-    if (Number.isFinite(sinceMs) && Date.parse(item.createdAt) < sinceMs)
-      return false
-    if (Number.isFinite(untilMs) && Date.parse(item.createdAt) > untilMs)
-      return false
-    return true
-  })
+    yield page
+    if (rows.length < pageSize)
+      return
+  }
+}
 
-  if (filter.groupBy === 'signature') {
-    const groups = new Map<string, { signature: string, source: string, severity: Severity, count: number, hosts: Set<string>, latestAt: string }>()
-    for (const item of items) {
-      const existing = groups.get(item.signature)
-      if (existing) {
-        existing.count++
-        existing.hosts.add(item.hostName)
-        if (item.createdAt > existing.latestAt)
-          existing.latestAt = item.createdAt
+/**
+ * The newest detections the filter matches, at most `limit` of them, older than `before` when it
+ * is given; `nextBefore` continues the list, and is null at its end. Grouped by signature, the
+ * groups cover every match, not only this page.
+ */
+export function listDetections(filter: DetectionFilter = {}, page: { limit?: number, before?: number } = {}): {
+  items: DetectionItem[]
+  grouped: DetectionGroup[] | null
+  nextBefore: number | null
+} {
+  const limit = Math.min(Math.max(Math.trunc(page.limit ?? DETECTION_PAGE.default) || DETECTION_PAGE.default, 1), DETECTION_PAGE.max)
+  const items: DetectionItem[] = []
+  let more = false
+  for (const batch of walkDetections(filter, { before: page.before })) {
+    for (const item of batch) {
+      if (items.length === limit) {
+        more = true
+        break
+      }
+      items.push(item)
+    }
+    if (more)
+      break
+  }
+  const nextBefore = more ? items[items.length - 1]!.id : null
+
+  if (filter.groupBy !== 'signature')
+    return { items, grouped: null, nextBefore }
+
+  // Newest first, so each group's first detection sets its source, severity and latest time.
+  const groups = new Map<string, { signature: string, source: string, severity: Severity, count: number, hosts: Set<string>, latestAt: string }>()
+  for (const batch of walkDetections(filter)) {
+    for (const item of batch) {
+      const group = groups.get(item.signature)
+      if (group) {
+        group.count++
+        group.hosts.add(item.hostName)
       }
       else {
-        groups.set(item.signature, {
-          signature: item.signature,
-          source: item.source,
-          severity: item.severity,
-          count: 1,
-          hosts: new Set([item.hostName]),
-          latestAt: item.createdAt,
-        })
+        groups.set(item.signature, { signature: item.signature, source: item.source, severity: item.severity, count: 1, hosts: new Set([item.hostName]), latestAt: item.createdAt })
       }
     }
-    return {
-      items,
-      grouped: [...groups.values()].map(g => ({ ...g, hosts: [...g.hosts] })).sort((a, b) => b.count - a.count),
-    }
   }
-
-  return { items, grouped: null }
+  const grouped = [...groups.values()].map(g => ({ ...g, hosts: [...g.hosts] })).sort((a, b) => b.count - a.count)
+  return { items, grouped, nextBefore }
 }
 
 /** Detection detail including scan, host, quarantine record, and related WAF/host events (P10.07). */
@@ -1489,7 +1561,8 @@ export function revokeEnrolmentToken(tokenId: number, actor: string) {
 }
 
 /** Export detections as RFC 4180 CSV with CSV-injection protection. */
-export function detectionsToCsv(items: ReturnType<typeof listDetections>['items']): string {
+/** Detections as CSV rows, after a header line unless `header` is false (for a later page). */
+export function detectionsToCsv(items: DetectionItem[], options: { header?: boolean } = {}): string {
   const cell = (v: unknown): string => {
     let s = String(v ?? '')
     if (/^[=+\-@\t\r]/.test(s))
@@ -1497,7 +1570,7 @@ export function detectionsToCsv(items: ReturnType<typeof listDetections>['items'
     return `"${s.replaceAll('"', '""')}"`
   }
   const header = ['id', 'host', 'severity', 'signature', 'source', 'path', 'sha256', 'action', 'createdAt']
-  const lines = [header.join(',')]
+  const lines = options.header === false ? [] : [header.join(',')]
   for (const item of items) {
     lines.push([
       item.id,
@@ -1511,7 +1584,7 @@ export function detectionsToCsv(items: ReturnType<typeof listDetections>['items'
       item.createdAt,
     ].map(cell).join(','))
   }
-  return `${lines.join('\n')}\n`
+  return lines.length === 0 ? '' : `${lines.join('\n')}\n`
 }
 
 export {

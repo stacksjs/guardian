@@ -1,13 +1,12 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { getDetectionDetail, listDetections, listHosts } from '../../../app/Guardian/operator-api'
+import { getDetectionDetail, listDetections } from '../../../app/Guardian/operator-api'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Detections'
 const navKey = 'detections'
-const hosts = listHosts()
-const initial = listDetections({ groupBy: 'signature' })
+const initial = listDetections()
 
 // `?id=<detection>` opens that detection, as incidents and risk deductions link to it.
 const requestedDetectionId = queryId(pageQuery().id)
@@ -30,6 +29,9 @@ const filterSearch = state('')
 const groupBySignature = state(false)
 const hasFiltered = state(false)
 const items = state<Array<Record<string, any>>>([])
+// The filter the shown list was loaded with, and where its next, older page starts.
+const appliedQuery = state('')
+const nextBefore = state<number | null>(null)
 const grouped = state<Array<Record<string, any>>>([])
 const selectedDetail = state<Record<string, any> | null>(openedDetection)
 const loading = state(false)
@@ -45,7 +47,30 @@ function resetFilters(): void {
   hasFiltered.set(false)
   items.set([])
   grouped.set([])
+  appliedQuery.set('')
+  nextBefore.set(null)
   errorMsg.set('')
+}
+
+async function loadOlder(): Promise<void> {
+  const before = nextBefore()
+  if (!before)
+    return
+  loading.set(true)
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/detections?${appliedQuery()}&before=${before}`)
+    if (!res.ok) throw new Error(`Failed to load older detections (${res.status})`)
+    const data = await res.json()
+    items.set([...items(), ...(data.items || [])])
+    nextBefore.set(data.nextBefore ?? null)
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Unable to load older detections.')
+  }
+  finally {
+    loading.set(false)
+  }
 }
 
 async function loadDetections(): Promise<void> {
@@ -67,6 +92,8 @@ async function loadDetections(): Promise<void> {
     if (!res.ok) throw new Error(`Failed to load detections (${res.status})`)
     const data = await res.json()
     items.set(data.items || [])
+    appliedQuery.set(params.toString())
+    nextBefore.set(data.nextBefore ?? null)
     grouped.set(data.grouped || [])
     hasFiltered.set(true)
   }
@@ -176,7 +203,7 @@ async function openDetail(id: number): Promise<void> {
 
 <section :if="hasFiltered() && !groupBySignature()" class="overflow-hidden mb-6 gd-panel">
   <div class="p-4 border-b gd-border">
-    <h2 class="font-semibold text-sm">Filtered detections (<span x-text="items().length"></span>)</h2>
+    <h2 class="font-semibold text-sm">Filtered detections (<span x-text="nextBefore() ? `newest ${items().length}` : items().length"></span>)</h2>
   </div>
   <div class="overflow-x-auto">
     <table class="gd-table">
@@ -205,6 +232,9 @@ async function openDetail(id: number): Promise<void> {
         </tr>
       </tbody>
     </table>
+  </div>
+  <div :if="nextBefore()" class="p-4 border-t gd-border">
+    <button type="button" class="gd-btn gd-btn-secondary" @click="loadOlder()" :disabled="loading()">Load older detections</button>
   </div>
 </section>
 
@@ -248,6 +278,9 @@ async function openDetail(id: number): Promise<void> {
         </tbody>
       </table>
     </div>
+    @if(initial.nextBefore)
+      <p class="p-4 text-xs border-t gd-border gd-muted">Showing the newest {{ initial.items.length }} detections. Apply a filter to narrow them, or export CSV for every one.</p>
+    @endif
   @endif
 </section>
 

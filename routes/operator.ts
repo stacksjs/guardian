@@ -59,6 +59,7 @@ import {
   unsuppressFinding,
   updatePolicyRecord,
   updateSiteGraduationChecks,
+  walkDetections,
 } from '../app/Guardian/operator-api'
 import { getSettingsSnapshot, updateSettings } from '../app/Guardian/settings'
 
@@ -77,6 +78,16 @@ function queryParam(request: any, key: string): string | undefined {
   catch {
     return undefined
   }
+}
+
+/** A whole number of at least 1 from the query string, absent when not given; anything else is a 422. */
+function positiveIntParam(request: any, key: string): number | undefined {
+  const value = queryParam(request, key)
+  if (value === undefined || value === '')
+    return undefined
+  if (!/^\d{1,15}$/.test(value) || Number(value) < 1)
+    throw new HttpError(422, `${key} must be a whole number of at least 1`)
+  return Number(value)
 }
 
 route.get('/me', async (request: any) => {
@@ -116,9 +127,8 @@ route.get('/search', (request: any) => {
 }).middleware('auth').middleware('viewer')
 
 route.get('/detections', (request: any) => {
-  const hostId = queryParam(request, 'hostId')
-  const data = listDetections({
-    hostId: hostId ? Number(hostId) : undefined,
+  const filter = {
+    hostId: positiveIntParam(request, 'hostId'),
     severity: queryParam(request, 'severity'),
     signature: queryParam(request, 'signature'),
     source: queryParam(request, 'source'),
@@ -126,10 +136,29 @@ route.get('/detections', (request: any) => {
     since: queryParam(request, 'since'),
     until: queryParam(request, 'until'),
     groupBy: queryParam(request, 'groupBy'),
-  })
+  }
   const format = queryParam(request, 'format')
+  // An export holds every match, so it walks them a page at a time rather than one list.
   if (format === 'csv') {
-    return new Response(detectionsToCsv(data.items), {
+    const pages = walkDetections(filter)
+    let started = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const encoder = new TextEncoder()
+        if (!started) {
+          started = true
+          controller.enqueue(encoder.encode(detectionsToCsv([])))
+          return
+        }
+        const next = pages.next()
+        if (next.done) {
+          controller.close()
+          return
+        }
+        controller.enqueue(encoder.encode(detectionsToCsv(next.value, { header: false })))
+      },
+    })
+    return new Response(body, {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -138,7 +167,10 @@ route.get('/detections', (request: any) => {
     })
   }
   if (format === 'sarif') {
-    return new Response(JSON.stringify(detectionsToSarif(data.items), null, 2), {
+    const items = []
+    for (const page of walkDetections(filter))
+      items.push(...page)
+    return new Response(JSON.stringify(detectionsToSarif(items), null, 2), {
       status: 200,
       headers: {
         'Content-Type': 'application/sarif+json; charset=utf-8',
@@ -146,7 +178,10 @@ route.get('/detections', (request: any) => {
       },
     })
   }
-  return response.json(data)
+  return response.json(listDetections(filter, {
+    limit: positiveIntParam(request, 'limit'),
+    before: positiveIntParam(request, 'before'),
+  }))
 }).middleware('auth').middleware('viewer')
 
 route.get('/detections/{id}', (request: any) => {
