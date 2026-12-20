@@ -6,6 +6,7 @@
  * are skipped until finished, quarantines detections automatically, and exposes typed state for
  * both the native sidebar screens and the tray popover.
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -29,6 +30,7 @@ import {
   loadPolicyFromFile,
   saveEnrolmentConfig,
   savePolicyToFile,
+  shouldExcludePath,
   verdictOutcome,
 } from '../../packages/core/src/index'
 import { FULL_DISK_ACCESS_SETTINGS_URL } from './bundle'
@@ -57,8 +59,11 @@ export interface WatchEventEntry {
   path: string
   clean: boolean
   signature: string | null
-  /** `unscanned`: a limit stopped the scan or it failed, so the file is neither clean nor a threat. */
-  action: 'clean' | 'quarantined' | 'reported' | 'blocked' | 'unscanned'
+  /**
+   * `unscanned`: a limit stopped the scan or it failed, so the file is neither clean nor a threat.
+   * `allowed`: the user restored this exact file over its detection.
+   */
+  action: 'clean' | 'quarantined' | 'reported' | 'blocked' | 'unscanned' | 'allowed'
 }
 
 const DETECTION_ACTIONS: ReadonlySet<WatchEventEntry['action']> = new Set(['quarantined', 'reported', 'blocked'])
@@ -121,6 +126,7 @@ export class DesktopAgentService {
 
   private watchers: fs.FSWatcher[] = []
   private nativeWatcher: ZavFfiWatcherHandle | null = null
+  private nativeWatchedCount = 0
   private watchMode: 'zav-fsevents' | 'fs-watch' | 'stopped' = 'stopped'
   private debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private watchEvents: WatchEventEntry[] = []
@@ -373,9 +379,11 @@ export class DesktopAgentService {
     if (process.platform === 'darwin' && this.engine.hasNativeFfi()) {
       try {
         const policy = this.loadPolicy()
+        // zav's watcher takes path prefixes, so it skips those itself; glob exclusions such as
+        // **/node_modules/** are applied to its results below.
         const excludes = [
           this.quarantineDir,
-          ...policy.exclusions.filter(e => !e.includes('*')),
+          ...policy.exclusions.filter(e => !/[*?[]/.test(e)),
         ]
         const handle = this.engine.startNativeWatch({
           paths: existingDirs,
@@ -383,9 +391,7 @@ export class DesktopAgentService {
           debounceMs: this.debounceMs,
           latencyMs: 30,
           onResult: (event) => {
-            if (!event.path)
-              return
-            if (TEMP_DOWNLOAD_SUFFIXES.some(suffix => event.path!.toLowerCase().endsWith(suffix)))
+            if (!event.path || this.isExcludedFromWatch(event.path, policy))
               return
             const outcome = verdictOutcome(event)
             this.handleWatchVerdict(event.path, {
@@ -398,6 +404,7 @@ export class DesktopAgentService {
         })
         if (handle) {
           this.nativeWatcher = handle
+          this.nativeWatchedCount = existingDirs.length
           this.watchMode = 'zav-fsevents'
           return
         }
@@ -407,13 +414,14 @@ export class DesktopAgentService {
       }
     }
 
+    const policy = this.loadPolicy()
     for (const dir of existingDirs) {
       try {
         const watcher = fs.watch(dir, { recursive: process.platform === 'darwin' || process.platform === 'win32' }, (_event, filename) => {
           if (!filename)
             return
           const fullPath = path.join(dir, String(filename))
-          if (TEMP_DOWNLOAD_SUFFIXES.some(suffix => fullPath.toLowerCase().endsWith(suffix)))
+          if (this.isExcludedFromWatch(fullPath, policy))
             return
           const prev = this.debounceTimers.get(fullPath)
           if (prev)
@@ -439,11 +447,40 @@ export class DesktopAgentService {
     if (this.nativeWatcher) {
       this.nativeWatcher.stop()
       this.nativeWatcher = null
+      this.nativeWatchedCount = 0
     }
     for (const watcher of this.watchers)
       watcher.close()
     this.watchers = []
     this.watchMode = 'stopped'
+  }
+
+  /** Partial downloads, the quarantine itself, and what the policy excludes. */
+  private isExcludedFromWatch(filePath: string, policy: GuardianPolicy): boolean {
+    if (TEMP_DOWNLOAD_SUFFIXES.some(suffix => filePath.toLowerCase().endsWith(suffix)))
+      return true
+    if (filePath === this.quarantineDir || filePath.startsWith(`${this.quarantineDir}${path.sep}`))
+      return true
+    return shouldExcludePath(filePath, policy)
+  }
+
+  /**
+   * Whether the user restored this exact file (same place, same bytes) over its detection. Such a
+   * file is left alone until its contents change.
+   */
+  private restoredOverDetection(filePath: string): boolean {
+    const resolved = path.resolve(filePath)
+    const restored = this.quarantine.list('restored').filter(r => r.restoreOverride && r.originalPath === resolved)
+    if (restored.length === 0)
+      return false
+    let digest: string
+    try {
+      digest = createHash('sha256').update(fs.readFileSync(resolved)).digest('hex')
+    }
+    catch {
+      return false
+    }
+    return restored.some(r => r.sha256 === digest)
   }
 
   private handleWatchVerdict(
@@ -452,7 +489,10 @@ export class DesktopAgentService {
   ): void {
     let action: WatchEventEntry['action'] = verdict.outcome === 'clean' ? 'clean' : 'unscanned'
 
-    if (verdict.outcome === 'infected' && verdict.signature) {
+    if (verdict.outcome === 'infected' && verdict.signature && this.restoredOverDetection(filePath)) {
+      action = 'allowed'
+    }
+    else if (verdict.outcome === 'infected' && verdict.signature) {
       if (this.settings.quarantineOnDetect && fs.existsSync(filePath)) {
         try {
           this.quarantine.quarantineFile(filePath, {
@@ -576,7 +616,7 @@ export class DesktopAgentService {
         coverage: coverage.mode,
         degradedReason: this.engineError ?? coverage.degradedReason,
         realtimeEnabled: this.settings.realtimeEnabled,
-        watchingCount: this.watchers.length,
+        watchingCount: this.nativeWatcher ? this.nativeWatchedCount : this.watchers.length,
         fullDiskAccessGranted: fda.granted,
         fullDiskAccessSettingsUrl: fda.settingsUrl,
         blockingMode: es.mode,

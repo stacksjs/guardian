@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
 import { agentEngineEnv, bundleLayout, dataDir, windowArgs } from '../../app/Desktop/bundle'
-import { EICAR_SIGNATURE, EICAR_TEST_STRING } from '../../packages/core/src/index'
+import { EICAR_SIGNATURE, EICAR_TEST_STRING, defaultPolicy, savePolicyToFile } from '../../packages/core/src/index'
 
 describe('desktop bundle layout and window arguments (P11.01)', () => {
   it('resolves macOS, Windows, and Linux bundle layouts and data directories cleanly', () => {
@@ -143,6 +143,55 @@ describe('desktop watcher verdicts', () => {
       expect((await agent.getStatus()).threats.recentDetections).toBe(0)
       expect(agent.listQuarantine()).toEqual([])
       expect(notifications).toEqual([])
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('desktop watcher and restores', () => {
+  async function waitFor(check: () => boolean, ms = 2000): Promise<boolean> {
+    const started = Date.now()
+    while (Date.now() - started < ms) {
+      if (check())
+        return true
+      await Bun.sleep(40)
+    }
+    return check()
+  }
+
+  it('leaves a file the user restored over its detection alone, and skips excluded folders', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-restore-'))
+    const downloads = path.join(tmpDir, 'Downloads')
+    const dataDir = path.join(tmpDir, 'data')
+    fs.mkdirSync(path.join(downloads, 'node_modules'), { recursive: true })
+    fs.mkdirSync(dataDir, { recursive: true })
+    savePolicyToFile(path.join(dataDir, 'policy.json'), { ...defaultPolicy('desktop'), exclusions: ['**/node_modules/**'] })
+    const agent = new DesktopAgentService({ dataDir, watchedFolders: [downloads], debounceMs: 40 })
+    try {
+      await agent.start()
+      const dropped = path.join(downloads, 'sample.com')
+      fs.writeFileSync(dropped, EICAR_TEST_STRING, 'ascii')
+      expect(await waitFor(() => agent.listQuarantine().length === 1)).toBe(true)
+
+      const [record] = agent.listQuarantine()
+      await agent.restoreQuarantine(record!.id, { overrideSignature: true, reason: 'my own test file' })
+      expect(fs.existsSync(dropped)).toBe(true)
+      fs.utimesSync(dropped, new Date(), new Date())
+      expect(await waitFor(() => agent.getWatchState().events.some(e => e.action === 'allowed'))).toBe(true)
+      expect(fs.existsSync(dropped)).toBe(true)
+      expect(agent.listQuarantine().filter(r => r.state === 'held')).toEqual([])
+
+      // Changed contents are a new file: detected again.
+      fs.writeFileSync(dropped, `${EICAR_TEST_STRING}\n`, 'ascii')
+      expect(await waitFor(() => !fs.existsSync(dropped))).toBe(true)
+
+      const excluded = path.join(downloads, 'node_modules', 'fixture.com')
+      fs.writeFileSync(excluded, EICAR_TEST_STRING, 'ascii')
+      await Bun.sleep(400)
+      expect(fs.existsSync(excluded)).toBe(true)
     }
     finally {
       await agent.stop()
