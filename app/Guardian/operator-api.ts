@@ -14,6 +14,7 @@ import { buildCorrelatedIncidents } from './correlation'
 import { POLICY_TARGET_TYPES, type PolicyTargetType, governingAssignment } from './ingest'
 import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, loadHostRiskRecords, parseUtcMs, riskRecordsFor, utcDay, WAF_ANOMALY_THRESHOLD } from './risk-score'
 import { getSecretSetting, getSetting, getSettingsSnapshot, setSecretSetting, setSetting } from './settings'
+import { containsPattern } from './sql-text'
 import { type Severity, severityRank } from './severity'
 import { approveVirtualPatch, listVirtualPatches, proposeVirtualPatchesForHost, rollbackVirtualPatch } from './virtual-patch'
 import {
@@ -184,11 +185,6 @@ export interface DetectionGroup {
 /** How many detections one list response holds, by default and at most. */
 export const DETECTION_PAGE = { default: 200, max: 1000 }
 const DETECTION_SCAN_PAGE = 500
-
-/** A LIKE pattern matching `text` anywhere, with LIKE's own wildcards in it taken literally. */
-function containsPattern(text: string): string {
-  return `%${text.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`
-}
 
 /**
  * Every detection the filter matches, newest first, one page at a time, enriched with its host
