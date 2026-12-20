@@ -8,7 +8,7 @@
     "bun": "1.4.4"
   },
   "scripts": {
-    "build:reset": "rm -rf node_modules && pantry install && ./buddy generate:types && ./buddy lint:fix",
+    "build:reset": "rm -rf node_modules && pantry install && ./buddy generate:types",
     "buddy": "./buddy",
     "stacks": "./buddy",
     "setup": "./bootstrap",
@@ -28,7 +28,7 @@
     "make": "./buddy make",
     "make:component": "./buddy make:component",
     "make:function": "./buddy make:function",
-    "make:database": "./buddy make:migration",
+    "make:database": "./buddy make:database",
     "make:migration": "./buddy make:migration",
     "make:notification": "./buddy make:notification",
     "make:factory": "./buddy make:factory",
@@ -52,8 +52,6 @@
     "check:waf-contract": "bun scripts/generate-waf-client.ts --check",
     "check:waf-console": "bun scripts/sync-waf-console.ts --check",
     "sync:waf-console": "bun scripts/sync-waf-console.ts",
-    "typecheck:clean": "bunx --bun rimraf storage/framework/.cache/typescript",
-    "types:check": "bun run typecheck",
     "types:fix": "./buddy types:fix",
     "test": "./buddy test",
     "test:packages": "bun run --cwd packages/core test && bun run --cwd packages/cli test",
