@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
-import { bundleLayout, dataDir, windowArgs } from '../../app/Desktop/bundle'
+import { agentEngineEnv, bundleLayout, dataDir, windowArgs } from '../../app/Desktop/bundle'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING } from '../../packages/core/src/index'
 
 describe('desktop bundle layout and window arguments (P11.01)', () => {
@@ -32,6 +32,27 @@ describe('desktop bundle layout and window arguments (P11.01)', () => {
     expect(args).toContain('--system-tray')
     expect(args).toContain('--tray-popover')
     expect(args).toContain('http://127.0.0.1:41234/app/tray')
+  })
+})
+
+describe('desktop engine loading and signing posture', () => {
+  const root = path.resolve(import.meta.dir, '../..')
+  const mac = bundleLayout('/Applications/Guardian.app/Contents/MacOS/Guardian', 'darwin')
+
+  it('gives the agent only the bundled engine library, never an inherited one', () => {
+    const inherited = { HOME: '/Users/alice', ZAV_LIB_PATH: '/tmp/evil.dylib', GUARDIAN_ZAV_FFI_MODULE: '/tmp/evil.ts' }
+    const bundled = agentEngineEnv(inherited, mac, 'darwin', file => file === '/Applications/Guardian.app/Contents/Frameworks/libzav.dylib')
+    expect(bundled).toEqual({ HOME: '/Users/alice', ZAV_LIB_PATH: '/Applications/Guardian.app/Contents/Frameworks/libzav.dylib' })
+
+    const none = agentEngineEnv(inherited, mac, 'darwin', () => false)
+    expect(none).toEqual({ HOME: '/Users/alice' })
+  })
+
+  it('keeps library validation on and registers no URL scheme it cannot handle', () => {
+    const entitlements = fs.readFileSync(path.join(root, 'app/Desktop/Entitlements.plist'), 'utf8')
+    expect(entitlements).not.toContain('<key>com.apple.security.cs.disable-library-validation</key>')
+    const info = JSON.parse(fs.readFileSync(path.join(root, 'app/Desktop/Info.plist.json'), 'utf8')) as Record<string, unknown>
+    expect(info.CFBundleURLTypes).toBeUndefined()
   })
 })
 

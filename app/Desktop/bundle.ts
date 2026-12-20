@@ -36,6 +36,27 @@ export function bundleLayout(execPath: string, platform: DesktopPlatform): Bundl
   }
 }
 
+/** File name of the zav engine library inside `engineLibDir`. */
+export function engineLibraryName(platform: DesktopPlatform): string {
+  return platform === 'darwin' ? 'libzav.dylib' : platform === 'win32' ? 'zav.dll' : 'libzav.so'
+}
+
+/**
+ * The bundled agent's environment: the engine library is the one shipped in the bundle, signed
+ * with the app, or none. An inherited ZAV_LIB_PATH or GUARDIAN_ZAV_FFI_MODULE would otherwise
+ * load code chosen by whoever started the app into a process holding Full Disk Access.
+ */
+export function agentEngineEnv(
+  env: Record<string, string | undefined>,
+  layout: BundleLayout,
+  platform: DesktopPlatform,
+  exists: (file: string) => boolean = fs.existsSync,
+): Record<string, string | undefined> {
+  const { ZAV_LIB_PATH: _lib, GUARDIAN_ZAV_FFI_MODULE: _module, ...rest } = env
+  const bundled = (platform === 'win32' ? path.win32 : path.posix).join(layout.engineLibDir, engineLibraryName(platform))
+  return exists(bundled) ? { ...rest, ZAV_LIB_PATH: bundled } : rest
+}
+
 export function dataDir(
   platform: DesktopPlatform,
   appName: string,

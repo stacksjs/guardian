@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import process from 'node:process'
-import { EngineClient, EngineUnavailableError, defaultPolicy } from '../src/index'
+import { EngineClient, EngineUnavailableError, defaultPolicy, isCompiledExecutable, tryLoadZavFfi } from '../src/index'
 import type { BufferScanVerdict, ZavFfiEngine, ZavFfiModule } from '../src/index'
 
 const EICAR = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
@@ -88,5 +91,40 @@ describe('engine coverage and fail-closed open', () => {
     await engine.open()
     await expect(engine.restoreVerdict(clean)).rejects.toBeInstanceOf(EngineUnavailableError)
     expect(await engine.restoreVerdict(new TextEncoder().encode(EICAR))).toContain('Eicar')
+  })
+})
+
+describe('native module sources', () => {
+  it('recognises compiled executables by their embedded module paths', () => {
+    expect(isCompiledExecutable('/$bunfs/root/guardian')).toBe(true)
+    expect(isCompiledExecutable('B:\\~BUN\\root\\guardian.exe')).toBe(true)
+    expect(isCompiledExecutable(path.join(import.meta.dir, 'engine-coverage.test.ts'))).toBe(false)
+  })
+
+  it('imports GUARDIAN_ZAV_FFI_MODULE only when development sources are allowed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-ffi-source-'))
+    const saved = process.env.GUARDIAN_ZAV_FFI_MODULE
+    const marker = path.join(dir, 'imported')
+    const module = path.join(dir, 'module.ts')
+    fs.writeFileSync(module, `import { writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(marker)}, 'yes')
+export function version() { return 'env-module' }
+export function open() { throw new Error('unused') }
+`)
+    try {
+      process.env.GUARDIAN_ZAV_FFI_MODULE = module
+      await tryLoadZavFfi({ allowDevelopmentSources: false })
+      expect(fs.existsSync(marker)).toBe(false)
+
+      const loaded = await tryLoadZavFfi({ allowDevelopmentSources: true })
+      expect(fs.existsSync(marker)).toBe(true)
+      expect(loaded?.version()).toBe('env-module')
+    }
+    finally {
+      if (saved === undefined)
+        delete process.env.GUARDIAN_ZAV_FFI_MODULE
+      else process.env.GUARDIAN_ZAV_FFI_MODULE = saved
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

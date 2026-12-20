@@ -7,9 +7,10 @@
 	<true/>
 	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
 	<true/>
-	<!-- Required so the compiled agent can load libzav / @zig-utils/anti-virus native libraries. -->
-	<key>com.apple.security.cs.disable-library-validation</key>
-	<true/>
+	<!-- No com.apple.security.cs.disable-library-validation: this process can hold Full Disk
+	     Access, so it loads only libraries signed by Apple or with the app's own Team ID. The
+	     engine library ships in Contents/Frameworks and is signed with the app (launcher.ts
+	     points ZAV_LIB_PATH at it and drops any inherited value). -->
 	<!-- Full Disk Access is granted by the user in System Settings to this signed binary.
 	     Endpoint Security blocking mode (com.apple.developer.endpoint-security.client) lives
 	     in a separate system extension helper once Apple grants the entitlement (P11.09). -->

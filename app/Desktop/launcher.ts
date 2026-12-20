@@ -14,7 +14,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
 import { DesktopAgentService } from './agent-service'
-import { type DesktopPlatform, bundleLayout, dataDir, runtimeSupports, windowArgs } from './bundle'
+import { type DesktopPlatform, agentEngineEnv, bundleLayout, dataDir, runtimeSupports, windowArgs } from './bundle'
 import { createLoopbackGuard } from './loopback-guard'
 import { SYSEXT_COMMAND, runSysextCommand } from './system-extension'
 
@@ -142,7 +142,7 @@ if (import.meta.main) {
 
   const agentProc = Bun.spawn([process.execPath, 'agent'], {
     env: {
-      ...process.env,
+      ...agentEngineEnv(process.env, layout, platform),
       GUARDIAN_DATA_DIR: appDataDir,
       GUARDIAN_AGENT_PORT: String(Number.isInteger(rememberedPort) && rememberedPort > 0 ? rememberedPort : 0),
     },

@@ -491,19 +491,35 @@ function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null 
   return null
 }
 
-/** Dynamically attempt to load `@zig-utils/anti-virus` when installed or present in a sibling checkout. */
-export async function tryLoadZavFfi(): Promise<ZavFfiModule | null> {
-  const candidates: string[] = ['@zig-utils/anti-virus']
-  if (process.env.GUARDIAN_ZAV_FFI_MODULE)
-    candidates.unshift(process.env.GUARDIAN_ZAV_FFI_MODULE)
+/** Whether this code runs from a `bun build --compile` executable rather than from source. */
+export function isCompiledExecutable(modulePath: string = import.meta.path): boolean {
+  return modulePath.startsWith('/$bunfs/') || /^[A-Z]:\\~BUN\\/i.test(modulePath)
+}
 
-  const repoRoot = path.resolve(import.meta.dir, '../../..')
-  for (const sibling of [
-    path.resolve(repoRoot, '../zig-anti-virus/ts/index.ts'),
-    path.resolve(repoRoot, '../../Libraries/zig-anti-virus/ts/index.ts'),
-  ]) {
-    if (fs.existsSync(sibling))
-      candidates.push(sibling)
+export interface ZavFfiLoadOptions {
+  /**
+   * Also try `GUARDIAN_ZAV_FFI_MODULE` and sibling zig-anti-virus checkouts. Both run code from
+   * outside the program, so they are for development only: off in a compiled executable, which
+   * may hold Full Disk Access, and on when running from source.
+   */
+  allowDevelopmentSources?: boolean
+}
+
+/** Load `@zig-utils/anti-virus`, and in development also a module named by env or a sibling checkout. */
+export async function tryLoadZavFfi(options: ZavFfiLoadOptions = {}): Promise<ZavFfiModule | null> {
+  const candidates: string[] = ['@zig-utils/anti-virus']
+  if (options.allowDevelopmentSources ?? !isCompiledExecutable()) {
+    if (process.env.GUARDIAN_ZAV_FFI_MODULE)
+      candidates.unshift(process.env.GUARDIAN_ZAV_FFI_MODULE)
+
+    const repoRoot = path.resolve(import.meta.dir, '../../..')
+    for (const sibling of [
+      path.resolve(repoRoot, '../zig-anti-virus/ts/index.ts'),
+      path.resolve(repoRoot, '../../Libraries/zig-anti-virus/ts/index.ts'),
+    ]) {
+      if (fs.existsSync(sibling))
+        candidates.push(sibling)
+    }
   }
 
   for (const spec of candidates) {
