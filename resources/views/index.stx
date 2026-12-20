@@ -59,7 +59,7 @@ const macosPillars = [
 
 <section aria-labelledby="hero-heading" class="grid gap-12 grid-cols-1 items-center lg:gap-10 lg:grid-cols-2 mx-auto pb-16 pt-10 px-5 md:pb-24 md:pt-14 md:px-8 max-w-6xl">
   <div>
-    <p class="inline-flex gap-2 items-center mb-6 px-3 py-1.5 rounded-full text-xs font-medium eyebrow-pill">
+    <p class="inline-flex gap-2 items-center mb-6 px-3 py-1.5 font-medium text-xs rounded-full eyebrow-pill">
       <GuardianMark size="14" />
       Open source security by Stacks.js, Inc.
     </p>
@@ -72,7 +72,7 @@ const macosPillars = [
   </div>
 
   <figure class="p-5 sm:p-8 rounded-xl architecture" aria-labelledby="architecture-caption">
-    <div class="flex gap-4 items-center justify-between text-[var(--muted)] text-xs font-medium">
+    <div class="flex gap-4 items-center justify-between font-medium text-[var(--muted)] text-xs">
       <span>System architecture</span>
       <span>macOS 13+ &middot; Linux 6.5+</span>
     </div>
@@ -81,7 +81,7 @@ const macosPillars = [
         <GuardianMark size="26" />
       </span>
       <p class="mt-3.5 font-semibold text-xl tracking-tight">Guardian</p>
-      <p class="mt-1 text-[var(--muted)] text-xs text-center">macOS app &middot; CLI &middot; Operator console</p>
+      <p class="mt-1 text-[var(--muted)] text-center text-xs">macOS app &middot; CLI &middot; Operator console</p>
     </div>
     <div aria-hidden="true" class="architecture-branches"></div>
     <div class="grid gap-2 grid-cols-3 sm:gap-3">
@@ -111,14 +111,14 @@ const macosPillars = [
   <dl class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 mt-10">
     @foreach(headlineMetrics as m)
       <div class="p-6 rounded-xl stat-card">
-        <dt class="text-xs font-medium text-[var(--muted)]">{{ m.label }}</dt>
-        <dd class="mt-2 font-semibold text-3xl tracking-tight text-[var(--text)]">{{ m.value }}</dd>
-        <dd class="mt-2 text-xs leading-relaxed text-[var(--muted)]">{{ m.detail }}</dd>
+        <dt class="font-medium text-[var(--muted)] text-xs">{{ m.label }}</dt>
+        <dd class="mt-2 font-semibold text-[var(--text)] text-3xl tracking-tight">{{ m.value }}</dd>
+        <dd class="mt-2 leading-relaxed text-[var(--muted)] text-xs">{{ m.detail }}</dd>
       </div>
     @endforeach
   </dl>
 
-  <div class="mt-8 overflow-x-auto rounded-xl table-shell">
+  <div class="overflow-x-auto mt-8 rounded-xl table-shell">
     <table class="w-full text-left text-sm bench-table">
       <caption class="sr-only">Measured zavd versus clamd memory, latency, and parity benchmarks</caption>
       <thead>
@@ -182,27 +182,27 @@ const macosPillars = [
 <section id="macos" aria-labelledby="macos-heading" class="mx-auto px-5 py-16 md:px-8 md:py-22 max-w-6xl section-border">
   <div class="grid gap-10 grid-cols-1 lg:grid-cols-12">
     <div class="lg:col-span-5">
-      <p class="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">macOS Security Architecture</p>
+      <p class="font-semibold text-[var(--accent)] text-xs tracking-wider uppercase">macOS Security Architecture</p>
       <h2 id="macos-heading" class="mt-3 font-semibold text-3xl tracking-tight md:text-4xl section-title">Built for macOS privacy and Endpoint Security</h2>
       <p class="mt-4 leading-relaxed text-[var(--muted)] text-base">Guardian for macOS is engineered around Apple platform security boundaries: hardened runtime signing, least-privilege permissions, local-only signature evaluation, and strict kernel response deadlines.</p>
       <dl class="mt-6 space-y-3 text-sm spec-list">
-        <div class="flex justify-between gap-4 py-2.5 spec-row">
+        <div class="flex gap-4 justify-between py-2.5 spec-row">
           <dt class="text-[var(--muted)]">Publisher</dt>
           <dd class="font-medium text-right">Stacks.js, Inc.</dd>
         </div>
-        <div class="flex justify-between gap-4 py-2.5 spec-row">
+        <div class="flex gap-4 justify-between py-2.5 spec-row">
           <dt class="text-[var(--muted)]">App bundle ID</dt>
-          <dd class="font-mono text-xs text-right">com.stacksjs.guardian</dd>
+          <dd class="font-mono text-right text-xs">com.stacksjs.guardian</dd>
         </div>
-        <div class="flex justify-between gap-4 py-2.5 spec-row">
+        <div class="flex gap-4 justify-between py-2.5 spec-row">
           <dt class="text-[var(--muted)]">System extension ID</dt>
-          <dd class="font-mono text-xs text-right">com.stacksjs.guardian.endpoint-security</dd>
+          <dd class="font-mono text-right text-xs">com.stacksjs.guardian.endpoint-security</dd>
         </div>
-        <div class="flex justify-between gap-4 py-2.5 spec-row">
+        <div class="flex gap-4 justify-between py-2.5 spec-row">
           <dt class="text-[var(--muted)]">Minimum OS</dt>
           <dd class="font-medium text-right">macOS 13.0 (Ventura) or later</dd>
         </div>
-        <div class="flex justify-between gap-4 py-2.5 spec-row">
+        <div class="flex gap-4 justify-between py-2.5 spec-row">
           <dt class="text-[var(--muted)]">Distribution</dt>
           <dd class="font-medium text-right">Developer ID signed (hardened runtime)</dd>
         </div>
@@ -232,7 +232,7 @@ const macosPillars = [
         </span>
         <div>
           <h3 class="font-semibold text-lg tracking-tight">zav</h3>
-          <span class="text-xs text-[var(--muted)]">v0.5.3 &middot; 6 targets</span>
+          <span class="text-[var(--muted)] text-xs">v0.5.3 &middot; 6 targets</span>
         </div>
       </div>
       <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-sm">Low-memory Zig anti-malware scanner, clamd-compatible daemon, host integrity checks, CVE lockfile auditor, C ABI (<code class="inline-code">libzav</code>), and TypeScript bindings.</p>
@@ -246,7 +246,7 @@ const macosPillars = [
         </span>
         <div>
           <h3 class="font-semibold text-lg tracking-tight">zig-waf</h3>
-          <span class="text-xs text-[var(--muted)]">OWASP CRS &middot; WAF-73</span>
+          <span class="text-[var(--muted)] text-xs">OWASP CRS &middot; WAF-73</span>
         </div>
       </div>
       <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-sm">Standalone web application firewall in Zig with OWASP Core Rule Set compatibility, virtual patching, and an embedded operator console synced directly into Guardian.</p>
@@ -260,7 +260,7 @@ const macosPillars = [
         </span>
         <div>
           <h3 class="font-semibold text-base tracking-tight">@stacksjs/malware &amp; @stacksjs/waf</h3>
-          <span class="text-xs text-[var(--muted)]">Stacks framework</span>
+          <span class="text-[var(--muted)] text-xs">Stacks framework</span>
         </div>
       </div>
       <p class="md:col-span-6 leading-relaxed text-[var(--muted)] text-sm">First-party TypeScript middleware and upload scan hooks for Stacks applications, SFTP, backups, Git LFS, image pipelines, and reverse proxies.</p>
@@ -272,7 +272,7 @@ const macosPillars = [
 <section id="verification" aria-labelledby="verification-heading" class="mx-auto pb-20 px-5 md:pb-24 md:px-8 max-w-6xl">
   <div class="grid gap-8 grid-cols-1 md:grid-cols-5 md:items-center p-7 md:p-12 rounded-xl development-panel">
     <div class="md:col-span-3">
-      <h2 id="verification-heading" class="font-semibold text-2xl md:text-3xl tracking-tight">Transparent benchmarks and privacy guarantees</h2>
+      <h2 id="verification-heading" class="font-semibold text-2xl tracking-tight md:text-3xl">Transparent benchmarks and privacy guarantees</h2>
       <p class="mt-3.5 max-w-lg leading-relaxed text-[var(--muted)] text-base">Inspect the full reproducible qualification report, review every line of source code on GitHub, or read our local-first privacy and permissions policy.</p>
     </div>
     <div class="flex flex-wrap gap-3 items-center md:col-span-2 md:justify-end">
