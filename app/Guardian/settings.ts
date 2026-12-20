@@ -31,6 +31,11 @@ export const SECRET_SETTINGS = ['waf_controller_token', 'malwarebazaar_api_key']
 export type SecretSettingKey = typeof SECRET_SETTINGS[number]
 export type PlainSettingKey = Exclude<SettingKey, SecretSettingKey>
 
+/** A setting's type: its default's kind, not the default itself, since a stored value replaces it. */
+export type SettingValue<K extends SettingKey> = (typeof SETTING_DEFAULTS)[K] extends number
+  ? number
+  : (typeof SETTING_DEFAULTS)[K] extends boolean ? boolean : string
+
 /** Marks a stored secret as ciphertext; a value without it was stored before secrets were encrypted. */
 const ENCRYPTED = 'enc:'
 
@@ -39,27 +44,27 @@ export function getSettingRaw(key: string): string | null {
   return row?.value ?? null
 }
 
-export function getSetting<K extends PlainSettingKey>(key: K): (typeof SETTING_DEFAULTS)[K] {
+export function getSetting<K extends PlainSettingKey>(key: K): SettingValue<K> {
   return parseSetting(key, getSettingRaw(key))
 }
 
 /** A stored value as its setting's type, or the default when none is stored or it does not parse. */
-function parseSetting<K extends PlainSettingKey>(key: K, raw: string | null): (typeof SETTING_DEFAULTS)[K] {
+function parseSetting<K extends PlainSettingKey>(key: K, raw: string | null): SettingValue<K> {
   if (raw === null)
-    return SETTING_DEFAULTS[key]
+    return SETTING_DEFAULTS[key] as SettingValue<K>
   const fallback = SETTING_DEFAULTS[key]
   if (typeof fallback === 'number') {
     const parsed = Number(raw)
-    return (Number.isFinite(parsed) ? parsed : fallback) as (typeof SETTING_DEFAULTS)[K]
+    return (Number.isFinite(parsed) ? parsed : fallback) as SettingValue<K>
   }
   if (typeof fallback === 'boolean')
-    return (raw === 'true' || raw === '1') as (typeof SETTING_DEFAULTS)[K]
-  return raw as (typeof SETTING_DEFAULTS)[K]
+    return (raw === 'true' || raw === '1') as SettingValue<K>
+  return raw as SettingValue<K>
 }
 
 /** Every setting there is, read in one query; the rows other code stores are left out. */
 export interface SettingsView {
-  get: <K extends PlainSettingKey>(key: K) => (typeof SETTING_DEFAULTS)[K]
+  get: <K extends PlainSettingKey>(key: K) => SettingValue<K>
   /** Whether a secret setting holds a value, without decrypting it. */
   isConfigured: (key: SecretSettingKey) => boolean
 }
