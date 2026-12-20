@@ -70,8 +70,8 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
       ],
     })
     ingestWafEvents(host, [
-      { eventKey: 'obs-waf-1', site: 'api.example', ruleId: 942100, anomalyScore: 10, action: 'blocked', clientIp: '198.51.100.10', method: 'GET', path: '/items', messages: ['SQLi attempt'], occurredAt: new Date().toISOString() },
-      { eventKey: 'obs-waf-2', site: 'api.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.11', method: 'POST', path: '/search', messages: ['XSS probe'], occurredAt: new Date().toISOString() },
+      { eventId: 'obs-waf-1', site: 'api.example', ruleId: 942100, anomalyScore: 10, action: 'blocked', clientIp: '198.51.100.10', method: 'GET', path: '/items', messages: ['SQLi attempt'], occurredAt: new Date().toISOString() },
+      { eventId: 'obs-waf-2', site: 'api.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.11', method: 'POST', path: '/search', messages: ['XSS probe'], occurredAt: new Date().toISOString() },
     ])
     db.insertInto('signature_feeds').values({
       name: 'ClamAV Main',
