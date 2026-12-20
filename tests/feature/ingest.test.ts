@@ -9,6 +9,7 @@ import {
   ingestFindings,
   ingestScans,
   ingestWafEvents,
+  parseEnrolmentTokenRequest,
   parseInstant,
   parseOcsf,
   parseWafEvents,
@@ -51,9 +52,21 @@ describe('host enrolment', () => {
   })
 
   it('refuses an expired or unknown token and a duplicate name', () => {
-    expect(() => enrolHost({ token: createEnrolmentToken(null, -1), name: 'box-4', platform: 'linux' })).toThrow('expired')
+    const expired = createEnrolmentToken('expiring', 1)
+    db.updateTable('enrolment_tokens').set({ expires_at: new Date(Date.now() - 60_000).toISOString() }).where('label', '=', 'expiring').execute()
+    expect(() => enrolHost({ token: expired, name: 'box-4', platform: 'linux' })).toThrow('expired')
     expect(() => enrolHost({ token: 'gde_nope', name: 'box-5', platform: 'linux' })).toThrow('not valid')
     expect(() => enrolHost({ token: createEnrolmentToken(), name: 'box-1', platform: 'linux' })).toThrow('already enrolled')
+  })
+
+  it('checks what an operator asks of an enrolment token', () => {
+    expect(parseEnrolmentTokenRequest({})).toEqual({ label: null, ttlHours: 24 })
+    expect(parseEnrolmentTokenRequest({ label: 'rack-4', ttlHours: 720 })).toEqual({ label: 'rack-4', ttlHours: 720 })
+    expect(() => parseEnrolmentTokenRequest({ ttlHours: 'abc' })).toThrow('ttlHours must be a whole number from 1 to 720')
+    expect(() => parseEnrolmentTokenRequest({ ttlHours: 0 })).toThrow('ttlHours must be')
+    expect(() => parseEnrolmentTokenRequest({ ttlHours: 721 })).toThrow('ttlHours must be')
+    expect(() => parseEnrolmentTokenRequest({ label: 7 })).toThrow('label must be a string')
+    expect(() => parseEnrolmentTokenRequest([])).toThrow('must be a JSON object')
   })
 
   it('stops honouring a rotated or revoked credential', () => {

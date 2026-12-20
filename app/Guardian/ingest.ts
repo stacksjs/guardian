@@ -122,8 +122,29 @@ function list(value: unknown, field: string): unknown[] {
   return value
 }
 
+/** How long an enrolment token may live: an hour at least, thirty days at most. */
+export const ENROLMENT_TOKEN_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
+
+/** An operator's request for an enrolment token, checked: an optional label and a lifetime in hours. */
+export function parseEnrolmentTokenRequest(body: unknown): { label: string | null, ttlHours: number } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body))
+    fail(422, 'The request must be a JSON object')
+  const input = body as Record<string, unknown>
+  const label = text(input.label, 'label', 120, false)
+  const ttlHours = input.ttlHours === undefined ? ENROLMENT_TOKEN_TTL_HOURS.default : enrolmentTokenTtl(input.ttlHours)
+  return { label, ttlHours }
+}
+
+function enrolmentTokenTtl(value: unknown): number {
+  const { min, max } = ENROLMENT_TOKEN_TTL_HOURS
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
+    fail(422, `ttlHours must be a whole number from ${min} to ${max}`)
+  return value
+}
+
 /** Create a single-use enrolment token. The plaintext is returned once and never stored. */
-export function createEnrolmentToken(label: string | null = null, ttlHours = 24): string {
+export function createEnrolmentToken(label: string | null = null, ttlHours: number = ENROLMENT_TOKEN_TTL_HOURS.default): string {
+  enrolmentTokenTtl(ttlHours)
   const token = randomSecret(ENROLMENT_PREFIX)
   EnrolmentToken.create({
     tokenHash: hashSecret(token),

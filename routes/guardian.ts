@@ -7,6 +7,7 @@ import {
   ackHostCommand,
   createEnrolmentToken,
   enrolHost,
+  parseEnrolmentTokenRequest,
   heartbeat,
   ingestCveExposure,
   ingestFindings,
@@ -39,14 +40,15 @@ route.post('/hosts/enrol', async (request: any) => {
 
 // Operator actions: signed-in accounts holding the operator role (app/Middleware/Operator.ts).
 route.post('/hosts/enrolment-tokens', async (request: any) => {
-  const body = await readJsonBody(request, SMALL).catch(() => ({})) as { label?: string, ttlHours?: number }
-  const token = createEnrolmentToken(body.label ?? null, body.ttlHours ?? 24)
+  // A body that is not JSON is refused rather than read as a request for the default token.
+  const { label, ttlHours } = parseEnrolmentTokenRequest(await readJsonBody(request, SMALL))
+  const token = createEnrolmentToken(label, ttlHours)
   recordAudit({
     actor: await resolveActor(request),
     action: 'enrolment_token.created',
     targetType: 'enrolment_token',
-    targetId: body.label ?? 'unlabelled',
-    metadata: { ttlHours: body.ttlHours ?? 24 },
+    targetId: label ?? 'unlabelled',
+    metadata: { ttlHours },
   })
   return response.json({ token }, 201)
 }).parseBody(false).middleware('auth').middleware('operator')

@@ -50,6 +50,15 @@ describe.skipIf(onPostgres)('operator routes', () => {
     expect((await res.json<{ token: string }>()).token).toStartWith('gde_')
   })
 
+  it('mints nothing from a request it cannot read', async () => {
+    const before = db.selectFrom('enrolment_tokens').selectAll().get().length
+    const garbled = await http.post('/api/hosts/enrolment-tokens', { actingAs: operator, headers: { 'Content-Type': 'application/json' }, body: '{"label": "half' })
+    expect(garbled.status).toBe(400)
+    const badTtl = await http.post('/api/hosts/enrolment-tokens', { actingAs: operator, body: { label: 'operator-auth', ttlHours: 'abc' } })
+    expect(badTtl.status).toBe(422)
+    expect(db.selectFrom('enrolment_tokens').selectAll().get().length).toBe(before)
+  })
+
   it('lets an operator rotate a host credential', async () => {
     expect(hostId).toBeGreaterThan(0)
     const res = await http.post(`/api/hosts/${hostId}/rotate`, { actingAs: operator })
