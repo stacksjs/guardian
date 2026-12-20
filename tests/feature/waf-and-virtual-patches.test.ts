@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { listAuditLogs } from '../../app/Guardian/audit'
-import { getWafOverview } from '../../app/Guardian/operator-api'
+import { getWafOverview } from '../../app/Guardian/operator/waf'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestCveExposure, ingestWafEvents } from '../../app/Guardian/ingest'
 import { approveVirtualPatch, proposeVirtualPatchesForHost, rollbackVirtualPatch } from '../../app/Guardian/virtual-patch'
 import {

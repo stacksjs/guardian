@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
-import { getOverviewData, listHosts } from '../../app/Guardian/operator-api'
+import { listHosts } from '../../app/Guardian/operator/hosts'
+import { getOverviewData } from '../../app/Guardian/operator/overview'
 import { computeHostRiskScore } from '../../app/Guardian/risk-score'
 import { freshDatabase } from '../support/database'
 

@@ -2,7 +2,7 @@
  * Idempotent realistic fleet seeder for local demos, browser QA, and P10.16 verification.
  */
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ingestScans, ingestWafEvents } from './ingest'
-import { assignPolicyRecord, createPolicyRecord } from './operator-api'
+import { assignPolicyRecord, createPolicyRecord } from './operator/policies'
 import { proposeVirtualPatchesForHost } from './virtual-patch'
 import { addSiteExclusion, getOrCreateSiteGraduation } from './waf-enforcement'
 

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, spyOn } from 'bun:test'
-import { configureMalwareBazaar } from '../../app/Guardian/operator-api'
+import { configureMalwareBazaar } from '../../app/Guardian/operator/feeds'
 import { getRetentionPolicy } from '../../app/Guardian/retention'
 import { getSecretSetting, getSetting, getSettingRaw, getSettingsSnapshot, setSetting, updateSettings } from '../../app/Guardian/settings'
 import { createFederatedWafClient } from '../../app/Guardian/waf-federation'

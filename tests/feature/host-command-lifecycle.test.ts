@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
-import { queueRemoteHostCommand } from '../../app/Guardian/operator-api'
+import { queueRemoteHostCommand } from '../../app/Guardian/operator/hosts'
 import {
   HOST_COMMAND_ACK_TTL_MS,
   HOST_COMMAND_DELIVERY_TTL_MS,

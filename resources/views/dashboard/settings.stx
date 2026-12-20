@@ -2,7 +2,7 @@
 @section('content')
 <script server>
 import { listAlertConfig } from '../../../app/Guardian/alerts'
-import { listAuditLogs } from '../../../app/Guardian/operator-api'
+import { listAuditLogs } from '../../../app/Guardian/audit'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { getSettingsSnapshot } from '../../../app/Guardian/settings'

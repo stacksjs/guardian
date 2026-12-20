@@ -9,7 +9,7 @@
  * - `GET /api/operator/metrics`: Prometheus text exposition.
  */
 import { raw } from '@stacksjs/query-builder'
-import { getOverviewData } from './operator-api'
+import { getOverviewData } from './operator/overview'
 import { isHostStale, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 import { createFederatedWafClient } from './waf-federation'

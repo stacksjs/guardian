@@ -1,7 +1,7 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
+import { getHostDetail, listHosts } from '../../../app/Guardian/operator/hosts'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'

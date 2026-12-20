@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestScans, revokeHost } from '../../app/Guardian/ingest'
-import { assignPolicyRecord, createPolicyRecord, removeHost } from '../../app/Guardian/operator-api'
+import { removeHost } from '../../app/Guardian/operator/hosts'
+import { assignPolicyRecord, createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'

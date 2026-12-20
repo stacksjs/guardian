@@ -8,7 +8,7 @@
  */
 import { type AlertDeliveryRecord, type DispatchOptions, dispatchAlertEvent } from './alerts'
 import { type CorrelatedIncident, buildCorrelatedIncidents } from './correlation'
-import { listHosts } from './operator-api'
+import { listHosts } from './operator/hosts'
 import { jsonObject } from './rows'
 import { getSettingRaw, setSetting } from './settings'
 import { severityRank } from './severity'

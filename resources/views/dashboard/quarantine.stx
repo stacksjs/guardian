@@ -1,7 +1,7 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { listQuarantineItems } from '../../../app/Guardian/operator-api'
+import { listQuarantineItems } from '../../../app/Guardian/operator/quarantine'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { formatBytes } from '../../functions/format'

@@ -4,7 +4,7 @@ import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { authenticateHost, createEnrolmentToken, enrolHost, resolveHostPolicy } from '../../app/Guardian/ingest'
-import { assignPolicyRecord, createPolicyRecord, deletePolicyRecord, listPoliciesWithAssignments, unassignPolicyRecord, updatePolicyRecord } from '../../app/Guardian/operator-api'
+import { assignPolicyRecord, createPolicyRecord, deletePolicyRecord, listPoliciesWithAssignments, unassignPolicyRecord, updatePolicyRecord } from '../../app/Guardian/operator/policies'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'

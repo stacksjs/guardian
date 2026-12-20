@@ -1,7 +1,8 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
+import { listCveExposures } from '../../../app/Guardian/operator/cves'
+import { listHosts } from '../../../app/Guardian/operator/hosts'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryFlag, queryText } from '../../../app/Guardian/page-query'

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
-import { createPolicyRecord } from '../../app/Guardian/operator-api'
+import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { setSetting } from '../../app/Guardian/settings'
 import { freshDatabase } from '../support/database'
 import { eventBindings, renderView } from '../support/render'

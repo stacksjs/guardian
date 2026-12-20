@@ -1,7 +1,7 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { listSignatureFeeds } from '../../../app/Guardian/operator-api'
+import { listSignatureFeeds } from '../../../app/Guardian/operator/feeds'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 

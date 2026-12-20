@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
-import { listQuarantineItems, queueQuarantineAction } from '../../app/Guardian/operator-api'
+import { listQuarantineItems, queueQuarantineAction } from '../../app/Guardian/operator/quarantine'
 import type { Severity } from '../../app/Guardian/severity'
 import type { QuarantineState } from '../../packages/core/src/quarantine'
 import { freshDatabase } from '../support/database'

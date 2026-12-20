@@ -4,7 +4,7 @@ import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
-import { listDetections, walkDetections } from '../../app/Guardian/operator-api'
+import { listDetections, walkDetections } from '../../app/Guardian/operator/detections'
 import type { Severity } from '../../app/Guardian/severity'
 import { freshDatabase } from '../support/database'
 

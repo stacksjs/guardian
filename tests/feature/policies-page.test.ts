@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
-import { createPolicyRecord } from '../../app/Guardian/operator-api'
+import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { SCAN_SURFACES, defaultPolicy } from '../../packages/core/src/policy'
 import { freshDatabase } from '../support/database'
 import { renderView } from '../support/render'

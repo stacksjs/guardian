@@ -1,7 +1,8 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { getWafOverview, listFederatedNodes, WAF_EVENT_WINDOW, wafExclusionSamples } from '../../../app/Guardian/operator-api'
+import { getWafOverview, WAF_EVENT_WINDOW, wafExclusionSamples } from '../../../app/Guardian/operator/waf'
+import { listFederatedNodes } from '../../../app/Guardian/waf-federation'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageDataAsync } from '../../../app/Guardian/page-load'
 import { pageQuery, queryText } from '../../../app/Guardian/page-query'

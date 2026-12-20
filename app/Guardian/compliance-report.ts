@@ -11,7 +11,12 @@ import {
   shouldExcludePath,
 } from '../../packages/core/src/policy'
 import { listAuditLogs } from './audit'
-import { getOverviewData, getWafOverview, listCveExposures, listHosts, listQuarantineItems, policyFromRequest } from './operator-api'
+import { listCveExposures } from './operator/cves'
+import { listHosts } from './operator/hosts'
+import { getOverviewData } from './operator/overview'
+import { policyFromRequest } from './operator/policies'
+import { listQuarantineItems } from './operator/quarantine'
+import { getWafOverview } from './operator/waf'
 import { isFindingOpen, parseUtcMs } from './risk-score'
 import { flag, jsonColumn } from './rows'
 

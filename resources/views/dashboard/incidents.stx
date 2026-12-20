@@ -1,7 +1,7 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { buildCorrelatedIncidents } from '../../../app/Guardian/operator-api'
+import { buildCorrelatedIncidents } from '../../../app/Guardian/correlation'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { severityBadgeClass } from '../../functions/severity'
 import { formatDateTime, isoInstant } from '../../functions/format'

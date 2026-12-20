@@ -1,7 +1,7 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { getOverviewData } from '../../../app/Guardian/operator-api'
+import { getOverviewData } from '../../../app/Guardian/operator/overview'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { severityBadgeClass } from '../../functions/severity'
 

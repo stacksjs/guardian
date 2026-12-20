@@ -14,55 +14,28 @@ import {
   upsertAlertRule,
 } from '../app/Guardian/alerts'
 import { sweepSecurityAlerts } from '../app/Guardian/alert-sweeper'
-import { recordAudit, resolveActor } from '../app/Guardian/audit'
+import { listAuditLogs, recordAudit, resolveActor } from '../app/Guardian/audit'
 import { generateCompliancePostureReport, postureReportToMarkdown, readPolicySimulationInput, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
+import { buildCorrelatedIncidents } from '../app/Guardian/correlation'
 import { checkGuardianHealth, renderPrometheusMetrics } from '../app/Guardian/observability'
+import { listCveExposures } from '../app/Guardian/operator/cves'
+import { detectionsToCsv, getDetectionDetail, listDetections, walkDetections } from '../app/Guardian/operator/detections'
+import { listEnrolmentTokens, revokeEnrolmentToken } from '../app/Guardian/operator/enrolment'
+import { configureMalwareBazaar, listSignatureFeeds } from '../app/Guardian/operator/feeds'
+import { getHostDetail, listHostCommands, listHosts, queueRemoteHostCommand, removeHost, suppressFinding, unsuppressFinding } from '../app/Guardian/operator/hosts'
+import { getOverviewData } from '../app/Guardian/operator/overview'
+import { assignPolicyRecord, createPolicyRecord, deletePolicyRecord, diffPolicyRecord, listPoliciesWithAssignments, unassignPolicyRecord, updatePolicyRecord } from '../app/Guardian/operator/policies'
+import { listQuarantineItems, queueQuarantineAction } from '../app/Guardian/operator/quarantine'
+import { getWafOverview } from '../app/Guardian/operator/waf'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
-import { idParam } from '../app/Guardian/route-params'
 import { buildPostgresMonthlyPartitionSql, getRetentionPolicy, openAuditArchive, pruneExpiredTelemetry, writeAuditLogsArchive } from '../app/Guardian/retention'
+import { idParam } from '../app/Guardian/route-params'
 import { searchFleet } from '../app/Guardian/search'
 import { applySecurityHeaders, computeAuditLogIntegrity } from '../app/Guardian/security-headers'
-import {
-  type ParanoiaLevel,
-  addSiteExclusion,
-  approveVirtualPatch,
-  assignPolicyRecord,
-  buildCorrelatedIncidents,
-  configureMalwareBazaar,
-  createPolicyRecord,
-  deletePolicyRecord,
-  detectionsToCsv,
-  diffPolicyRecord,
-  getDetectionDetail,
-  getHostDetail,
-  getOverviewData,
-  getWafOverview,
-  graduateSiteToBlocking,
-  listAuditLogs,
-  listCveExposures,
-  listDetections,
-  listEnrolmentTokens,
-  listFederatedNodes,
-  listHostCommands,
-  listHosts,
-  listPoliciesWithAssignments,
-  listQuarantineItems,
-  listSignatureFeeds,
-  proposeVirtualPatchesForHost,
-  queueQuarantineAction,
-  queueRemoteHostCommand,
-  removeHost,
-  revokeEnrolmentToken,
-  rollbackSiteToDetection,
-  rollbackVirtualPatch,
-  suppressFinding,
-  unassignPolicyRecord,
-  unsuppressFinding,
-  updatePolicyRecord,
-  updateSiteGraduationChecks,
-  walkDetections,
-} from '../app/Guardian/operator-api'
 import { getSettingsSnapshot, updateSettings } from '../app/Guardian/settings'
+import { approveVirtualPatch, proposeVirtualPatchesForHost, rollbackVirtualPatch } from '../app/Guardian/virtual-patch'
+import { addSiteExclusion, graduateSiteToBlocking, type ParanoiaLevel, rollbackSiteToDetection, updateSiteGraduationChecks } from '../app/Guardian/waf-enforcement'
+import { listFederatedNodes } from '../app/Guardian/waf-federation'
 
 /**
  * Operator API routes mounted under `/api/operator` (app/Routes.ts).

@@ -2,7 +2,7 @@
 @section('content')
 <script server>
 import { SCAN_SURFACES, defaultPolicy } from '../../../packages/core/src/policy'
-import { listPoliciesWithAssignments } from '../../../app/Guardian/operator-api'
+import { listPoliciesWithAssignments } from '../../../app/Guardian/operator/policies'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 
