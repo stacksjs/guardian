@@ -61,6 +61,16 @@ guardian daemon start --once --json
 guardian doctor --json
 ```
 
+### Reports sent while the server is away
+
+`--report` sends a scan, host check or audit to the server. When the server cannot take it, because
+it is unreachable, times out, answers with a 5xx or a rate limit, or does not accept the host's
+credential, the report is queued in the host's spool (`~/.guardian/spool/`), and the daemon sends
+it later, waiting longer after each failed try, up to five minutes. A report the server refuses as
+malformed, too large or invalid (400, 413 or 422) is never queued: the command prints why and exits
+with 4. One already queued that the server refuses moves to `spool/rejected/`, where the 50 newest
+are kept to be read. `guardian doctor` warns about queued and refused reports.
+
 ### Enrolment
 
 An enrolment token lives from 1 to 720 hours (24 by default) and enrols one host. A host's name

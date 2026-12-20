@@ -23,6 +23,7 @@ import {
   type SpoolFlushResult,
   type GuardianPolicy,
   installedFeedVersion,
+  isReportRejected,
   loadEnrolmentConfig,
   mergePolicies,
   parsePolicy,
@@ -190,7 +191,12 @@ async function performHostCommand(cmd: HostCommand, deps: CommandDeps): Promise<
     try {
       await deps.api.ingestScans([report])
     }
-    catch {
+    catch (err) {
+      // Queue the report to send later, unless the server refused it: then sending it again
+      // cannot succeed, and the command fails with the server's reason. A report the spool
+      // cannot take fails the command the same way.
+      if (isReportRejected(err))
+        throw new Error(`The server refused the scan report: ${err.message}`)
       deps.spool.enqueue({ kind: 'scans', scans: [report] }, report.scanKey)
     }
     return { status: 'completed', result: { scanKey: report.scanKey, files: report.files, infected: report.infected } }
@@ -345,7 +351,7 @@ export class GuardianDaemonAgent {
       timestamp: new Date(nowMs).toISOString(),
       enrolled: false,
       heartbeatOk: false,
-      spool: { flushed: 0, failed: 0, deferred: 0, remaining: 0 },
+      spool: { flushed: 0, failed: 0, deferred: 0, rejected: 0, remaining: 0 },
       commandsExecuted: [],
       error: err instanceof Error ? err.message : String(err),
     }))
@@ -373,7 +379,7 @@ export class GuardianDaemonAgent {
         timestamp,
         enrolled: false,
         heartbeatOk: false,
-        spool: { flushed: 0, failed: 0, deferred: 0, remaining: this.spool.stats().pending },
+        spool: { flushed: 0, failed: 0, deferred: 0, rejected: 0, remaining: this.spool.stats().pending },
         commandsExecuted: [],
       }
     }

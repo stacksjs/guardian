@@ -5,11 +5,15 @@
  * `<dataDir>/spool/` with bounded entry/byte caps and per-entry exponential backoff so
  * telemetry collected during network outages replays cleanly with zero duplicates once
  * connectivity returns.
+ *
+ * A report the server refuses as malformed, oversized or invalid is not retried: it moves to
+ * `rejected/` for an operator to read.
  */
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type { GuardianApiClient } from './api-client'
+import process from 'node:process'
+import { type GuardianApiClient, isReportRejected } from './api-client'
 import type { CveExposureReport, FindingCoverage, FindingReport, ScanReport, WafEventReport } from './report'
 
 export type SpoolPayload =
@@ -33,6 +37,8 @@ export interface ReportSpoolOptions {
   maxBytes?: number
   baseBackoffMs?: number
   maxBackoffMs?: number
+  /** How many rejected reports to keep for reading; the oldest go first. */
+  maxRejected?: number
 }
 
 export interface SpoolFlushResult {
@@ -40,32 +46,45 @@ export interface SpoolFlushResult {
   failed: number
   deferred: number
   remaining: number
+  /** Reports the server refused this flush; they moved to `rejected/` and are not retried. */
+  rejected: number
+}
+
+export interface SpoolStats {
+  pending: number
+  bytes: number
+  /** Reports the server refused, kept in `rejected/`. */
+  rejected: number
 }
 
 export class ReportSpool {
   readonly spoolDir: string
+  readonly rejectedDir: string
   private readonly maxEntries: number
   private readonly maxBytes: number
   private readonly baseBackoffMs: number
   private readonly maxBackoffMs: number
+  private readonly maxRejected: number
   private seq = 0
 
   constructor(spoolDir: string, options: ReportSpoolOptions = {}) {
     this.spoolDir = path.resolve(spoolDir)
+    this.rejectedDir = path.join(this.spoolDir, 'rejected')
     this.maxEntries = Math.max(1, options.maxEntries ?? 500)
     this.maxBytes = Math.max(16 * 1024, options.maxBytes ?? 16 * 1024 * 1024)
     this.baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 5_000)
     this.maxBackoffMs = Math.max(this.baseBackoffMs, options.maxBackoffMs ?? 300_000)
+    this.maxRejected = Math.max(1, options.maxRejected ?? 50)
   }
 
   private ensureDir(): void {
     fs.mkdirSync(this.spoolDir, { recursive: true, mode: 0o700 })
   }
 
-  private listFiles(): string[] {
-    if (!fs.existsSync(this.spoolDir))
+  private listFiles(dir = this.spoolDir): string[] {
+    if (!fs.existsSync(dir))
       return []
-    return fs.readdirSync(this.spoolDir)
+    return fs.readdirSync(dir)
       .filter(f => f.endsWith('.json'))
       .sort()
   }
@@ -73,20 +92,32 @@ export class ReportSpool {
   list(): SpoolEntry[] {
     const entries: SpoolEntry[] = []
     for (const file of this.listFiles()) {
-      const full = path.join(this.spoolDir, file)
-      try {
-        const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as SpoolEntry
-        if (parsed && parsed.id && parsed.payload)
-          entries.push(parsed)
-      }
-      catch {
-        // Ignore corrupt partial files
-      }
+      const entry = this.readEntry(path.join(this.spoolDir, file))
+      if (entry)
+        entries.push(entry)
     }
     return entries
   }
 
-  stats(): { pending: number, bytes: number } {
+  /** The reports the server refused, oldest first, each with the server's reason in `lastError`. */
+  listRejected(): SpoolEntry[] {
+    return this.listFiles(this.rejectedDir)
+      .map(file => this.readEntry(path.join(this.rejectedDir, file)))
+      .filter((entry): entry is SpoolEntry => entry !== null)
+  }
+
+  private readEntry(full: string): SpoolEntry | null {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as SpoolEntry
+      return parsed && parsed.id && parsed.payload ? parsed : null
+    }
+    catch {
+      // A partial or corrupt file
+      return null
+    }
+  }
+
+  stats(): SpoolStats {
     let bytes = 0
     const files = this.listFiles()
     for (const f of files) {
@@ -97,9 +128,17 @@ export class ReportSpool {
         // File vanished concurrently
       }
     }
-    return { pending: files.length, bytes }
+    return {
+      pending: files.length,
+      bytes,
+      rejected: this.listFiles(this.rejectedDir).length,
+    }
   }
 
+  /**
+   * Queue a report. A report already queued under the same idempotency key is not queued
+   * twice.
+   */
   enqueue(payload: SpoolPayload, idempotencyKey?: string, nowMs = Date.now()): SpoolEntry {
     this.ensureDir()
     const key = idempotencyKey
@@ -114,9 +153,8 @@ export class ReportSpool {
     this.seq++
     const stamp = String(nowMs).padStart(15, '0')
     const seqStr = String(this.seq).padStart(4, '0')
-    const id = `${stamp}-${seqStr}-${crypto.randomUUID().slice(0, 8)}`
     const entry: SpoolEntry = {
-      id,
+      id: `${stamp}-${seqStr}-${crypto.randomUUID().slice(0, 8)}`,
       idempotencyKey: key,
       createdAt: new Date(nowMs).toISOString(),
       attempts: 0,
@@ -133,12 +171,19 @@ export class ReportSpool {
     return path.join(this.spoolDir, `${id}.json`)
   }
 
+  private serialize(entry: SpoolEntry): string {
+    return `${JSON.stringify(entry)}\n`
+  }
+
+  private writeAtomic(dest: string, text: string): void {
+    const tmp = `${dest}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, text, { mode: 0o600 })
+    fs.renameSync(tmp, dest)
+  }
+
   private writeEntry(entry: SpoolEntry): void {
     this.ensureDir()
-    const dest = this.entryPath(entry.id)
-    const tmp = `${dest}.${process.pid}.tmp`
-    fs.writeFileSync(tmp, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
-    fs.renameSync(tmp, dest)
+    this.writeAtomic(this.entryPath(entry.id), this.serialize(entry))
   }
 
   private enforceBounds(): void {
@@ -162,6 +207,23 @@ export class ReportSpool {
     }
   }
 
+  /** Move a refused entry to `rejected/`, keeping only the newest `maxRejected` there. */
+  private reject(entry: SpoolEntry): void {
+    fs.mkdirSync(this.rejectedDir, { recursive: true, mode: 0o700 })
+    this.writeAtomic(path.join(this.rejectedDir, `${entry.id}.json`), this.serialize(entry))
+    fs.rmSync(this.entryPath(entry.id), { force: true })
+    const kept = this.listFiles(this.rejectedDir)
+    for (const file of kept.slice(0, Math.max(0, kept.length - this.maxRejected)))
+      fs.rmSync(path.join(this.rejectedDir, file), { force: true })
+  }
+
+  /** The wait before retry number `attempts`: doubling from the base delay up to the cap. */
+  private backoffMs(attempts: number): number {
+    if (this.baseBackoffMs === 0)
+      return 0
+    return Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** (attempts - 1)))
+  }
+
   async flush(
     api: GuardianApiClient,
     options: { nowMs?: number } = {},
@@ -171,6 +233,7 @@ export class ReportSpool {
     let flushed = 0
     let failed = 0
     let deferred = 0
+    let rejected = 0
 
     for (const entry of entries) {
       if (entry.nextAttemptAtMs > nowMs) {
@@ -188,18 +251,18 @@ export class ReportSpool {
         else if (entry.payload.kind === 'waf')
           await api.ingestWaf(entry.payload.events)
 
-        const file = this.entryPath(entry.id)
-        if (fs.existsSync(file))
-          fs.unlinkSync(file)
+        fs.rmSync(this.entryPath(entry.id), { force: true })
         flushed++
       }
       catch (err) {
         entry.attempts += 1
         entry.lastError = err instanceof Error ? err.message : String(err)
-        const backoff = this.baseBackoffMs === 0
-          ? 0
-          : Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** (entry.attempts - 1)))
-        entry.nextAttemptAtMs = nowMs + backoff
+        if (isReportRejected(err)) {
+          this.reject(entry)
+          rejected++
+          continue
+        }
+        entry.nextAttemptAtMs = nowMs + this.backoffMs(entry.attempts)
         this.writeEntry(entry)
         failed++
       }
@@ -210,6 +273,7 @@ export class ReportSpool {
       failed,
       deferred,
       remaining: this.listFiles().length,
+      rejected,
     }
   }
 }

@@ -20,6 +20,7 @@ import {
   type HostRole,
   QuarantineStore,
   ReportSpool,
+  type SpoolPayload,
   SEVERITIES,
   type SarifLog,
   type ScanReport,
@@ -28,6 +29,7 @@ import {
   cveExposuresToCycloneDxVex,
   detectionsToSarif,
   exitCodeForSeverity,
+  isReportRejected,
   findingsToSarif,
   loadEnrolmentConfig,
   loadPolicyFromFile,
@@ -70,6 +72,52 @@ function resolvePaths(ctx: CliContext) {
     spoolDir: path.join(dir, 'spool'),
     pidFile: path.join(dir, 'daemon.pid'),
   }
+}
+
+type ReportDelivery<T> =
+  | { status: 'sent', result: T }
+  | { status: 'queued' }
+  | { status: 'failed', error: string }
+
+/**
+ * Send a report to the server, or queue it in the offline spool when the server cannot be
+ * reached, so it is sent later. A report the server refuses is not queued, since sending it
+ * again cannot succeed: it comes back as failed, as does one the spool cannot take.
+ */
+async function deliverReport<T>(
+  paths: { spoolDir: string },
+  payload: SpoolPayload,
+  idempotencyKey: string | undefined,
+  send: () => Promise<T>,
+): Promise<ReportDelivery<T>> {
+  try {
+    return { status: 'sent', result: await send() }
+  }
+  catch (err) {
+    if (isReportRejected(err))
+      return { status: 'failed', error: `the server refused the report: ${err.message}` }
+    try {
+      new ReportSpool(paths.spoolDir).enqueue(payload, idempotencyKey)
+      return { status: 'queued' }
+    }
+    catch (spoolErr) {
+      return { status: 'failed', error: spoolErr instanceof Error ? spoolErr.message : String(spoolErr) }
+    }
+  }
+}
+
+/** What `--json` output says about a report: sent, queued offline, or not delivered and why. */
+function deliveryData(delivery: ReportDelivery<unknown>): { status: ReportDelivery<unknown>['status'], error?: string } {
+  return delivery.status === 'failed' ? { status: 'failed', error: delivery.error } : { status: delivery.status }
+}
+
+/** The line a command prints about its report, or null when it sent none. */
+function deliveryLine(delivery: ReportDelivery<unknown> | undefined): string | null {
+  if (!delivery || delivery.status === 'sent')
+    return null
+  return delivery.status === 'queued'
+    ? 'Reported:   queued offline; it is sent once the server can be reached'
+    : `Reported:   not delivered: ${delivery.error}`
 }
 
 function parseMinSeverity(value?: string): Severity {
@@ -209,7 +257,8 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
       }
     }
 
-    let reported: { created: number, replayed: number, spooled?: boolean } | undefined
+    let reported: { created: number, replayed: number, spooled?: boolean, error?: string } | undefined
+    let delivery: ReportDelivery<{ created: number, replayed: number }> | undefined
     if (options.report) {
       const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
       if (!enrolled) {
@@ -224,21 +273,22 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
         credential: enrolled.credential,
         fetchImpl: ctx.fetchImpl,
       })
-      try {
-        reported = await api.ingestScans([report])
-      }
-      catch {
-        const spool = new ReportSpool(paths.spoolDir)
-        spool.enqueue({ kind: 'scans', scans: [report] }, report.scanKey)
-        reported = { created: 0, replayed: 0, spooled: true }
-      }
+      delivery = await deliverReport(paths, { kind: 'scans', scans: [report] }, report.scanKey, () => api.ingestScans([report]))
+      reported = delivery.status === 'sent'
+        ? delivery.result
+        : delivery.status === 'queued'
+          ? { created: 0, replayed: 0, spooled: true }
+          : { created: 0, replayed: 0, error: delivery.error }
     }
 
     const matchingDetections = report.detections.filter(d => severityRank(d.severity) >= severityRank(minSev))
     const worst = maxSeverity(matchingDetections.map(d => d.severity))
-    const exitCode = exitCodeForSeverity(worst, report.errors > 0 && report.files === 0)
+    // A report that was asked for and not delivered is an error, whatever the scan found.
+    const exitCode = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(worst, report.errors > 0 && report.files === 0)
 
     if (options.format === 'sarif') {
+      if (delivery?.status === 'failed')
+        ctx.stderr?.(`Error: the scan report was not delivered: ${delivery.error}`)
       const sarif = detectionsToSarif(matchingDetections)
       return {
         exitCode,
@@ -261,8 +311,10 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
     else {
       lines.push('Result:     Clean')
     }
-    if (reported)
-      lines.push(`Reported:   ${reported.created} created, ${reported.replayed} replayed`)
+    if (delivery?.status === 'sent')
+      lines.push(`Reported:   ${delivery.result.created} created, ${delivery.result.replayed} replayed`)
+    else if (delivery)
+      lines.push(deliveryLine(delivery)!)
 
     return {
       exitCode,
@@ -425,6 +477,7 @@ export async function runHostCommand(
   }
   const filtered = report.findings.filter(f => severityRank(f.severity) >= severityRank(minSev))
 
+  let delivery: ReportDelivery<unknown> | undefined
   if (options.report) {
     const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
     if (!enrolled) {
@@ -439,13 +492,12 @@ export async function runHostCommand(
       credential: enrolled.credential,
       fetchImpl: ctx.fetchImpl,
     })
-    try {
-      await api.ingestFindings(report.findings, report.coverage)
-    }
-    catch {
-      const spool = new ReportSpool(paths.spoolDir)
-      spool.enqueue({ kind: 'findings', findings: report.findings, coverage: report.coverage })
-    }
+    delivery = await deliverReport(
+      paths,
+      { kind: 'findings', findings: report.findings, coverage: report.coverage },
+      undefined,
+      () => api.ingestFindings(report.findings, report.coverage),
+    )
   }
 
   const lines = [
@@ -466,8 +518,15 @@ export async function runHostCommand(
     }
   }
 
-  const hostExit = exitCodeForSeverity(maxSeverity(filtered.map(f => f.severity)))
+  const reportLine = deliveryLine(delivery)
+  if (reportLine)
+    lines.push('', reportLine)
+
+  // A report that was asked for and not delivered is an error, whatever the checks found.
+  const hostExit = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(maxSeverity(filtered.map(f => f.severity)))
   if (options.format === 'sarif') {
+    if (delivery?.status === 'failed')
+      ctx.stderr?.(`Error: the findings report was not delivered: ${delivery.error}`)
     const sarif = findingsToSarif(filtered)
     return {
       exitCode: hostExit,
@@ -478,7 +537,7 @@ export async function runHostCommand(
 
   return {
     exitCode: hostExit,
-    data: { ...report, findings: filtered },
+    data: { ...report, findings: filtered, ...(delivery ? { reported: deliveryData(delivery) } : {}) },
     humanText: lines.join('\n'),
   }
 }
@@ -518,6 +577,7 @@ export async function runAuditCommand(
     .filter(e => severityRank(e.severity) >= severityRank(minSev))
     .sort((a, b) => Number(b.kev) - Number(a.kev) || (b.cvss ?? 0) - (a.cvss ?? 0))
 
+  let delivery: ReportDelivery<unknown> | undefined
   if (options.report) {
     const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
     if (!enrolled) {
@@ -532,13 +592,12 @@ export async function runAuditCommand(
       credential: enrolled.credential,
       fetchImpl: ctx.fetchImpl,
     })
-    try {
-      await api.ingestCve(report.inventoryRun, report.exposures)
-    }
-    catch {
-      const spool = new ReportSpool(paths.spoolDir)
-      spool.enqueue({ kind: 'cve', inventoryRun: report.inventoryRun, exposures: report.exposures }, report.inventoryRun)
-    }
+    delivery = await deliverReport(
+      paths,
+      { kind: 'cve', inventoryRun: report.inventoryRun, exposures: report.exposures },
+      report.inventoryRun,
+      () => api.ingestCve(report.inventoryRun, report.exposures),
+    )
   }
 
   const kevCount = filtered.filter(e => e.kev).length
@@ -553,8 +612,14 @@ export async function runAuditCommand(
   }
 
   const severities: Severity[] = filtered.map(e => (e.kev ? 'critical' : e.severity))
-  const auditExit = exitCodeForSeverity(maxSeverity(severities))
+  const reportLine = deliveryLine(delivery)
+  if (reportLine)
+    lines.push('', reportLine)
+  // A report that was asked for and not delivered is an error, whatever the audit found.
+  const auditExit = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(maxSeverity(severities))
   if (options.format === 'cyclonedx') {
+    if (delivery?.status === 'failed')
+      ctx.stderr?.(`Error: the CVE report was not delivered: ${delivery.error}`)
     const vex = cveExposuresToCycloneDxVex(filtered)
     return {
       exitCode: auditExit,
@@ -565,7 +630,7 @@ export async function runAuditCommand(
 
   return {
     exitCode: auditExit,
-    data: { ...report, exposures: filtered },
+    data: { ...report, exposures: filtered, ...(delivery ? { reported: deliveryData(delivery) } : {}) },
     humanText: lines.join('\n'),
   }
 }
@@ -804,7 +869,7 @@ export async function runDaemonCommand(
     return {
       exitCode: 0,
       data: { started: true, mode: 'once', tick: summary },
-      humanText: `Guardian daemon tick completed (heartbeat: ${summary.heartbeatOk ? 'ok' : 'offline'}, spooled flushed: ${summary.spool.flushed}, commands: ${summary.commandsExecuted.length}).`,
+      humanText: `Guardian daemon tick completed (heartbeat: ${summary.heartbeatOk ? 'ok' : 'offline'}, spooled flushed: ${summary.spool.flushed}, refused: ${summary.spool.rejected}, commands: ${summary.commandsExecuted.length}).`,
     }
   }
 
@@ -1002,12 +1067,15 @@ export async function runDoctorCommand(
   // 4. Offline report spool backlog check
   const spool = new ReportSpool(paths.spoolDir)
   const spoolStats = spool.stats()
+  const spoolProblems: string[] = []
+  if (spoolStats.pending > 0)
+    spoolProblems.push(`${spoolStats.pending} report(s) queued offline (${formatBytes(spoolStats.bytes)}) awaiting server flush`)
+  if (spoolStats.rejected > 0)
+    spoolProblems.push(`${spoolStats.rejected} report(s) the server refused are kept in ${spool.rejectedDir}`)
   checks.push({
     name: 'spool',
-    status: spoolStats.pending > 0 ? 'warn' : 'pass',
-    detail: spoolStats.pending > 0
-      ? `${spoolStats.pending} report(s) queued offline (${formatBytes(spoolStats.bytes)}) awaiting server flush`
-      : 'Offline report spool is empty',
+    status: spoolProblems.length > 0 ? 'warn' : 'pass',
+    detail: spoolProblems.length > 0 ? spoolProblems.join('; ') : 'Offline report spool is empty',
   })
 
   // 5. Enrolment, permissions, and server health probe

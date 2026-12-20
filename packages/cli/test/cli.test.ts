@@ -303,6 +303,44 @@ describe('@guardian/cli commands', () => {
   })
 })
 
+describe('reporting to the server', () => {
+  it('queues a report the server cannot take yet, and fails on one it refuses without queueing it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-cli-deliver-'))
+    try {
+      const target = path.join(dir, 'eicar.com')
+      fs.writeFileSync(target, EICAR_TEST_STRING, 'ascii')
+      let answer: { status: number, body: unknown } = { status: 201, body: { hostId: 1, nodeId: 'n-1', credential: 'gdh_x', feedKey: null } }
+      const fetchImpl = (async () => new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch
+      const ctx = { dataDir: path.join(dir, 'data'), fetchImpl }
+      expect((await runEnrolCommand('https://guardian.example', 'gde_tok', { json: true, name: 'deliver-host' }, ctx)).exitCode).toBe(0)
+      const spoolDir = path.join(dir, 'data', 'spool')
+      const queued = () => fs.existsSync(spoolDir) ? fs.readdirSync(spoolDir).filter(f => f.endsWith('.json')).length : 0
+
+      answer = { status: 503, body: { error: 'Service Unavailable' } }
+      const later = await runScanCommand([target], { report: true }, ctx)
+      expect(later.exitCode).toBe(2)
+      expect(later.humanText).toContain('Reported:   queued offline')
+      expect(queued()).toBe(1)
+
+      answer = { status: 422, body: { error: 'scans[0].detections[0].path is required' } }
+      const stderr: string[] = []
+      const refused = await runScanCommand([target], { report: true }, { ...ctx, stderr: line => stderr.push(line) })
+      expect(refused.exitCode).toBe(4)
+      expect(refused.humanText).toContain('Reported:   not delivered: the server refused the report: scans[0].detections[0].path is required')
+      expect((refused.data as { reported?: { error?: string } }).reported?.error).toContain('refused')
+      expect(queued()).toBe(1)
+
+      // A machine-readable format keeps stdout clean and says why on stderr.
+      const sarif = await runScanCommand([target], { report: true, format: 'sarif' }, { ...ctx, stderr: line => stderr.push(line) })
+      expect(sarif.exitCode).toBe(4)
+      expect(stderr.at(-1)).toContain('the scan report was not delivered: the server refused the report')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('engine fail-closed behaviour in the CLI', () => {
   const brokenEngine = {
     dbPath: '/nonexistent.zavdb',

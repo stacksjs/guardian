@@ -74,6 +74,15 @@ export class GuardianApiError extends Error {
   }
 }
 
+/**
+ * Whether the server refused a report itself: it was malformed (400), too large (413) or
+ * failed validation (422). Sending the same report again cannot succeed, unlike a timeout, an
+ * unreachable server, a 5xx, a rate limit or a credential the server does not accept yet.
+ */
+export function isReportRejected(err: unknown): err is GuardianApiError {
+  return err instanceof GuardianApiError && (err.status === 400 || err.status === 413 || err.status === 422)
+}
+
 export class GuardianApiClient {
   readonly baseUrl: string
   private credential: string | undefined

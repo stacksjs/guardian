@@ -8,7 +8,7 @@ import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { serverResponse } from '@stacksjs/router'
 import { http } from '@stacksjs/testing'
-import { EICAR_TEST_STRING } from '../../packages/core/src'
+import { EICAR_TEST_STRING, ReportSpool } from '../../packages/core/src'
 import { signingKeyFromSeed } from '../../packages/core/src/feeds/format'
 import { runEnrolCommand, runUpdateCommand } from '../../packages/cli/src/commands'
 import { GuardianDaemonAgent } from '../../packages/cli/src/daemon-loop'
@@ -157,6 +157,39 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
       expect(hist.commands.every(c => c.status === 'completed')).toBe(true)
       const scanCmd = hist.commands.find(c => c.kind === 'scan_now')
       expect(scanCmd?.result?.infected).toBe(1)
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails a scan_now whose report the server refuses, instead of queueing it to send forever', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-remote-scan-refused-'))
+    const dataDir = path.join(tmpDir, 'data')
+    const scanDir = path.join(tmpDir, 'target')
+    fs.mkdirSync(scanDir, { recursive: true })
+    fs.writeFileSync(path.join(scanDir, 'eicar.com'), EICAR_TEST_STRING)
+    try {
+      const inProcess = createInProcessFetch()
+      // The server itself, except that it refuses scan reports as invalid.
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => String(input).endsWith('/api/ingest/scans')
+        ? new Response(JSON.stringify({ error: 'scans[0] is not valid' }), { status: 422, headers: { 'Content-Type': 'application/json' } })
+        : inProcess(input, init)) as unknown as typeof fetch
+      const enrolRes = await runEnrolCommand('http://guardian.local', createEnrolmentToken('remote-scan-refused', 2), { name: 'remote-box-3', role: 'server' }, { dataDir, fetchImpl })
+      const hostId = (enrolRes.data as { hostId: number }).hostId
+      const queued = await http.post(`/api/operator/hosts/${hostId}/commands`, {
+        actingAs: operator,
+        body: { kind: 'scan_now', payload: { paths: [scanDir] }, reason: 'Check the upload folder' },
+      })
+      expect(queued.status).toBe(201)
+
+      const agent = new GuardianDaemonAgent({ dataDir, fetchImpl, spoolBaseBackoffMs: 0 })
+      const tick = await agent.runTick()
+      await agent.stop()
+      const run = tick.commandsExecuted.find(c => c.kind === 'scan_now')!
+      expect(run.status).toBe('failed')
+      expect(String(run.result.error)).toBe('The server refused the scan report: scans[0] is not valid')
+      expect(new ReportSpool(path.join(dataDir, 'spool')).stats().pending).toBe(0)
     }
     finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
