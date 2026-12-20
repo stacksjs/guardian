@@ -851,8 +851,16 @@ export function removeHost(hostId: number, actor: string, reason?: string) {
   const host = db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined
   if (!host)
     throw new HttpError(404, 'Host not found')
+  // Removal is for a host already cut off: an enrolled one is still sending telemetry and holds
+  // files in quarantine its agent can still restore.
+  if (String(host.enrolment_state) !== 'revoked')
+    throw new HttpError(409, `Revoke host ${String(host.name)} before removing it.`)
 
   db.transaction(() => {
+    const heldQuarantine = Number(db.selectFrom('quarantine_items')
+      .where('state', '=', 'held')
+      .where(db.raw('(host_id = ? OR detection_id IN (SELECT detections.id FROM detections INNER JOIN scans ON scans.id = detections.scan_id WHERE scans.host_id = ?))', [hostId, hostId]))
+      .count())
     // Subqueries rather than lists of ids: a busy host's scans and detections would pass the
     // database's limit on bound variables.
     db.deleteFrom('quarantine_items')
@@ -867,6 +875,8 @@ export function removeHost(hostId: number, actor: string, reason?: string) {
     db.deleteFrom('host_commands').where('host_id', '=', hostId).execute()
     db.deleteFrom('virtual_patches').where('host_id', '=', hostId).execute()
     db.deleteFrom('enrolment_tokens').where('host_id', '=', hostId).execute()
+    // An assignment to this host would otherwise outlive it, and govern a later host given its id.
+    const assignments = db.deleteFrom('policy_assignments').where('target_type', '=', 'host').where('target_value', '=', String(hostId)).execute()
     db.deleteFrom('hosts').where('id', '=', hostId).execute()
 
     recordAudit({
@@ -875,7 +885,7 @@ export function removeHost(hostId: number, actor: string, reason?: string) {
       targetType: 'host',
       targetId: hostId,
       reason: reason ?? null,
-      metadata: { name: host.name, nodeId: host.node_id },
+      metadata: { name: host.name, nodeId: host.node_id, heldQuarantine, policyAssignments: Number(assignments) },
     })
   })
   return { removed: true, hostId }

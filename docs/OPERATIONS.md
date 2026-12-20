@@ -68,6 +68,11 @@ and node id are its own: enrolling a name or node id another host holds is refus
 exception is a revoked host's name, which a new token enrols into that same host again, with a
 new credential; the host keeps its history and node id, and the audit log records the return.
 
+`DELETE /api/operator/hosts/{id}` removes a revoked host and everything it reported: scans,
+detections, quarantine records, findings, exposures, WAF events, commands, virtual patches and
+the policy assignments that name it. A host still enrolled is refused with a 409; revoke it
+first. The audit entry records how many quarantined files were still held.
+
 ### Host policy and the daemon
 
 A host enforces `policy.json` in its data directory, which `policy_sync` writes: the server's

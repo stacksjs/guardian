@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestScans, revokeHost } from '../../app/Guardian/ingest'
-import { removeHost } from '../../app/Guardian/operator-api'
+import { assignPolicyRecord, createPolicyRecord, removeHost } from '../../app/Guardian/operator-api'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'
@@ -48,11 +48,23 @@ describe.skipIf(onPostgres)('removing a host', () => {
     scanWithDetections(keptHost, 'kept-1', 7)
   }, 60_000)
 
+  it('refuses a host that is still enrolled', () => {
+    expect(() => removeHost(kept, 'test', 'not yet')).toThrow('Revoke host removal-kept before removing it.')
+    expect(Number(db.selectFrom('hosts').where('id', '=', kept).count())).toBe(1)
+  })
+
   it('deletes every scan, detection and quarantine record of that host, and no other', () => {
     expect(rowsOf('detections', gone)).toBe(65)
     expect(rowsOf('quarantine_items', gone)).toBe(65)
+    const policyId = createPolicyRecord({ name: 'removal-policy', surfaces: ['uploads'], exclusions: [], failClosed: true, schedule: null }, 'test').id
+    assignPolicyRecord(policyId, { targetType: 'host', targetValue: String(gone) }, 'test')
+    assignPolicyRecord(policyId, { targetType: 'host', targetValue: String(kept) }, 'test')
     revokeHost(gone)
     removeHost(gone, 'test', 'decommissioned')
+    // Its assignment goes with it; another host's stays.
+    expect((db.selectFrom('policy_assignments').select(['target_value']).where('target_type', '=', 'host').get() as Array<{ target_value: string }>).map(a => a.target_value)).toEqual([String(kept)])
+    const audit = db.selectFrom('audit_logs').selectAll().where('action', '=', 'host.removed').first() as { metadata: string }
+    expect(JSON.parse(audit.metadata)).toMatchObject({ name: 'removal-gone', heldQuarantine: 65, policyAssignments: 1 })
     for (const table of ['scans', 'detections', 'quarantine_items'] as const)
       expect(rowsOf(table, gone)).toBe(0)
     expect(Number(db.selectFrom('hosts').where('id', '=', gone).count())).toBe(0)
