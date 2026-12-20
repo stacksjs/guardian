@@ -11,8 +11,14 @@ export type DetectionAction = 'reported' | 'blocked' | 'quarantined' | 'deleted'
 export type ScanTrigger = 'manual' | 'scheduled' | 'upload' | 'realtime' | 'mail'
 export type HostPlatform = 'linux' | 'macos' | 'windows'
 export type HostRole = 'server' | 'desktop'
-export type FindingCategory = 'malware' | 'network' | 'kernel' | 'persistence' | 'privilege' | 'hardening' | 'integrity'
-export type PackageEcosystem = 'dpkg' | 'rpm' | 'apk' | 'homebrew' | 'pantry' | 'npm' | 'pypi' | 'go' | 'cargo' | 'macos-app'
+
+/** Host-check categories, exactly as `zav host` reports them (zav's `src/host/finding.zig`). */
+export const FINDING_CATEGORIES = ['malware', 'process', 'network', 'kernel', 'boot', 'persistence', 'access', 'credential', 'privilege', 'hardening', 'container', 'integrity', 'vulnerability'] as const
+export type FindingCategory = typeof FINDING_CATEGORIES[number]
+
+/** Package ecosystems a CVE exposure names. What zav inventories outside these is `other`. */
+export const PACKAGE_ECOSYSTEMS = ['dpkg', 'rpm', 'apk', 'homebrew', 'pantry', 'npm', 'pypi', 'go', 'cargo', 'maven', 'rubygems', 'nuget', 'packagist', 'macos-app', 'other'] as const
+export type PackageEcosystem = typeof PACKAGE_ECOSYSTEMS[number]
 
 export function severityRank(severity: Severity): number {
   return SEVERITIES.indexOf(severity)

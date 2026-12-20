@@ -1,5 +1,6 @@
 import { defineModel } from '@stacksjs/orm'
 import { schema } from '@stacksjs/validation'
+import { FINDING_CATEGORIES } from '../../packages/core/src/report'
 import { SEVERITIES } from '../Guardian/severity'
 
 /** A host check result: a miner, a reverse shell, a risky setting, a persistence entry. */
@@ -17,7 +18,7 @@ export default defineModel({
     /** Stable id from the agent (check plus subject), so a repeated finding updates last seen. */
     findingKey: { required: true, fillable: true, validation: { rule: schema.string().max(255) }, factory: faker => faker.string.uuid() },
     check: { required: true, fillable: true, validation: { rule: schema.string().max(120) }, factory: faker => faker.helpers.arrayElement(['process.tmp_executable', 'network.reverse_shell', 'kernel.unsigned_module', 'ssh.password_auth', 'persistence.cron_download']) },
-    category: { required: true, fillable: true, validation: { rule: schema.enum(['malware', 'network', 'kernel', 'persistence', 'privilege', 'hardening', 'integrity']) }, factory: faker => faker.helpers.arrayElement(['malware', 'network', 'hardening', 'persistence']) },
+    category: { required: true, fillable: true, validation: { rule: schema.enum([...FINDING_CATEGORIES]) }, factory: faker => faker.helpers.arrayElement(['malware', 'network', 'hardening', 'persistence']) },
     severity: { required: true, fillable: true, default: 'medium', validation: { rule: schema.enum([...SEVERITIES]) }, factory: faker => faker.helpers.arrayElement([...SEVERITIES]) },
     title: { required: true, fillable: true, validation: { rule: schema.string().max(255) }, factory: faker => faker.lorem.sentence({ min: 3, max: 7 }) },
     remediation: { type: 'text', required: false, fillable: true, validation: { rule: schema.string() }, factory: faker => faker.lorem.sentence() },

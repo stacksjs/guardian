@@ -39,7 +39,12 @@
               "pypi",
               "go",
               "cargo",
-              "macos-app"
+              "maven",
+              "rubygems",
+              "nuget",
+              "packagist",
+              "macos-app",
+              "other"
             ]
           },
           {
@@ -358,12 +363,18 @@
             "hasDefault": false,
             "enumValues": [
               "malware",
+              "process",
               "network",
               "kernel",
+              "boot",
               "persistence",
+              "access",
+              "credential",
               "privilege",
               "hardening",
-              "integrity"
+              "container",
+              "integrity",
+              "vulnerability"
             ]
           },
           {
@@ -2473,7 +2484,7 @@
       }
     ]
   },
-  "hash": "3b8d3f24cf1419fd8ed071ab267cf8d5ca6ce53208fba7cd6fd6116781c86e72",
+  "hash": "a897c53cf6b08003b4da1cd7a55a9029f94fc0a128b5fdcba208e904f0798fe1",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-06T17:13:35.728Z"
+  "updatedAt": "2026-12-20T09:29:13.986Z"
 }

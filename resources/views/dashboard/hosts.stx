@@ -260,6 +260,9 @@ async function unsuppressFindingById(fid: number): Promise<void> {
       </div>
     @endif
 
+    @if(Object.keys(detail?.findingsByCategory ?? {}).length === 0)
+      <p class="text-xs gd-muted">No host check findings.</p>
+    @endif
     <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
       @foreach(Object.entries(detail?.findingsByCategory ?? {}) as entry)
         <div class="p-3 border rounded-lg gd-border">

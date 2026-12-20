@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
+import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { freshDatabase } from '../support/database'
 import {
   authenticateHost,
@@ -94,6 +95,14 @@ describe('ingest is idempotent', () => {
     expect(utc(rows[0]!.firstSeenAt)).toBe(Date.parse('2026-11-17T10:00:00Z'))
     // One stored form, whichever write produced it.
     expect(String(rows[0]!.lastSeenAt).length).toBe(String(rows[0]!.firstSeenAt).length)
+  })
+
+  it('stores every category and ecosystem zav reports', () => {
+    const host = authenticateHost(enrol('zav-vocabulary-host').credential)!
+    const findings = FINDING_CATEGORIES.map(category => ({ findingKey: `t.${category}:x`, check: `t.${category}`, category, severity: 'low', title: `A ${category} finding` }))
+    expect(ingestFindings(host, findings)).toEqual({ created: FINDING_CATEGORIES.length, updated: 0 })
+    const exposures = PACKAGE_ECOSYSTEMS.map(ecosystem => ({ package: `p-${ecosystem}`, ecosystem, installedVersion: '1.0', cveId: 'CVE-2026-0100', severity: 'medium', kev: false }))
+    expect(ingestCveExposure(host, { inventoryRun: 'vocab', exposures })).toEqual({ stored: PACKAGE_ECOSYSTEMS.length })
   })
 
   it('replaces CVE exposure per inventory run', () => {

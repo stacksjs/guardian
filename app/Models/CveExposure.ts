@@ -1,5 +1,6 @@
 import { defineModel } from '@stacksjs/orm'
 import { schema } from '@stacksjs/validation'
+import { PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { SEVERITIES } from '../Guardian/severity'
 
 /** An installed package version on a host that a known CVE affects. */
@@ -17,7 +18,7 @@ export default defineModel({
     /** The inventory run that reported this exposure; each run replaces the host's whole set. */
     inventoryRun: { required: true, fillable: true, validation: { rule: schema.string().max(64) }, factory: faker => faker.string.uuid() },
     package: { required: true, fillable: true, validation: { rule: schema.string().max(255) }, factory: faker => faker.helpers.arrayElement(['openssl', 'nginx', 'sudo', 'glibc', 'lodash', 'xz-utils']) },
-    ecosystem: { required: true, fillable: true, validation: { rule: schema.enum(['dpkg', 'rpm', 'apk', 'homebrew', 'pantry', 'npm', 'pypi', 'go', 'cargo', 'macos-app']) }, factory: faker => faker.helpers.arrayElement(['dpkg', 'npm']) },
+    ecosystem: { required: true, fillable: true, validation: { rule: schema.enum([...PACKAGE_ECOSYSTEMS]) }, factory: faker => faker.helpers.arrayElement(['dpkg', 'npm']) },
     installedVersion: { required: true, fillable: true, validation: { rule: schema.string().max(120) }, factory: faker => faker.system.semver() },
     fixedVersion: { required: false, fillable: true, validation: { rule: schema.string().max(120) }, factory: faker => faker.system.semver() },
     cveId: { required: true, fillable: true, validation: { rule: schema.string().max(32) }, factory: faker => `CVE-${faker.number.int({ min: 2019, max: 2026 })}-${faker.number.int({ min: 1000, max: 49999 })}` },

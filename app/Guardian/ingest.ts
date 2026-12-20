@@ -14,6 +14,7 @@
  * Quarantined samples are never uploaded: hashes and metadata only.
  */
 import { HttpError } from '@stacksjs/error-handling'
+import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { notifyAlertSafely } from './alerts'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
@@ -499,7 +500,7 @@ export function ingestFindings(host: HostRow, findings: unknown): { created: num
       const findingKey = text(raw.findingKey, 'findingKey', 255)!
       const fields = {
         check: text(raw.check, 'check', 120)!,
-        category: oneOf(raw.category, 'category', ['malware', 'network', 'kernel', 'persistence', 'privilege', 'hardening', 'integrity'] as const),
+        category: oneOf(raw.category, 'category', FINDING_CATEGORIES),
         severity: oneOf<Severity>(raw.severity, 'severity', SEVERITIES),
         title: text(raw.title, 'title', 255)!,
         remediation: text(raw.remediation, 'remediation', 10_000, false),
@@ -529,7 +530,7 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
     host_id: host.id,
     inventory_run: run,
     package: text(raw.package, 'package', 255)!,
-    ecosystem: oneOf(raw.ecosystem, 'ecosystem', ['dpkg', 'rpm', 'apk', 'homebrew', 'pantry', 'npm', 'pypi', 'go', 'cargo', 'macos-app'] as const),
+    ecosystem: oneOf(raw.ecosystem, 'ecosystem', PACKAGE_ECOSYSTEMS),
     installed_version: text(raw.installedVersion, 'installedVersion', 120)!,
     fixed_version: text(raw.fixedVersion, 'fixedVersion', 120, false),
     cve_id: text(raw.cveId, 'cveId', 32)!,

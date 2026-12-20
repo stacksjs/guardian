@@ -7,6 +7,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { diffPolicies, parsePolicy } from '../../packages/core/src/policy'
+import { FINDING_CATEGORIES } from '../../packages/core/src/report'
 import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
 import { computeHostRiskFromRecords, computeHostRiskScore, isHostStale, parseUtcMs } from './risk-score'
@@ -25,8 +26,6 @@ import {
   updateSiteGraduationChecks,
 } from './waf-enforcement'
 import { listFederatedNodes } from './waf-federation'
-
-const FINDING_CATEGORIES = ['malware', 'network', 'kernel', 'persistence', 'privilege', 'hardening', 'integrity'] as const
 
 function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   if (raw === null || raw === undefined || raw === '')
@@ -571,6 +570,11 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       suppressionExpiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
       suppressedBy: f.suppressed_by ? String(f.suppressed_by) : null,
     })
+  }
+  // Only the categories this host has findings in, in zav's order.
+  for (const cat of FINDING_CATEGORIES) {
+    if (findingsByCategory[cat]!.length === 0)
+      delete findingsByCategory[cat]
   }
 
   const scans = (db.selectFrom('scans').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(20).get() as Array<Record<string, unknown>>).map(s => ({
