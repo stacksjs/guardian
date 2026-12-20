@@ -362,6 +362,17 @@ export function siteGraduation(site: string): WafGraduationRecord {
 }
 
 /**
+ * The saved graduation row with id `id`, to change through the model: its rules hold every
+ * change an operator makes, so a value the model would refuse never reaches the table.
+ */
+function savedGraduation(id: number) {
+  const row = WafGraduation.find(id)
+  if (!row)
+    throw new HttpError(404, `WAF graduation ${id} not found.`)
+  return row
+}
+
+/**
  * A site's saved graduation record, saved from the default the first time it is changed. Only a
  * site Guardian has recorded WAF events for can be saved this way; any other name is a 404. Two
  * concurrent first changes save one row: the unique site index keeps the first.
@@ -394,15 +405,7 @@ export function addSiteExclusion(
 
   const record = getOrCreateSiteGraduation(site)
   const nextExclusions = [...record.exclusions, checked.exclusion]
-  const now = new Date().toISOString()
-  db.updateTable('waf_graduations')
-    .set({
-      exclusions: JSON.stringify(nextExclusions),
-      exclusions_reviewed: false,
-      updated_at: now,
-    })
-    .where('id', '=', record.id)
-    .execute()
+  savedGraduation(record.id).update({ exclusions: JSON.stringify(nextExclusions), exclusionsReviewed: false })
 
   recordAudit({
     actor,
@@ -456,21 +459,16 @@ export function updateSiteGraduationChecks(
     throw new HttpError(422, `minDetectionDays must be a whole number from ${GRADUATION_MIN_DETECTION_DAYS} to 365.`)
 
   const record = getOrCreateSiteGraduation(site)
-  const now = new Date().toISOString()
-  db.updateTable('waf_graduations')
-    .set({
-      crs_gates_passed: updates.crsGatesPassed ?? record.crsGatesPassed,
-      fp_rate: updates.fpRate ?? record.fpRate,
-      max_fp_rate: updates.maxFpRate ?? record.maxFpRate,
-      min_detection_days: updates.minDetectionDays ?? record.minDetectionDays,
-      exclusions_reviewed: updates.exclusionsReviewed ?? record.exclusionsReviewed,
-      paranoia_level: updates.paranoiaLevel ?? record.paranoiaLevel,
-      inbound_threshold: updates.inboundThreshold ?? record.inboundThreshold,
-      outbound_threshold: updates.outboundThreshold ?? record.outboundThreshold,
-      updated_at: now,
-    })
-    .where('id', '=', record.id)
-    .execute()
+  savedGraduation(record.id).update({
+    crsGatesPassed: updates.crsGatesPassed ?? record.crsGatesPassed,
+    fpRate: updates.fpRate ?? record.fpRate,
+    maxFpRate: updates.maxFpRate ?? record.maxFpRate,
+    minDetectionDays: updates.minDetectionDays ?? record.minDetectionDays,
+    exclusionsReviewed: updates.exclusionsReviewed ?? record.exclusionsReviewed,
+    paranoiaLevel: updates.paranoiaLevel ?? record.paranoiaLevel,
+    inboundThreshold: updates.inboundThreshold ?? record.inboundThreshold,
+    outboundThreshold: updates.outboundThreshold ?? record.outboundThreshold,
+  })
 
   recordAudit({
     actor,
@@ -500,17 +498,7 @@ export function graduateSiteToBlocking(site: string, actor: string, reason: stri
     throw new HttpError(422, `Site "${site}" is not eligible for blocking mode: ${failed}`)
   }
 
-  const now = new Date(nowMs).toISOString()
-  db.updateTable('waf_graduations')
-    .set({
-      mode: 'blocking',
-      graduated_by: actor,
-      graduated_at: now,
-      rollback_reason: null,
-      updated_at: now,
-    })
-    .where('id', '=', record.id)
-    .execute()
+  savedGraduation(record.id).update({ mode: 'blocking', graduatedBy: actor, graduatedAt: new Date(nowMs).toISOString(), rollbackReason: null })
 
   recordAudit({
     actor,
@@ -536,18 +524,13 @@ export function rollbackSiteToDetection(site: string, actor: string, reason: str
   const record = getOrCreateSiteGraduation(site)
   if (record.mode !== 'blocking')
     throw new HttpError(409, `Site "${site}" is not in blocking mode.`)
-  const now = new Date(nowMs).toISOString()
-  db.updateTable('waf_graduations')
-    .set({
-      mode: 'detection',
-      rollback_reason: trimmedReason,
-      detection_started_at: now,
-      graduated_by: null,
-      graduated_at: null,
-      updated_at: now,
-    })
-    .where('id', '=', record.id)
-    .execute()
+  savedGraduation(record.id).update({
+    mode: 'detection',
+    rollbackReason: trimmedReason,
+    detectionStartedAt: new Date(nowMs).toISOString(),
+    graduatedBy: null,
+    graduatedAt: null,
+  })
 
   recordAudit({
     actor,
