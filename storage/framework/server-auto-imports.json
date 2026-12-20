@@ -159,7 +159,6 @@
     "SendEmailJob": true,
     "SendNotificationJob": true,
     "SendPasswordResetEmailJob": true,
-    "SendWelcomeEmail": true,
     "SenderDomain": true,
     "ShippingMethod": true,
     "ShippingRate": true,
