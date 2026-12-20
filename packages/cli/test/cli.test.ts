@@ -12,6 +12,7 @@ import {
   createCLI,
   currentCliCommand,
   deactivateDaemonService,
+  GuardianDaemonAgent,
   installDaemonService,
   normalizeIntervalMs,
   parseDurationMs,
@@ -805,6 +806,46 @@ describe('an engine socket that is down', () => {
       const doctor = await runDoctorCommand({}, ctx)
       expect(doctor.exitCode).toBe(4)
       expect(doctor.data.checks.find(c => c.name === 'engine')).toMatchObject({ status: 'fail', detail: 'Engine unreachable via socket' })
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a policy file that will not load', () => {
+  it('is named by scan, status and the daemon heartbeat, which say the defaults apply', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-bad-policy-'))
+    fs.writeFileSync(path.join(dir, 'policy.json'), '{"name": "server", "limits": ')
+    const target = path.join(dir, 'clean.txt')
+    fs.writeFileSync(target, 'fine\n')
+    try {
+      const warnings: string[] = []
+      const scan = await runScanCommand([target], {}, { dataDir: dir, stderr: line => warnings.push(line) })
+      expect(scan.exitCode).toBe(0)
+      expect(warnings).toContainEqual(expect.stringMatching(/^Warning: policy\.json is not a valid policy \(.+\), so the built-in defaults apply\.$/))
+
+      const status = await runStatusCommand({}, { dataDir: dir })
+      expect(status.exitCode).toBe(4)
+      expect(status.data).toMatchObject({ policy: { source: 'default', problem: expect.stringContaining('policy.json is not a valid policy') } })
+
+      saveEnrolmentConfig(path.join(dir, 'enrolment.json'), {
+        serverUrl: 'https://guardian.local',
+        hostId: 1,
+        hostName: 'bad-policy',
+        nodeId: 'node-1',
+        credential: 'gdh_test',
+        feedKey: null,
+        enrolledAt: new Date().toISOString(),
+      })
+      const heartbeats: Array<{ protection: { degradedReason?: string | null } }> = []
+      const fetchImpl = (async (url: string, init?: RequestInit) => {
+        if (String(url).endsWith('/api/ingest/heartbeat'))
+          heartbeats.push(JSON.parse(String(init?.body)))
+        return new Response(JSON.stringify({ ok: true, commands: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }) as unknown as typeof fetch
+      await new GuardianDaemonAgent({ dataDir: dir, fetchImpl }).runTick()
+      expect(heartbeats[0]?.protection.degradedReason).toContain('policy.json is not a valid policy')
     }
     finally {
       fs.rmSync(dir, { recursive: true, force: true })

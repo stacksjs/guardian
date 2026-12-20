@@ -24,16 +24,34 @@ export function loadLocalHostPolicy(dataDir: string): GuardianPolicy {
   return fs.existsSync(local) ? loadPolicyFromFile(local) : defaultPolicy()
 }
 
+export interface HostPolicyState {
+  policy: GuardianPolicy
+  /** Where the policy in force came from. */
+  source: 'synced' | 'local' | 'default'
+  /** Why the defaults are in force instead of a policy file that exists, or null. */
+  problem: string | null
+}
+
 /**
- * The policy in force: the synced policy, else the local one, else the defaults. An unreadable
- * file falls back to the defaults, which are fail-closed; `guardian doctor` reports it.
+ * The policy in force and where it came from: the synced policy, else the local one, else the
+ * defaults. A file that is not a valid policy falls back to the defaults, which are fail-closed,
+ * and `problem` says which file and why, so nothing that scans with them does so unaware.
  */
-export function loadHostPolicy(dataDir: string): GuardianPolicy {
-  const { synced } = hostPolicyFiles(dataDir)
+export function resolveHostPolicy(dataDir: string): HostPolicyState {
+  const { synced, local } = hostPolicyFiles(dataDir)
+  const file = fs.existsSync(synced) ? synced : fs.existsSync(local) ? local : null
+  if (!file)
+    return { policy: defaultPolicy(), source: 'default', problem: null }
   try {
-    return fs.existsSync(synced) ? loadPolicyFromFile(synced) : loadLocalHostPolicy(dataDir)
+    return { policy: loadPolicyFromFile(file), source: file === synced ? 'synced' : 'local', problem: null }
   }
-  catch {
-    return defaultPolicy()
+  catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    return { policy: defaultPolicy(), source: 'default', problem: `${path.basename(file)} is not a valid policy (${reason}), so the built-in defaults apply` }
   }
+}
+
+/** The policy in force; see `resolveHostPolicy` for where it came from and any problem. */
+export function loadHostPolicy(dataDir: string): GuardianPolicy {
+  return resolveHostPolicy(dataDir).policy
 }

@@ -43,7 +43,7 @@ import {
 import { claimDaemonInstance, DaemonRunningError, type ProcessStartedAt, runningDaemon, stopDaemonInstance } from './daemon-instance'
 import { GuardianDaemonAgent } from './daemon-loop'
 import { type HostFeedResult, feedInstallPath, updateHostFeeds } from './feeds'
-import { hostPolicyFiles, loadHostPolicy } from './host-policy'
+import { hostPolicyFiles, loadHostPolicy, resolveHostPolicy } from './host-policy'
 import { activateDaemonService, deactivateDaemonService, installDaemonService, runServiceCommand as runServiceCommandDefault, type ServiceCommandRunner, uninstallDaemonService } from './service'
 
 export interface CliContext {
@@ -246,7 +246,9 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
-  const policy = loadHostPolicy(paths.dir)
+  const { policy, problem: policyProblem } = resolveHostPolicy(paths.dir)
+  if (policyProblem)
+    ctx.stderr?.(`Warning: ${policyProblem}.`)
 
   const engine = new EngineClient({
     ...ctx.engineOptions,
@@ -422,7 +424,9 @@ export async function runWatchCommand(
     return commandError(NOT_ENROLLED_FOR_REPORT, empty())
   const api = enrolled ? new GuardianApiClient({ baseUrl: enrolled.serverUrl, credential: enrolled.credential, fetchImpl: ctx.fetchImpl }) : null
 
-  const policy = loadHostPolicy(paths.dir)
+  const { policy, problem: policyProblem } = resolveHostPolicy(paths.dir)
+  if (policyProblem)
+    ctx.stderr?.(`Warning: ${policyProblem}.`)
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
@@ -1089,7 +1093,7 @@ export async function runStatusCommand(
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
   const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
-  const policy = loadHostPolicy(paths.dir)
+  const { policy, source: policySource, problem: policyProblem } = resolveHostPolicy(paths.dir)
   const store = new QuarantineStore(paths.quarantineDir)
   const heldCount = store.list('held').length
   const engine = new EngineClient({ ...ctx.engineOptions, policy })
@@ -1121,6 +1125,8 @@ export async function runStatusCommand(
       : null,
     policy: {
       name: policy.name,
+      source: policySource,
+      problem: policyProblem,
       failClosed: policy.failClosed,
       surfaces: policy.surfaces,
     },
@@ -1135,9 +1141,11 @@ export async function runStatusCommand(
     ...(coverage.mode === 'baseline' ? [`Coverage:   EICAR test signature only, no real malware detection (${coverage.degradedReason})`] : []),
     `Enrolment:  ${enrolled ? `${enrolled.hostName} on ${enrolled.serverUrl} (host #${enrolled.hostId})` : 'Not enrolled'}`,
     `Policy:     ${policy.name} (fail-closed: ${policy.failClosed ? 'on' : 'off'})`,
+    ...(policyProblem ? [`            ${policyProblem}`] : []),
     `Quarantine: ${heldCount} file(s) held`,
   ]
-  return { exitCode: healthy ? 0 : 4, data, humanText: lines.join('\n') }
+  // A host scanning with the defaults because its own policy will not load is not healthy either.
+  return { exitCode: healthy && !policyProblem ? 0 : 4, data, humanText: lines.join('\n') }
 }
 
 export interface DoctorCheckItem {

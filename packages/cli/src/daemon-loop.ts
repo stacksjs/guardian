@@ -32,7 +32,7 @@ import {
   type StoredEnrolmentConfig,
 } from '@guardian/core'
 import { feedInstallPath, updateHostFeeds } from './feeds'
-import { hostPolicyFiles, loadHostPolicy, loadLocalHostPolicy } from './host-policy'
+import { hostPolicyFiles, loadHostPolicy, loadLocalHostPolicy, resolveHostPolicy } from './host-policy'
 
 export interface DaemonLoopOptions {
   dataDir: string
@@ -424,7 +424,8 @@ export class GuardianDaemonAgent {
           daemonHealthy: engineError === null,
           engine: this.engine.transport,
           coverage: coverage.mode,
-          degradedReason: engineError ?? coverage.degradedReason,
+          // A policy file that will not load means the defaults are in force: the server shows why.
+          degradedReason: engineError ?? resolveHostPolicy(this.dataDir).problem ?? coverage.degradedReason,
         },
       })
       heartbeatOk = true
