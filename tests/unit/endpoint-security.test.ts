@@ -231,12 +231,42 @@ describe('extension bundling and signing (P11.09)', () => {
       identity: 'ID',
       appEntitlements: '/app.plist',
       extension: { bundle: layout.bundle, entitlements: '/es.plist' },
-      activationLibrary: layout.activationLibrary,
+      nested: [layout.activationLibrary, '/A.app/Contents/MacOS/craft-runtime'],
     })
-    expect(plan.map(argv => argv.at(-1))).toEqual(['/A.app', layout.bundle, layout.activationLibrary, '/A.app'])
-    expect(plan[2]).not.toContain('--entitlements')
-    expect(plan[0]).toContain('--deep')
-    expect(plan[1]).toContain('/es.plist')
-    expect(plan[3]).not.toContain('--deep')
+    // Inside out, each with only its own entitlements, and never --deep.
+    expect(plan.map(argv => argv.at(-1))).toEqual([layout.activationLibrary, '/A.app/Contents/MacOS/craft-runtime', layout.bundle, '/A.app'])
+    expect(plan.slice(0, 2).every(argv => !argv.includes('--entitlements'))).toBe(true)
+    expect(plan[2]).toContain('/es.plist')
+    expect(plan[3]).toContain('/app.plist')
+    expect(plan.every(argv => !argv.includes('--deep') && argv.includes('--timestamp') && argv.includes('runtime'))).toBe(true)
+  })
+
+  it('finds every Mach-O file the app\'s signature depends on, by content, deepest first', async () => {
+    const { nestedCode } = await import('../../app/Desktop/bundle')
+    const app = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-nested-')) + '/Guardian.app'
+    const machO = (file: string, magic = 0xCFFAEDFE) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const bytes = Buffer.alloc(16)
+      bytes.writeUInt32BE(magic, 0)
+      fs.writeFileSync(file, bytes)
+    }
+    try {
+      machO(`${app}/Contents/MacOS/Guardian`)
+      machO(`${app}/Contents/MacOS/craft-runtime`)
+      machO(`${app}/Contents/Frameworks/libzav.dylib`)
+      machO(`${app}/Contents/Frameworks/Engine.framework/Versions/A/Engine`, 0xCAFEBABE)
+      machO(`${app}/Contents/Library/SystemExtensions/x.systemextension/Contents/MacOS/zav-es-helper`)
+      fs.mkdirSync(`${app}/Contents/Resources`)
+      fs.writeFileSync(`${app}/Contents/Resources/readme.txt`, 'not code')
+      fs.writeFileSync(`${app}/Contents/Info.plist`, '<plist/>')
+      expect(nestedCode(app, 'Guardian')).toEqual([
+        `${app}/Contents/Frameworks/Engine.framework/Versions/A/Engine`,
+        `${app}/Contents/Frameworks/libzav.dylib`,
+        `${app}/Contents/MacOS/craft-runtime`,
+      ])
+    }
+    finally {
+      fs.rmSync(path.dirname(app), { recursive: true, force: true })
+    }
   })
 })

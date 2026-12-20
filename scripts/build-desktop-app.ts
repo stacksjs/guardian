@@ -18,7 +18,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
-import { codesignPlan, endpointSecurityEntitlements, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
+import { codesignPlan, endpointSecurityEntitlements, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
 
 const root = path.resolve(import.meta.dir, '..')
 const appDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'Guardian.app')
@@ -152,12 +152,12 @@ if (identity && process.platform === 'darwin') {
     identity,
     appEntitlements,
     extension: extensionEntitlements ? { bundle: esLayout.bundle, entitlements: extensionEntitlements } : undefined,
-    activationLibrary: esHelper ? esLayout.activationLibrary : undefined,
+    nested: nestedCode(appDir, path.basename(outBinary)),
   })
-  for (const argv of plan) {
+  for (const argv of [...plan, ['codesign', '--verify', '--deep', '--strict', '--verbose=2', appDir]]) {
     const sign = Bun.spawnSync(argv, { stdout: 'inherit', stderr: 'inherit' })
     if (sign.exitCode !== 0) {
-      console.error(`codesign failed: ${argv.at(-1)}`)
+      console.error(`${argv[1] === '--verify' ? 'codesign --verify' : 'codesign'} failed: ${argv.at(-1)}`)
       process.exit(sign.exitCode ?? 1)
     }
   }

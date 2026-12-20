@@ -230,22 +230,72 @@ export interface CodesignPlanOptions {
   identity: string
   appEntitlements: string
   extension?: { bundle: string, entitlements: string }
-  activationLibrary?: string
+  /** The other Mach-O files in the bundle, as `nestedCode` finds them. */
+  nested?: readonly string[]
+}
+
+const MACH_O_MAGIC = new Set([0xFEEDFACE, 0xCEFAEDFE, 0xFEEDFACF, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA])
+
+function isMachO(file: string): boolean {
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(file, 'r')
+    const head = Buffer.alloc(4)
+    return fs.readSync(fd, head, 0, 4, 0) === 4 && MACH_O_MAGIC.has(head.readUInt32BE(0))
+  }
+  catch {
+    return false
+  }
+  finally {
+    if (fd !== undefined)
+      fs.closeSync(fd)
+  }
 }
 
 /**
- * Ordered codesign invocations. `--deep` signs every nested item with the app's entitlements, so
- * the extension is re-signed with its own and the activation library with none afterwards, and
- * the app is sealed again without `--deep` so its signature covers their final signatures.
+ * Every Mach-O file in the bundle that its own signature must cover before the app's can: helper
+ * executables beside the main one (the Craft window runtime) and libraries (the engine and the
+ * extension's activation library), found by their magic number rather than by name, deepest
+ * first. The main executable is signed through the bundle and the system extension as a bundle
+ * of its own, so neither is listed.
+ */
+export function nestedCode(appDir: string, mainExecutable: string): string[] {
+  const contents = path.join(appDir, 'Contents')
+  const skip = new Set([path.join(contents, 'MacOS', mainExecutable), path.join(contents, 'Library', 'SystemExtensions'), path.join(contents, '_CodeSignature')])
+  const found: string[] = []
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    }
+    catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name)
+      if (skip.has(full))
+        continue
+      if (entry.isDirectory())
+        walk(full)
+      else if (entry.isFile() && isMachO(full))
+        found.push(full)
+    }
+  }
+  walk(contents)
+  return found.sort((a, b) => b.split(path.sep).length - a.split(path.sep).length || a.localeCompare(b))
+}
+
+/**
+ * Ordered codesign invocations, inside out: each nested library and helper executable with no
+ * entitlements, then the system extension with its own, then the app with the app's. Apple
+ * advises against `codesign --deep` for signing, which would give every nested item the app's
+ * entitlements, the extension installer's among them.
  */
 export function codesignPlan(options: CodesignPlanOptions): string[][] {
   const base = ['codesign', '--force', '--options', 'runtime', '--timestamp']
-  const plan = [[...base, '--deep', '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir]]
+  const plan = (options.nested ?? []).map(file => [...base, '--sign', options.identity, file])
   if (options.extension)
     plan.push([...base, '--entitlements', options.extension.entitlements, '--sign', options.identity, options.extension.bundle])
-  if (options.activationLibrary)
-    plan.push([...base, '--sign', options.identity, options.activationLibrary])
-  if (options.extension || options.activationLibrary)
-    plan.push([...base, '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir])
+  plan.push([...base, '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir])
   return plan
 }
