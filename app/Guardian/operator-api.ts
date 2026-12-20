@@ -14,6 +14,7 @@ import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
 import { POLICY_TARGET_TYPES, type PolicyTargetType, governingAssignment } from './ingest'
 import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, loadHostRiskRecords, parseUtcMs, riskRecordsFor, utcDay, WAF_ANOMALY_THRESHOLD } from './risk-score'
+import { hostLabels, hostName } from './host-labels'
 import { getSecretSetting, getSetting, getSettingsSnapshot, setSecretSetting, setSetting } from './settings'
 import { containsPattern } from './sql-text'
 import { type Severity, severityRank } from './severity'
@@ -188,9 +189,7 @@ export function* walkDetections(filter: DetectionFilter = {}, options: { before?
   const pageSize = options.pageSize ?? DETECTION_SCAN_PAGE
   const sinceMs = filter.since ? parseUtcMs(filter.since) : Number.NaN
   const untilMs = filter.until ? parseUtcMs(filter.until) : Number.NaN
-  const hosts = new Map<number, { name: string, platform: string }>()
-  for (const h of db.selectFrom('hosts').select(['id', 'name', 'platform']).get() as Array<{ id: number, name: string, platform: string }>)
-    hosts.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
+  const hosts = hostLabels()
 
   let before = options.before && options.before > 0 ? options.before : Number.MAX_SAFE_INTEGER
   for (;;) {
@@ -230,14 +229,13 @@ export function* walkDetections(filter: DetectionFilter = {}, options: { before?
       if (Number.isFinite(untilMs) && !(createdMs <= untilMs))
         continue
       const hostId = scanHost.get(Number(d.scan_id)) ?? 0
-      const host = hosts.get(hostId)
       const q = quarantine.get(Number(d.id))
       page.push({
         id: Number(d.id),
         scanId: Number(d.scan_id),
         hostId,
-        hostName: host?.name ?? `host-${hostId}`,
-        platform: host?.platform ?? 'linux',
+        hostName: hostName(hosts, hostId),
+        platform: hosts.get(hostId)?.platform ?? 'linux',
         path: String(d.path),
         containerPath: d.container_path ? String(d.container_path) : null,
         signature: String(d.signature),
@@ -381,10 +379,7 @@ function rowsWhereIn(table: 'detections' | 'scans' | 'quarantine_items', column:
  * detections and scans the items name are read, not the tables; `ids` reads only those items.
  */
 export function listQuarantineItems(filter: { state?: string, hostId?: number, ids?: number[] } = {}) {
-  const hosts = db.selectFrom('hosts').select(['id', 'name']).get() as Array<{ id: number, name: string }>
-  const hostMap = new Map<number, string>()
-  for (const h of hosts)
-    hostMap.set(Number(h.id), String(h.name))
+  const hosts = hostLabels()
 
   let rows: Array<Record<string, unknown>>
   if (filter.ids) {
@@ -416,7 +411,7 @@ export function listQuarantineItems(filter: { state?: string, hostId?: number, i
       id: Number(q.id),
       detectionId: q.detection_id ? Number(q.detection_id) : null,
       hostId,
-      hostName: hostMap.get(hostId) ?? (hostId ? `host-${hostId}` : 'local'),
+      hostName: hostId ? hostName(hosts, hostId) : 'local',
       storedAt: String(q.stored_at),
       originalPath: String(q.original_path),
       size: Number(q.size ?? 0),
@@ -969,10 +964,7 @@ export function listHostCommands(hostId: number, limit = 30) {
 
 /** List CVE exposures across the fleet, strictly KEV first, then CVSS desc (P10.09). */
 export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ecosystem?: string } = {}) {
-  const hosts = db.selectFrom('hosts').select(['id', 'name', 'platform']).get() as Array<{ id: number, name: string, platform: string }>
-  const hostMap = new Map<number, { name: string, platform: string }>()
-  for (const h of hosts)
-    hostMap.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
+  const hosts = hostLabels()
 
   let query = db.selectFrom('cve_exposures').selectAll()
   if (filter.kevOnly)
@@ -1012,7 +1004,7 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
     const entry = grouped.get(key)
     if (entry) {
       entry.installedVersions.add(installedVersion)
-      entry.hosts.push({ hostId, hostName: hostMap.get(hostId)?.name ?? `host-${hostId}`, installedVersion })
+      entry.hosts.push({ hostId, hostName: hostName(hosts, hostId), installedVersion })
       if (kev)
         entry.kev = true
       if (r.kev_due_date && !entry.kevDueDate)
@@ -1029,7 +1021,7 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
         severity: String(r.severity ?? 'medium') as Severity,
         kev,
         kevDueDate: r.kev_due_date ? String(r.kev_due_date) : null,
-        hosts: [{ hostId, hostName: hostMap.get(hostId)?.name ?? `host-${hostId}`, installedVersion }],
+        hosts: [{ hostId, hostName: hostName(hosts, hostId), installedVersion }],
       })
     }
   }

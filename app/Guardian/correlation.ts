@@ -6,6 +6,7 @@
  * source IP address, or a SHA-256 file hash. Produces a chronological timeline and suggests
  * reviewed ts-cloud blocklist config patches for repeat-offender IPs (never auto-blocking).
  */
+import { hostLabels, hostName } from './host-labels'
 import { isFindingOpen, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 import { SEVERITIES, type Severity, severityRank } from './severity'
@@ -130,9 +131,7 @@ ratelimit: {
  */
 export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[] {
   const windowMs = (inputs.windowMinutes ?? 60) * 60_000
-  const hostNames = new Map<number, string>()
-  for (const h of inputs.hosts)
-    hostNames.set(h.id, h.name)
+  const hosts = new Map(inputs.hosts.map(h => [h.id, h]))
 
   const events: Array<TimelineEvent & { ts: number }> = []
 
@@ -144,7 +143,7 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
       occurredAt: d.createdAt,
       ts: Number.isFinite(ts) ? ts : 0,
       hostId: d.hostId,
-      hostName: hostNames.get(d.hostId) ?? `host-${d.hostId}`,
+      hostName: hostName(hosts, d.hostId),
       severity: d.severity,
       title: `Malware detected: ${d.signature}`,
       detail: `${d.path} (${d.source}, ${d.action})`,
@@ -164,7 +163,7 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
       occurredAt: w.occurredAt,
       ts: Number.isFinite(ts) ? ts : 0,
       hostId: w.hostId,
-      hostName: hostNames.get(w.hostId) ?? `host-${w.hostId}`,
+      hostName: hostName(hosts, w.hostId),
       severity: sev,
       title: `WAF ${w.action}: ${w.method} ${w.path} on ${w.site}`,
       detail: `Rule ${w.ruleId ?? 'anomaly'}, score ${w.anomalyScore}, IP ${w.clientIp ?? 'not reported'}`,
@@ -185,7 +184,7 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
       occurredAt: f.lastSeenAt,
       ts: Number.isFinite(ts) ? ts : 0,
       hostId: f.hostId,
-      hostName: hostNames.get(f.hostId) ?? `host-${f.hostId}`,
+      hostName: hostName(hosts, f.hostId),
       severity: f.severity,
       title: `Host finding (${f.category}): ${f.title}`,
       detail: `Check ${f.check}`,
@@ -326,7 +325,6 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
 /** Load recent records from the database and run cross-engine correlation. */
 export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedIncident[] {
   const windowMin = windowMinutes ?? getSetting('correlation_window_minutes')
-  const hostRows = db.selectFrom('hosts').select(['id', 'name']).get() as Array<{ id: number, name: string }>
   const detectionRows = db.selectFrom('detections').selectAll().orderBy('id', 'desc').limit(500).get() as Array<Record<string, unknown>>
   // Only the scans these detections came from, not every scan ever run.
   const scanHost = new Map<number, number>()
@@ -377,7 +375,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
   }))
 
   return correlateEvents({
-    hosts: hostRows.map(h => ({ id: Number(h.id), name: String(h.name) })),
+    hosts: [...hostLabels()].map(([id, label]) => ({ id, name: label.name })),
     detections,
     wafEvents,
     findings,
