@@ -10,12 +10,6 @@ import { schedule } from '@stacksjs/scheduler'
  * @see https://docs.stacksjs.com/scheduling
  */
 export default function (): void {
-  // Run the Inspire job every hour. An example, so it ships commented out
-  // like the others: live, it put an always-on scheduler daemon on every
-  // deploy of every new app, and `buddy new --minimal` (which removes
-  // app/Jobs) left it naming a job that no longer exists.
-  // schedule.job('Inspire').hourly().setTimeZone('America/Los_Angeles')
-
   // Rebuild and publish the CVE index for enrolled hosts (app/Guardian/feed-build.ts). It skips
   // itself on a server with no feed signing key; a key without a usable zav binary is a failure.
   //
