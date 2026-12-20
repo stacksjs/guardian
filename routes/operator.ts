@@ -18,9 +18,9 @@ import { recordAudit, resolveActor } from '../app/Guardian/audit'
 import { generateCompliancePostureReport, postureReportToMarkdown, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
 import { checkGuardianHealth, renderPrometheusMetrics } from '../app/Guardian/observability'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
-import { buildPostgresMonthlyPartitionSql, exportAuditLogsArchive, getRetentionPolicy, pruneExpiredTelemetry } from '../app/Guardian/retention'
+import { buildPostgresMonthlyPartitionSql, getRetentionPolicy, openAuditArchive, pruneExpiredTelemetry, writeAuditLogsArchive } from '../app/Guardian/retention'
 import { searchFleet } from '../app/Guardian/search'
-import { applySecurityHeaders, computeAuditLogIntegrity, sha256Text } from '../app/Guardian/security-headers'
+import { applySecurityHeaders, computeAuditLogIntegrity } from '../app/Guardian/security-headers'
 import {
   type ParanoiaLevel,
   addSiteExclusion,
@@ -494,16 +494,15 @@ route.get('/audit-logs', (request: any) => {
 }).middleware('auth').middleware('viewer')
 
 route.get('/audit-logs/archive', (request: any) => {
-  const archive = exportAuditLogsArchive({ before: queryParam(request, 'before') })
-  const digest = sha256Text(archive.ndjson)
-  return new Response(archive.ndjson, {
+  const archive = writeAuditLogsArchive({ before: queryParam(request, 'before') })
+  return new Response(openAuditArchive(archive), {
     status: 200,
     headers: applySecurityHeaders({
       'Content-Type': 'application/x-ndjson; charset=utf-8',
       'Content-Disposition': 'attachment; filename="guardian-audit-logs.ndjson"',
       'Cache-Control': 'no-store',
       'X-Guardian-Record-Count': String(archive.count),
-      'X-Guardian-Archive-SHA256': digest,
+      'X-Guardian-Archive-SHA256': archive.sha256,
     }),
   })
 }).middleware('auth').middleware('viewer')

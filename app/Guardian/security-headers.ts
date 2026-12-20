@@ -2,6 +2,7 @@
  * Standard defensive HTTP response headers and cryptographic audit-log integrity hashing.
  */
 import * as crypto from 'node:crypto'
+import { walkAuditLogs } from './audit'
 
 export const GUARDIAN_SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -34,17 +35,18 @@ export interface AuditIntegrityReport {
  * Comparing successive `chainDigestSha256` snapshots lets compliance teams detect retroactive edits.
  */
 export function computeAuditLogIntegrity(nowMs = Date.now()): AuditIntegrityReport {
-  const rows = db.selectFrom('audit_logs')
-    .selectAll()
-    .orderBy('id', 'asc')
-    .get() as Array<Record<string, unknown>>
-
   let chain = '0'.repeat(64)
   let prevId = 0
   let monotonicIds = true
   const actionCounts: Record<string, number> = {}
+  let totalRecords = 0
+  let first: Record<string, unknown> | null = null
+  let last: Record<string, unknown> | null = null
 
-  for (const r of rows) {
+  for (const page of walkAuditLogs()) for (const r of page) {
+    totalRecords++
+    first ??= r
+    last = r
     const id = Number(r.id)
     if (id <= prevId)
       monotonicIds = false
@@ -68,17 +70,13 @@ export function computeAuditLogIntegrity(nowMs = Date.now()): AuditIntegrityRepo
 
   return {
     checkedAt: new Date(nowMs).toISOString(),
-    totalRecords: rows.length,
-    firstRecordId: rows.length > 0 ? Number(rows[0]!.id) : null,
-    lastRecordId: rows.length > 0 ? Number(rows[rows.length - 1]!.id) : null,
-    firstTimestamp: rows.length > 0 ? String(rows[0]!.created_at ?? '') : null,
-    lastTimestamp: rows.length > 0 ? String(rows[rows.length - 1]!.created_at ?? '') : null,
+    totalRecords,
+    firstRecordId: first ? Number(first.id) : null,
+    lastRecordId: last ? Number(last.id) : null,
+    firstTimestamp: first ? String(first.created_at ?? '') : null,
+    lastTimestamp: last ? String(last.created_at ?? '') : null,
     monotonicIds,
     chainDigestSha256: chain,
     actionCounts,
   }
-}
-
-export function sha256Text(content: string): string {
-  return crypto.createHash('sha256').update(content, 'utf8').digest('hex')
 }

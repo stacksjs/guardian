@@ -1,11 +1,13 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { recordAudit } from '../../app/Guardian/audit'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
-import { buildPostgresMonthlyPartitionSql, exportAuditLogsArchive, pruneExpiredTelemetry } from '../../app/Guardian/retention'
+import { buildPostgresMonthlyPartitionSql, pruneExpiredTelemetry, writeAuditLogsArchive } from '../../app/Guardian/retention'
 import PruneTelemetry from '../../app/Jobs/PruneTelemetry'
 import { freshDatabase } from '../support/database'
 
@@ -242,10 +244,12 @@ describe.skipIf(onPostgres)('automated retention pruning and audit log archival 
     expect(auditAfter).toBe(auditBefore + 1)
 
     // Archival export returns NDJSON without deleting rows.
-    const archive = exportAuditLogsArchive()
+    const archive = writeAuditLogsArchive()
+    const ndjson = fs.readFileSync(archive.path, 'utf8')
+    fs.rmSync(path.dirname(archive.path), { recursive: true, force: true })
     expect(archive.count).toBe(auditAfter)
-    expect(archive.ndjson.trim().split('\n').length).toBe(auditAfter)
-    expect(archive.ndjson).toContain('telemetry.pruned')
+    expect(ndjson.trim().split('\n').length).toBe(auditAfter)
+    expect(ndjson).toContain('telemetry.pruned')
 
     // Verify PruneTelemetry job executes cleanly and operator HTTP routes work.
     const jobRes = await PruneTelemetry.handle!({} as any)

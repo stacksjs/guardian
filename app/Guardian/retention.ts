@@ -4,10 +4,14 @@
  *
  * Works identically on SQLite and Postgres by selecting expired primary keys and deleting
  * them in bounded batches so table locks stay short. `audit_logs` are never silently pruned;
- * operators export them via `exportAuditLogsArchive`.
+ * operators export them via `writeAuditLogsArchive`.
  */
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { HttpError } from '@stacksjs/error-handling'
-import { recordAudit } from './audit'
+import { recordAudit, walkAuditLogs } from './audit'
 import { expireHostCommands } from './ingest'
 import { parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
@@ -218,32 +222,93 @@ export function pruneExpiredTelemetry(options: {
   return result
 }
 
+export interface AuditArchive {
+  /** The NDJSON file; `openAuditArchive` streams it and removes it when done. */
+  path: string
+  count: number
+  sha256: string
+}
+
 /**
- * Export audit logs as newline-delimited JSON (NDJSON) for cold archival storage without
- * ever deleting rows from `audit_logs`.
+ * Write the audit log, oldest first, as NDJSON to a private temporary file, hashing it as it is
+ * written: the archive's digest and count head the response, so the whole archive has to exist
+ * before any of it is sent, and a file holds it where memory would hold it whole. With `before`,
+ * only entries recorded before that instant.
  */
-export function exportAuditLogsArchive(options: { before?: string } = {}): { count: number, ndjson: string } {
-  const rows = db.selectFrom('audit_logs').selectAll().orderBy('id', 'asc').get() as Array<Record<string, unknown>>
+export function writeAuditLogsArchive(options: { before?: string } = {}): AuditArchive {
   const beforeMs = options.before ? parseUtcMs(options.before) : Number.NaN
-  const filtered = Number.isFinite(beforeMs)
-    ? rows.filter(r => isOlderThan(r.created_at, beforeMs))
-    : rows
-
-  const ndjson = filtered.map(r => JSON.stringify({
-    id: Number(r.id),
-    actor: String(r.actor),
-    action: String(r.action),
-    targetType: String(r.target_type),
-    targetId: String(r.target_id),
-    reason: r.reason ? String(r.reason) : null,
-    metadata: r.metadata ?? null,
-    createdAt: String(r.created_at ?? ''),
-  })).join('\n')
-
-  return {
-    count: filtered.length,
-    ndjson: ndjson.length > 0 ? `${ndjson}\n` : '',
+  if (options.before && !Number.isFinite(beforeMs))
+    throw new HttpError(422, 'before must be a date or an ISO-8601 instant')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-audit-'))
+  const file = path.join(dir, 'audit-logs.ndjson')
+  const fd = fs.openSync(file, 'wx', 0o600)
+  const hash = crypto.createHash('sha256')
+  let count = 0
+  try {
+    for (const page of walkAuditLogs()) {
+      const lines: string[] = []
+      for (const r of page) {
+        if (Number.isFinite(beforeMs) && !isOlderThan(r.created_at, beforeMs))
+          continue
+        lines.push(`${JSON.stringify({
+          id: Number(r.id),
+          actor: String(r.actor),
+          action: String(r.action),
+          targetType: String(r.target_type),
+          targetId: String(r.target_id),
+          reason: r.reason ? String(r.reason) : null,
+          metadata: r.metadata ?? null,
+          createdAt: String(r.created_at ?? ''),
+        })}\n`)
+      }
+      if (lines.length === 0)
+        continue
+      const chunk = Buffer.from(lines.join(''), 'utf8')
+      fs.writeSync(fd, chunk)
+      hash.update(chunk)
+      count += lines.length
+    }
   }
+  catch (error) {
+    fs.closeSync(fd)
+    fs.rmSync(dir, { recursive: true, force: true })
+    throw error
+  }
+  fs.closeSync(fd)
+  return { path: file, count, sha256: hash.digest('hex') }
+}
+
+/** A stream of an archive's file that removes the file once it is read or abandoned. */
+export function openAuditArchive(archive: AuditArchive): ReadableStream<Uint8Array> {
+  const reader = Bun.file(archive.path).stream().getReader()
+  let removed = false
+  const remove = () => {
+    if (removed)
+      return
+    removed = true
+    fs.rmSync(path.dirname(archive.path), { recursive: true, force: true })
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read()
+        if (done) {
+          controller.close()
+          remove()
+          return
+        }
+        controller.enqueue(value)
+      }
+      catch (error) {
+        remove()
+        controller.error(error)
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason)
+      remove()
+    },
+  })
 }
 
 const PARTITIONABLE_TABLES = new Set(['waf_events', 'scans'])

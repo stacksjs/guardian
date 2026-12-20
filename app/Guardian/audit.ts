@@ -85,3 +85,17 @@ function parseJsonObject(raw: unknown): Record<string, unknown> | null {
     return null
   }
 }
+
+/** Every audit entry, oldest first, a page at a time, so reading the log holds one page. */
+export function* walkAuditLogs(pageSize = 1000): Generator<Array<Record<string, unknown>>> {
+  let after = 0
+  for (;;) {
+    const rows = db.selectFrom('audit_logs').selectAll().where('id', '>', after).orderBy('id', 'asc').limit(pageSize).get() as Array<Record<string, unknown>>
+    if (rows.length === 0)
+      return
+    yield rows
+    if (rows.length < pageSize)
+      return
+    after = Number(rows[rows.length - 1]!.id)
+  }
+}
