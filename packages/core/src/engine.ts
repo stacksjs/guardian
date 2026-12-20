@@ -26,6 +26,7 @@ import {
   type Severity,
   createScanReport,
 } from './report'
+import { GUARDIAN_VERSION } from './version'
 import { CVE_INVENTORY_CHECK, ZavToolError, cveAuditReportFromZav, hostCheckReportFromZav, readZavReport, runZav } from './zav-tool'
 
 /** Standard EICAR Anti-Virus Test File string (68 bytes). */
@@ -455,14 +456,15 @@ function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null 
       return null
     const openEngine = loaded.openEngine
     return {
+      // A library that cannot say its version is labelled as unknown, never as some other version.
       version: () => {
         if (typeof loaded.version !== 'function')
-          return '0.1.0'
+          return 'unknown'
         try {
           return formatNumericVersion(loaded.version())
         }
         catch {
-          return '0.1.0'
+          return 'unknown'
         }
       },
       open(dbPath: string, opts?: ZavFfiOpenOptions): ZavFfiEngine {
@@ -665,7 +667,7 @@ export class EngineClient {
   readonly transport: EngineTransport
   private readonly options: EngineClientOptions
   private ffiEngine: ZavFfiEngine | null = null
-  private engineVersionLabel = 'guardian-core/0.1.0'
+  private engineVersionLabel = `guardian-core/${GUARDIAN_VERSION}`
   private unavailableReason: string | null = null
 
   constructor(options: EngineClientOptions = {}) {

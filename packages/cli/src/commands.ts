@@ -33,6 +33,7 @@ import {
   exitCodeForSeverity,
   isReportRejected,
   findingsToSarif,
+  GUARDIAN_VERSION,
   loadEnrolmentConfig,
   loadPolicyFromFile,
   maxSeverity,
@@ -1393,7 +1394,7 @@ export async function runEnrolCommand(
       name: hostName,
       platform: currentPlatform(),
       role,
-      agentVersion: '0.1.0',
+      agentVersion: GUARDIAN_VERSION,
     })
 
     saveEnrolmentConfig(paths.enrolmentFile, {

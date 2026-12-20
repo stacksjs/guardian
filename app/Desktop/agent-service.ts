@@ -27,6 +27,7 @@ import {
   type ZavFfiWatcherHandle,
   defaultPolicy,
   enrolmentServerUrl,
+  GUARDIAN_VERSION,
   loadEnrolmentConfig,
   loadPolicyFromFile,
   saveEnrolmentConfig,
@@ -818,7 +819,7 @@ export class DesktopAgentService {
       name,
       platform: process.platform === 'darwin' ? 'macos' : 'linux',
       role: 'desktop',
-      agentVersion: '0.1.0',
+      agentVersion: GUARDIAN_VERSION,
     })
     saveEnrolmentConfig(this.enrolmentFile, {
       serverUrl: api.baseUrl,

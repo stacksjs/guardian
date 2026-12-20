@@ -1,4 +1,5 @@
 import process from 'node:process'
+import { GUARDIAN_VERSION } from '@guardian/core'
 import { type CLI, cli } from '@stacksjs/clapp'
 import {
   type CliContext,
@@ -230,7 +231,7 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
 }
 
 export function createCLI(ctx: CliContext = {}): CLI {
-  return registerGuardianCommands(cli('guardian').version('0.1.0').help(), { ctx })
+  return registerGuardianCommands(cli('guardian').version(GUARDIAN_VERSION).help(), { ctx })
 }
 
 export * from './commands'

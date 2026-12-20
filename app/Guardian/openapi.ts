@@ -2,6 +2,7 @@
  * Machine-readable OpenAPI 3.1.0 specification for Guardian's host ingest, feed distribution,
  * operational telemetry, and operator/viewer control-plane APIs (#63).
  */
+import { GUARDIAN_VERSION } from '../../packages/core/src/version'
 
 type SecurityReq = Array<Record<string, string[]>>
 
@@ -33,7 +34,7 @@ export function buildGuardianOpenApiSpec() {
     openapi: '3.1.0',
     info: {
       title: 'Guardian Security Platform API',
-      version: '0.1.0',
+      version: GUARDIAN_VERSION,
       description: 'Host telemetry ingest, signed feed distribution, operational telemetry, and operator/viewer control plane for Guardian.',
       license: { name: 'MIT' },
     },

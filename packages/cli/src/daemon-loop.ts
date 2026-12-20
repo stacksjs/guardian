@@ -18,6 +18,7 @@ import {
   type EngineClientOptions,
   EngineUnavailableError,
   GuardianApiClient,
+  GUARDIAN_VERSION,
   type HostCommand,
   QuarantineStore,
   ReportSpool,
@@ -415,7 +416,7 @@ export class GuardianDaemonAgent {
     try {
       const rulesVersion = installedFeedVersion('rules', feedInstallPath(this.feedsDir, 'rules'))
       await api.heartbeat({
-        agentVersion: this.options.agentVersion ?? '0.1.0',
+        agentVersion: this.options.agentVersion ?? GUARDIAN_VERSION,
         // The signature data in use: the installed rules feed, else the engine's database file.
         databaseVersion: rulesVersion > 0 ? `rules-${rulesVersion}` : (this.engine.databaseLabel() ?? undefined),
         protection: {

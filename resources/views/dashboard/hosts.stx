@@ -203,7 +203,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
             <tr>
               <td>
                 <a href="/dashboard/hosts?host={{ host.id }}" class="font-medium text-left gd-link" aria-current="{{ host.id === openHostId ? 'true' : 'false' }}">{{ host.name }}</a>
-                <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || '0.1.0' }} / db {{ host.databaseVersion || 'n/a' }}</div>
+                <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || 'version unknown' }} / db {{ host.databaseVersion || 'n/a' }}</div>
               </td>
               <td class="text-xs">{{ host.platform }}</td>
               <td class="text-xs">{{ host.role }}</td>

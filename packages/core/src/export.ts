@@ -7,6 +7,7 @@
  */
 import * as crypto from 'node:crypto'
 import type { CveExposureReport, DetectionReport, FindingReport, Severity } from './report'
+import { GUARDIAN_VERSION } from './version'
 
 export interface ExportToolInfo {
   name?: string
@@ -252,7 +253,7 @@ export function detectionsToSarif(
       tool: {
         driver: {
           name: tool.name ?? 'Guardian',
-          version: tool.version ?? '0.1.0',
+          version: tool.version ?? GUARDIAN_VERSION,
           informationUri: tool.informationUri ?? 'https://github.com/stacksjs/guardian',
           rules: [...rulesMap.values()],
         },
@@ -317,7 +318,7 @@ export function findingsToSarif(
       tool: {
         driver: {
           name: tool.name ?? 'Guardian Host Audit',
-          version: tool.version ?? '0.1.0',
+          version: tool.version ?? GUARDIAN_VERSION,
           informationUri: tool.informationUri ?? 'https://github.com/stacksjs/guardian',
           rules: [...rulesMap.values()],
         },
@@ -402,7 +403,7 @@ export function cveExposuresToCycloneDxVex(
         components: [{
           type: 'application',
           name: tool.name ?? 'Guardian',
-          version: tool.version ?? '0.1.0',
+          version: tool.version ?? GUARDIAN_VERSION,
         }],
       },
     },

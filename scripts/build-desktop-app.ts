@@ -18,6 +18,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
+import { GUARDIAN_VERSION } from '../packages/core/src/version'
 import { codesignPlan, endpointSecurityEntitlements, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
 
 const root = path.resolve(import.meta.dir, '..')
@@ -44,8 +45,7 @@ if (compile.exitCode !== 0) {
 }
 fs.chmodSync(outBinary, 0o755)
 
-// Generate Contents/Info.plist from app/Desktop/Info.plist.json + package.json version
-const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version?: string }
+// Generate Contents/Info.plist from app/Desktop/Info.plist.json and Guardian's version
 const plistBase = JSON.parse(fs.readFileSync(path.join(root, 'app', 'Desktop', 'Info.plist.json'), 'utf8')) as Record<string, unknown>
 const plistData = {
   CFBundleName: 'Guardian',
@@ -53,8 +53,8 @@ const plistData = {
   CFBundleIdentifier: 'com.stacksjs.guardian',
   CFBundleExecutable: 'Guardian',
   CFBundlePackageType: 'APPL',
-  CFBundleShortVersionString: pkg.version || '0.1.0',
-  CFBundleVersion: pkg.version || '0.1.0',
+  CFBundleShortVersionString: GUARDIAN_VERSION,
+  CFBundleVersion: GUARDIAN_VERSION,
   NSHighResolutionCapable: true,
   ...plistBase,
 }
@@ -103,7 +103,7 @@ if (esHelper) {
   fs.mkdirSync(path.dirname(esLayout.executable), { recursive: true })
   fs.copyFileSync(esHelper, esLayout.executable)
   fs.chmodSync(esLayout.executable, 0o755)
-  fs.writeFileSync(esLayout.infoPlist, plistXml(systemExtensionInfoPlist(pkg.version || '0.1.0')))
+  fs.writeFileSync(esLayout.infoPlist, plistXml(systemExtensionInfoPlist(GUARDIAN_VERSION)))
   const esDatabase = process.env.GUARDIAN_ES_DATABASE?.trim()
   if (esDatabase) {
     fs.mkdirSync(path.dirname(esLayout.database), { recursive: true })

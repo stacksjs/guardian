@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, saveEnrolmentConfig, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
+import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, GUARDIAN_VERSION, QuarantineStore, saveEnrolmentConfig, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
 import { type CLI, cli } from '@stacksjs/clapp'
 import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
 import {
@@ -873,6 +873,30 @@ describe('scan progress', () => {
       const quiet: Array<string | null> = []
       await runScanCommand([dir], { json: true }, { dataDir: path.join(dir, '.guardian'), progress: line => quiet.push(line) })
       expect(quiet).toEqual([])
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the version Guardian reports', () => {
+  it('is the one in @guardian/core\'s manifest, from --version to enrolment', async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(import.meta.dir, '../../core/package.json'), 'utf8')) as { version: string }
+    expect(GUARDIAN_VERSION).toBe(manifest.version)
+
+    const printed = Bun.spawnSync(['bun', path.join(import.meta.dir, '../bin/guardian.ts'), '--version'], { stdout: 'pipe', timeout: 30_000 })
+    expect(printed.stdout.toString()).toStartWith(`guardian/${GUARDIAN_VERSION} `)
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-version-'))
+    let sent: { agentVersion?: string } = {}
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body))
+      return new Response(JSON.stringify({ hostId: 1, nodeId: 'node-1', credential: 'gdh_x', feedKey: null }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+    }) as unknown as typeof fetch
+    try {
+      await runEnrolCommand('https://guardian.local', 'gde_tok', {}, { dataDir: dir, fetchImpl })
+      expect(sent.agentVersion).toBe(GUARDIAN_VERSION)
     }
     finally {
       fs.rmSync(dir, { recursive: true, force: true })
