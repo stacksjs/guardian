@@ -74,6 +74,11 @@ Requests to the server time out after 30 seconds, and a feed update after five m
 operator command's outcome is kept in `pending-acks.json` until the server has it, so a lost
 acknowledgement is sent again instead of the command running twice.
 
+On the server, a command expires when no host collects it within a week, or when the host that
+collected it has not reported on it within a day; revoking a host cancels what it had waiting.
+Expired and cancelled commands are pruned with the finished ones after
+`retention_host_commands_days`.
+
 ### Host checks and CVE audits
 
 `guardian host` runs `zav host --json`, and `guardian audit` runs zav's `vulnerability.packages`
