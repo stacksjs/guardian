@@ -35,6 +35,7 @@ import {
   severityRank,
 } from '@guardian/core'
 import { GuardianDaemonAgent } from './daemon-loop'
+import { type HostFeedResult, updateHostFeeds } from './feeds'
 import { installDaemonService, uninstallDaemonService } from './service'
 
 export interface CliContext {
@@ -560,59 +561,22 @@ export async function runUpdateCommand(
     }
   }
 
-  const api = new GuardianApiClient({
-    baseUrl: enrolled.serverUrl,
-    credential: enrolled.credential,
-    fetchImpl: ctx.fetchImpl,
-  })
-  fs.mkdirSync(paths.feedsDir, { recursive: true })
-
   const kinds: Array<'rules' | 'cve'> = options.kind && options.kind !== 'all' ? [options.kind] : ['rules', 'cve']
-  const results: Array<{ kind: string, status: string, version?: number, sha256?: string }> = []
+  const results = await updateHostFeeds({ enrolled, feedsDir: paths.feedsDir, kinds, fetchImpl: ctx.fetchImpl })
+  const failed = results.filter(r => r.status === 'failed')
 
-  for (const kind of kinds) {
-    const stateFile = path.join(paths.feedsDir, `${kind}.state.json`)
-    const prev = fs.existsSync(stateFile)
-      ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) as { etag?: string, version?: number }
-      : {}
-
-    try {
-      const manifestRes = await api.getFeedManifest(kind, prev.etag)
-      if (manifestRes.status === 304) {
-        results.push({ kind, status: 'up-to-date', version: prev.version })
-        continue
-      }
-      const manifest = manifestRes.manifest as { version?: number, sha256?: string } | null
-      if (!manifest?.sha256) {
-        results.push({ kind, status: 'empty' })
-        continue
-      }
-      const blobRes = await api.downloadFeedBlob(kind, `"${manifest.sha256}"`, prev.etag)
-      if (blobRes.status === 304 || !blobRes.bytes) {
-        results.push({ kind, status: 'up-to-date', version: manifest.version })
-        continue
-      }
-      const actualHash = new Bun.CryptoHasher('sha256').update(blobRes.bytes).digest('hex')
-      if (actualHash !== manifest.sha256)
-        throw new Error(`Digest mismatch on ${kind} feed blob`)
-
-      const ext = kind === 'rules' ? 'zavrules' : 'zavcve'
-      const dest = path.join(paths.feedsDir, `${kind}.${ext}`)
-      const tmp = `${dest}.tmp`
-      fs.writeFileSync(tmp, blobRes.bytes, { mode: 0o600 })
-      fs.renameSync(tmp, dest)
-      fs.writeFileSync(stateFile, JSON.stringify({ etag: `"${manifest.sha256}"`, version: manifest.version, updatedAt: new Date().toISOString() }, null, 2))
-      results.push({ kind, status: 'updated', version: manifest.version, sha256: actualHash })
-    }
-    catch (err) {
-      results.push({ kind, status: `skipped (${err instanceof Error ? err.message : String(err)})` })
-    }
+  const describe = (r: HostFeedResult): string => {
+    if (r.status === 'failed')
+      return `Feed ${r.kind}: refused, ${r.error}`
+    if (r.status === 'unpublished')
+      return `Feed ${r.kind}: nothing published on the server yet`
+    return `Feed ${r.kind}: ${r.status === 'updated' ? 'updated' : 'up to date'} (v${r.version})`
   }
 
   return {
-    exitCode: 0,
+    exitCode: failed.length > 0 ? 4 : 0,
     data: { results },
-    humanText: results.map(r => `Feed ${r.kind}: ${r.status}${r.version ? ` (v${r.version})` : ''}`).join('\n'),
+    humanText: results.map(describe).join('\n'),
   }
 }
 

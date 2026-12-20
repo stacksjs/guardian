@@ -73,6 +73,7 @@ export type FeedErrorCode =
   | 'source'
   | 'artifact'
   | 'http'
+  | 'unpublished'
   | 'locked'
   | 'config'
 

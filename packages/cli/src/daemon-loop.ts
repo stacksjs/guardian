@@ -19,7 +19,9 @@ import {
   defaultPolicy,
   loadEnrolmentConfig,
   parsePolicy,
+  type StoredEnrolmentConfig,
 } from '@guardian/core'
+import { updateHostFeeds } from './feeds'
 
 export interface DaemonLoopOptions {
   dataDir: string
@@ -96,6 +98,8 @@ async function executeHostCommand(
     spool: ReportSpool
     policyFile: string
     feedsDir: string
+    enrolled: StoredEnrolmentConfig
+    fetchImpl?: typeof fetch
   },
 ): Promise<DaemonCommandExecution> {
   const payload = parseCommandPayload(cmd.payload)
@@ -183,30 +187,18 @@ async function executeHostCommand(
     }
 
     if (cmd.kind === 'feed_update') {
-      fs.mkdirSync(deps.feedsDir, { recursive: true })
       const kinds: Array<'rules' | 'cve'> = payload.kind === 'rules' || payload.kind === 'cve'
         ? [payload.kind]
         : ['rules', 'cve']
-      const updated: string[] = []
-      for (const kind of kinds) {
-        try {
-          const manifestRes = await deps.api.getFeedManifest(kind)
-          if (manifestRes.status === 200 && manifestRes.manifest && typeof manifestRes.manifest.sha256 === 'string') {
-            const blob = await deps.api.downloadFeedBlob(kind, `"${manifestRes.manifest.sha256}"`)
-            if (blob.bytes) {
-              const ext = kind === 'rules' ? 'zavrules' : 'zavcve'
-              fs.writeFileSync(path.join(deps.feedsDir, `${kind}.${ext}`), blob.bytes, { mode: 0o600 })
-              updated.push(kind)
-            }
-          }
-        }
-        catch {
-          // Optional feed may not be published on server yet
-        }
-      }
-      const result = { updated }
-      await deps.api.ackCommand(cmd.id, 'completed', result)
-      return { commandId: cmd.id, kind: cmd.kind, status: 'completed', result }
+      const results = await updateHostFeeds({ enrolled: deps.enrolled, feedsDir: deps.feedsDir, kinds, fetchImpl: deps.fetchImpl })
+      const failed = results.filter(r => r.status === 'failed')
+      // A feed that failed verification is a failed command, so the operator sees it.
+      const status = failed.length > 0 ? 'failed' : 'completed'
+      const result: Record<string, unknown> = failed.length > 0
+        ? { results, error: failed.map(r => `${r.kind}: ${r.error}`).join('; ') }
+        : { results }
+      await deps.api.ackCommand(cmd.id, status, result)
+      return { commandId: cmd.id, kind: cmd.kind, status, result }
     }
 
     throw new Error(`Unsupported command kind "${String((cmd as { kind?: unknown }).kind)}"`)
@@ -330,6 +322,8 @@ export class GuardianDaemonAgent {
             spool: this.spool,
             policyFile: this.policyFile,
             feedsDir: this.feedsDir,
+            enrolled,
+            fetchImpl: this.options.fetchImpl,
           })
           commandsExecuted.push(execRes)
         }

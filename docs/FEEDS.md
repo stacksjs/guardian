@@ -172,6 +172,17 @@ The updater is `updateFeed` in `packages/core/src/feeds/client.ts`. For each kin
 The whole blob is checked before the swap, because opening a `.zavcve` checks its header but not
 every section body.
 
+Both host agents use it: `guardian update` and the daemon's `feed_update` command
+(`packages/cli/src/feeds.ts`). They install to `feeds/rules.zavrules` and `feeds/cve.zavcve` in
+the host's data directory. A kind the server has not published yet (a 404 manifest) is reported
+as `unpublished`, not as a failure.
+
+Any refusal, including a host that pinned no key at enrolment, fails loudly:
+
+- `guardian update` exits 4 and names the refused kind;
+- the daemon acknowledges the command as `failed` with the reason, so it shows in the command
+  history.
+
 **Freshness.** A manifest's `createdAt` is signed but not compared with the clock. A server or
 channel that keeps answering 304, or keeps replaying the current manifest, can hold a host on the
 version it has; it can never move it backwards. Because an unchanged rebuild keeps the same

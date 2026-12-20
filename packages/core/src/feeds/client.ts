@@ -168,6 +168,8 @@ export async function updateFeed(options: FeedUpdateOptions): Promise<FeedUpdate
   })
   if (manifestResponse.status === 304 && state && installed)
     return { status: 'current', version: state.version, sha256: state.sha256 }
+  if (manifestResponse.status === 404)
+    throw new FeedError('unpublished', `the server has no ${kind} feed published`)
   if (manifestResponse.status !== 200)
     throw new FeedError('http', `manifest request answered ${manifestResponse.status}`)
   const manifestEtag = manifestResponse.headers.get('etag') ?? ''
