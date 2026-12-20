@@ -139,7 +139,8 @@ export interface WafEventReport {
   ruleId?: number | null
   anomalyScore: number
   action: 'passed' | 'logged' | 'blocked'
-  clientIp: string
+  /** Omit, or send null, when the client's address is not known. */
+  clientIp?: string | null
   method: string
   path: string
   messages: string[]

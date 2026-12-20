@@ -23,7 +23,7 @@ export default defineModel({
     ruleId: { required: false, fillable: true, validation: { rule: schema.number().min(0) }, factory: faker => faker.helpers.arrayElement([942100, 941100, 930120, 920350, 913100]) },
     anomalyScore: { required: true, fillable: true, default: 0, validation: { rule: schema.number().min(0) }, factory: faker => faker.number.int({ min: 0, max: 25 }) },
     action: { required: true, fillable: true, validation: { rule: schema.enum(['passed', 'logged', 'blocked']) }, factory: faker => faker.helpers.arrayElement(['logged', 'logged', 'blocked']) },
-    clientIp: { required: true, fillable: true, validation: { rule: schema.string().max(45) }, factory: faker => faker.internet.ip() },
+    clientIp: { required: false, fillable: true, validation: { rule: schema.string().max(45) }, factory: faker => faker.internet.ip() },
     method: { required: true, fillable: true, validation: { rule: schema.string().max(10) }, factory: faker => faker.helpers.arrayElement(['GET', 'POST']) },
     path: { required: true, fillable: true, validation: { rule: schema.string().max(2048) }, factory: faker => `/${faker.word.noun()}` },
     messages: { required: false, fillable: true, validation: { rule: schema.json() }, factory: faker => JSON.stringify([faker.lorem.sentence()]) },

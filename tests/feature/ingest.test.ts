@@ -172,6 +172,26 @@ describe('ingest is idempotent', () => {
   })
 })
 
+describe('WAF events without a client address or an id', () => {
+  it('stores no address instead of 0.0.0.0, and names an id-less OCSF line so a replay is a duplicate', () => {
+    const host = authenticateHost(enrol('ocsf-no-ip-host').credential)!
+    const line = JSON.stringify({ class_uid: 6004, http_request: { http_method: 'GET', url: { hostname: 'a.example.test', path: '/x' } }, unmapped: { anomaly_score: 20 } })
+    const unspecified = JSON.stringify({ class_uid: 6004, time: 1763373600000, metadata: { uid: 'tx-zero' }, src_endpoint: { ip: '0.0.0.0' }, http_request: { url: { path: '/y' } } })
+    const first = parseOcsf(`${line}\n${unspecified}\n`)
+    expect(first.events.map(e => e.clientIp)).toEqual([null, null])
+    expect(first.events[0]!.eventId).toMatch(/^ocsf-[0-9a-f]{64}$/)
+    expect(ingestWafEvents(host, first.events)).toEqual({ stored: 2, duplicates: 0 })
+
+    // The forwarder resends the same lines later: same ids, nothing stored twice.
+    const replay = parseOcsf(`${line}\n${unspecified}\n`)
+    expect(replay.events.map(e => e.eventId)).toEqual(first.events.map(e => e.eventId))
+    expect(ingestWafEvents(host, replay.events)).toEqual({ stored: 0, duplicates: 2 })
+    expect(WafEvent.where('host_id', host.id).get().map(e => e.clientIp ?? null)).toEqual([null, null])
+
+    expect(parseWafEvents([{ eventId: 'no-ip', occurredAt: '2026-11-17T11:00:00Z', site: 's', anomalyScore: 0, action: 'passed', method: 'GET', path: '/' }])[0]!.clientIp).toBeNull()
+  })
+})
+
 describe('client timestamps', () => {
   it('reads an RFC 3339 date-time with a zone as the UTC instant it names', () => {
     expect(parseInstant('2026-11-17T16:30:00+05:30')).toBe('2026-11-17T11:00:00.000Z')

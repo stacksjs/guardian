@@ -1431,7 +1431,7 @@
             "type": "string",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": false,
+            "isNullable": true,
             "hasDefault": false,
             "maxLength": 45
           },
@@ -2484,7 +2484,7 @@
       }
     ]
   },
-  "hash": "a897c53cf6b08003b4da1cd7a55a9029f94fc0a128b5fdcba208e904f0798fe1",
+  "hash": "76a81c3fdfba792f82ce32086fdeeb2f4e90ecfb6c4feba972f5664f83f124b9",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-20T09:29:13.986Z"
+  "updatedAt": "2026-12-20T09:47:36.233Z"
 }

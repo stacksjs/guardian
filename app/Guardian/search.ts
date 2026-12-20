@@ -13,7 +13,7 @@ export interface FleetSearchResults {
   detections: Array<{ id: number, signature: string, severity: string, path: string, sha256: string | null, href: string }>
   cves: Array<{ cveId: string, package: string, ecosystem: string, severity: string, kev: boolean, href: string }>
   findings: Array<{ id: number, hostId: number, check: string, title: string, severity: string, href: string }>
-  wafEvents: Array<{ id: number, site: string, clientIp: string, method: string, path: string, action: string, ruleId: number | null, href: string }>
+  wafEvents: Array<{ id: number, site: string, clientIp: string | null, method: string, path: string, action: string, ruleId: number | null, href: string }>
   auditLogs: Array<{ id: number, actor: string, action: string, targetType: string, targetId: string, createdAt: string, href: string }>
 }
 
@@ -94,7 +94,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
     .map(w => ({
       id: Number(w.id),
       site: String(w.site),
-      clientIp: String(w.client_ip ?? ''),
+      clientIp: w.client_ip ? String(w.client_ip) : null,
       method: String(w.method ?? 'GET'),
       path: String(w.path ?? '/'),
       action: String(w.action ?? 'logged'),

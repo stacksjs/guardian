@@ -45,6 +45,15 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
     expect(isHostStale('2026-12-06T10:00:00.000', 30, nowMs).stale).toBe(true)
   })
 
+  it('never ties together WAF events only because neither reported a client address', () => {
+    // Rows stored before unknown addresses were kept as null carry 0.0.0.0 instead.
+    const waf = (id: number, hostId: number, clientIp: string | null) => ({ id, hostId, site: `site-${hostId}.example`, ruleId: 942100, anomalyScore: 20, action: 'blocked', clientIp, method: 'GET', path: '/', occurredAt: '2026-12-06T11:00:00Z' })
+    const hosts = [{ id: 1, name: 'a' }, { id: 2, name: 'b' }, { id: 3, name: 'c' }]
+    const incidents = correlateEvents({ hosts, detections: [], wafEvents: [waf(1, 1, null), waf(2, 2, '0.0.0.0'), waf(3, 3, '0.0.0.0')], findings: [], windowMinutes: 30 })
+    expect(incidents.length).toBe(3)
+    expect(incidents.every(i => i.sourceIps.length === 0 && i.suggestedBlocklist.length === 0)).toBe(true)
+  })
+
   it('groups a malicious upload, WAF hits, and persistence finding into one correlated incident with a blocklist proposal', () => {
     const inputs: Parameters<typeof correlateEvents>[0] = {
       hosts: [{ id: 1, name: 'edge-1' }],
@@ -112,6 +121,7 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
     })
     expect(later.map(i => i.id).sort()).toEqual(['inc-find-401', 'inc-waf-201'])
     expect(later.find(i => i.id === 'inc-waf-201')!.eventCount).toBe(5)
+
     expect(inc.engines.sort()).toEqual(['files', 'host', 'waf'])
     expect(inc.severity).toBe('critical')
     expect(inc.timeline.length).toBe(4)
@@ -244,6 +254,7 @@ describe.skipIf(onPostgres)('operator dashboard API routes (P10.06-P10.14)', () 
     expect(queued.status).toBe(200)
     const qResult = await queued.json<{ commandIds: number[] }>()
     expect(qResult.commandIds.length).toBe(1)
+
 
     // Host polls commands and acknowledges completion -> QuarantineItem flips to restored
     const poll = await http.get('/api/hosts/commands', { headers: { Authorization: `Bearer ${hostCredential}` } })

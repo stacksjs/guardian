@@ -74,7 +74,7 @@ export interface CorrelationInputs {
     ruleId: number | null
     anomalyScore: number
     action: string
-    clientIp: string
+    clientIp: string | null
     method: string
     path: string
     occurredAt: string
@@ -90,6 +90,14 @@ export interface CorrelationInputs {
     lastSeenAt: string
   }>
   windowMinutes?: number
+}
+
+/**
+ * The client address, or null when none is known. Events stored before unknown addresses were
+ * kept as null carry the unspecified address instead, which names no client.
+ */
+function knownAddress(ip: string | null): string | null {
+  return ip && ip !== '0.0.0.0' && ip !== '::' ? ip : null
 }
 
 function renderBlocklistProposal(ip: string, hitCount: number, reason: string): BlocklistProposal {
@@ -158,8 +166,8 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
       hostName: hostNames.get(w.hostId) ?? `host-${w.hostId}`,
       severity: sev,
       title: `WAF ${w.action}: ${w.method} ${w.path} on ${w.site}`,
-      detail: `Rule ${w.ruleId ?? 'anomaly'}, score ${w.anomalyScore}, IP ${w.clientIp}`,
-      sourceIp: w.clientIp,
+      detail: `Rule ${w.ruleId ?? 'anomaly'}, score ${w.anomalyScore}, IP ${w.clientIp ?? 'not reported'}`,
+      sourceIp: knownAddress(w.clientIp),
       href: `/dashboard/waf?site=${encodeURIComponent(w.site)}`,
     })
   }
@@ -346,7 +354,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
     ruleId: w.rule_id === null || w.rule_id === undefined ? null : Number(w.rule_id),
     anomalyScore: Number(w.anomaly_score ?? 0),
     action: String(w.action ?? 'logged'),
-    clientIp: String(w.client_ip ?? '0.0.0.0'),
+    clientIp: w.client_ip ? String(w.client_ip) : null,
     method: String(w.method ?? 'GET'),
     path: String(w.path ?? '/'),
     occurredAt: String(w.occurred_at ?? w.created_at ?? new Date().toISOString()),

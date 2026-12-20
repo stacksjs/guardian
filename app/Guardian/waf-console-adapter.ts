@@ -72,7 +72,7 @@ export interface WafOverviewLike {
     action: string
     method: string
     path: string
-    clientIp: string
+    clientIp: string | null
   }>
 }
 
@@ -128,7 +128,7 @@ export async function renderWafConsoleSections(
       action: ev.action,
       method: ev.method,
       uri: ev.path,
-      clientIp: ev.clientIp,
+      clientIp: ev.clientIp ?? undefined,
     })),
   }
 

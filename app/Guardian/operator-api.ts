@@ -1056,7 +1056,7 @@ export function getWafOverview(filter: { site?: string } = {}) {
     ruleId: e.rule_id === null || e.rule_id === undefined ? null : Number(e.rule_id),
     anomalyScore: Number(e.anomaly_score ?? 0),
     action: String(e.action),
-    clientIp: String(e.client_ip),
+    clientIp: e.client_ip ? String(e.client_ip) : null,
     method: String(e.method),
     path: String(e.path),
     messages: parseJsonSafe<string[]>(e.messages, []),

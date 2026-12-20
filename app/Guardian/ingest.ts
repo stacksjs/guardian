@@ -13,6 +13,7 @@
  *
  * Quarantined samples are never uploaded: hashes and metadata only.
  */
+import { createHash } from 'node:crypto'
 import { HttpError } from '@stacksjs/error-handling'
 import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { notifyAlertSafely } from './alerts'
@@ -577,7 +578,8 @@ export interface WafEventInput {
   ruleId: number | null
   anomalyScore: number
   action: 'passed' | 'logged' | 'blocked'
-  clientIp: string
+  /** Null when the sensor did not know the client's address. */
+  clientIp: string | null
   method: string
   path: string
   messages: string[]
@@ -612,6 +614,18 @@ export function ingestWafEvents(host: HostRow, events: WafEventInput[]): { store
   return { stored, duplicates: rows.length - stored }
 }
 
+/**
+ * A client address as stored: null when none was reported. The unspecified addresses are what a
+ * sensor writes when it has no address, not a client, and counting them as one would tie every
+ * such event in the fleet together.
+ */
+function clientAddress(value: string | null | undefined): string | null {
+  const address = value?.trim()
+  if (!address || address === '0.0.0.0' || address === '::' || address === '::0')
+    return null
+  return address.slice(0, 45)
+}
+
 /** Validate WAF events sent as JSON objects in Guardian's own shape. */
 export function parseWafEvents(value: unknown): WafEventInput[] {
   return (list(value, 'events') as Record<string, unknown>[]).map(raw => ({
@@ -621,7 +635,7 @@ export function parseWafEvents(value: unknown): WafEventInput[] {
     ruleId: raw.ruleId === undefined || raw.ruleId === null ? null : int(raw.ruleId, 'ruleId'),
     anomalyScore: int(raw.anomalyScore, 'anomalyScore'),
     action: oneOf(raw.action, 'action', ['passed', 'logged', 'blocked'] as const),
-    clientIp: text(raw.clientIp, 'clientIp', 45)!,
+    clientIp: clientAddress(text(raw.clientIp, 'clientIp', 45, false)),
     method: text(raw.method, 'method', 10)!,
     path: text(raw.path, 'path', 2048)!,
     messages: Array.isArray(raw.messages) ? raw.messages.filter((m): m is string => typeof m === 'string') : [],
@@ -667,14 +681,19 @@ export function parseOcsf(ndjson: string): { events: WafEventInput[], skipped: n
       skipped++
       continue
     }
+    // Without an id of its own, the event is named after its line, which a replay repeats exactly;
+    // the receipt time a missing `time` falls back to would make every replay a new event.
+    const uid = record.metadata?.uid ?? record.uid
     events.push({
-      eventId: String(record.metadata?.uid ?? record.uid ?? `${time}-${url.path ?? ''}`).slice(0, 128),
+      eventId: uid !== undefined && uid !== null && String(uid) !== ''
+        ? String(uid).slice(0, 128)
+        : `ocsf-${createHash('sha256').update(line.trim()).digest('hex')}`,
       occurredAt: time,
       site: String(url.hostname ?? record.dst_endpoint?.hostname ?? 'unknown').slice(0, 255),
       ruleId: ruleIds[0] ?? null,
       anomalyScore: Number.isFinite(score) && score >= 0 ? Math.trunc(score) : 0,
       action: denied ? 'blocked' : 'logged',
-      clientIp: String(record.src_endpoint?.ip ?? '0.0.0.0').slice(0, 45),
+      clientIp: clientAddress(typeof record.src_endpoint?.ip === 'string' ? record.src_endpoint.ip : null),
       method: String(request.http_method ?? 'GET').slice(0, 10),
       path: String(url.path ?? '/').slice(0, 2048),
       messages: enrichments.map(e => String(e?.name ?? e?.value ?? '')).filter(Boolean).slice(0, 20),
