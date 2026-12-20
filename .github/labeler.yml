@@ -116,11 +116,6 @@ functions:
           - 'resources/functions/**'
 
 
-lang:
-  - changed-files:
-      - any-glob-to-any-file:
-          - 'locales/**'
-
 routes:
   - changed-files:
       - any-glob-to-any-file:

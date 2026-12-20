@@ -4,7 +4,7 @@
  *
  * Enforces Guardian's rules for what users read and what templates run:
  *   1. No em-dash (U+2014), and no en-dash (U+2013) used as a separator between words, in any
- *      source that holds user-visible text: templates, the app, routes, locales and packages.
+ *      source that holds user-visible text: templates, the app, routes and packages.
  *      An en-dash in a range such as 1-5 written with one is allowed.
  *   2. No `var`, `document.*` or `window.*` inside STX `<script>` blocks.
  *   3. No hand-drawn `<svg>` in a template: icons are Iconify classes (`i-hugeicons-*`). The
@@ -18,9 +18,9 @@ import * as path from 'node:path'
 import process from 'node:process'
 
 const root = path.resolve(import.meta.dir, '..')
-const SCAN_ROOTS = ['resources', 'app', 'routes', 'locales', 'packages/core/src', 'packages/cli/src']
+const SCAN_ROOTS = ['resources', 'app', 'routes', 'packages/core/src', 'packages/cli/src']
 const SKIP_DIRS = new Set(['node_modules', 'assets'])
-const EXTENSIONS = /\.(?:stx|ts|ya?ml)$/
+const EXTENSIONS = /\.(?:stx|ts)$/
 
 /** The one template allowed to draw an SVG. */
 const SVG_ALLOWED = new Set(['resources/components/GuardianMark.stx'])

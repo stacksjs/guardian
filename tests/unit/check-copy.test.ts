@@ -4,8 +4,8 @@ import { checkFile } from '../../scripts/check-copy'
 describe('the copy and STX hygiene check', () => {
   it('names the line of each dash it refuses, and leaves an en-dash in a range alone', () => {
     expect(checkFile('app/a.ts', 'one\nconst a = \'safe \u2014 or not\'')).toEqual(['app/a.ts:2: em-dash; use a comma, a colon or two sentences'])
-    expect(checkFile('locales/en.yml', 'title: Hosts \u2013 Guardian')).toHaveLength(1)
-    expect(checkFile('locales/en.yml', 'range: 1\u20135 hosts')).toEqual([])
+    expect(checkFile('resources/views/hosts.stx', '<title>Hosts \u2013 Guardian</title>')).toHaveLength(1)
+    expect(checkFile('resources/views/hosts.stx', '<p>range: 1\u20135 hosts</p>')).toEqual([])
   })
 
   it('finds browser globals and var in a template script, at their own lines', () => {
