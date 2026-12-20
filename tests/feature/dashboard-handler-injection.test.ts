@@ -43,6 +43,7 @@ describe.skipIf(onPostgres)('dashboard event handlers never carry attacker-contr
     const handlers = bindings.join('\n')
     const siteCalls = bindings.filter(b => /^(?:prefillWizard|graduateSite|rollbackSite)\(/.test(b))
     expect(siteCalls.some(b => b.startsWith('prefillWizard('))).toBe(true)
+    expect(siteCalls.some(b => /^(?:graduateSite|rollbackSite)\(/.test(b))).toBe(true)
     for (const call of siteCalls)
       expect(call).toMatch(/^\w+\(\d+(?:, \d+)?\)$/)
     expect(handlers).not.toContain('alert(document.domain)')

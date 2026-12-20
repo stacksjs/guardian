@@ -109,10 +109,10 @@ function toggleTheme(): void {
           </button>
         </div>
         <div class="pt-3 px-3">
-          <div class="flex gap-1.5">
-            <input type="search" class="text-xs gd-input" placeholder="Search IP, CVE, hash..." :value="quickQuery()" @input="quickQuery.set($event.target.value)" @keydown.enter="runQuickSearch()" aria-label="Search fleet telemetry">
-            <button type="button" class="px-2.5 text-xs gd-btn gd-btn-secondary" @click="runQuickSearch()" :disabled="quickSearching()">Go</button>
-          </div>
+          <form role="search" class="flex gap-1.5" @submit.prevent="runQuickSearch()">
+            <input type="search" class="text-xs gd-input" placeholder="Search IP, CVE, hash..." :value="quickQuery()" @input="quickQuery.set($event.target.value)" aria-label="Search fleet telemetry">
+            <button type="submit" class="px-2.5 text-xs gd-btn gd-btn-secondary" :disabled="quickSearching()">Go</button>
+          </form>
           <p :if="quickError()" role="alert" class="mt-2 text-xs gd-danger" x-text="quickError()"></p>
           <div :if="quickResults()" class="mt-2 p-2.5 space-y-1.5 text-xs border rounded-lg gd-border gd-panel">
             <div class="flex items-center justify-between">

@@ -18,9 +18,21 @@ async function renderAs(page: string, token: string): Promise<string> {
   return renderView(`dashboard/${page}`)
 }
 
-/** Each control that calls one of `handlers`, with whether it is turned off for this visitor. */
+/**
+ * Each button that calls one of `handlers`: by its own click handler, or as the submit button of a
+ * form whose submit handler it is.
+ */
 function controls(html: string, handlers: RegExp): string[] {
-  return [...html.matchAll(/<button\b[^>]*>/g)].map(m => m[0]).filter(tag => handlers.test(tag.match(/@click="([^"]*)"/)?.[1] ?? ''))
+  const found: string[] = []
+  for (const form of html.matchAll(/<form\b[^>]*@submit\.prevent="([^"]*)"[^>]*>([\s\S]*?)<\/form>/g)) {
+    if (handlers.test(form[1]!))
+      found.push(...(form[2]!.match(/<button\b[^>]*type="submit"[^>]*>/g) ?? []))
+  }
+  for (const tag of html.match(/<button\b[^>]*>/g) ?? []) {
+    if (handlers.test(tag.match(/@click="([^"]*)"/)?.[1] ?? ''))
+      found.push(tag)
+  }
+  return found
 }
 
 describe.skipIf(onPostgres)('the dashboard for a read-only visitor', () => {
