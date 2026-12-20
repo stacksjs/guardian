@@ -1,6 +1,7 @@
 @extends('dashboard')
 @section('content')
 <script server>
+import { SCAN_SURFACES, defaultPolicy } from '../../../packages/core/src/policy'
 import { listPoliciesWithAssignments } from '../../../app/Guardian/operator-api'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
@@ -18,9 +19,20 @@ const policies = data ?? []
 // names travel in the client payload, which stx escapes for a script context.
 const policyNames = Object.fromEntries(policies.map(p => [p.id, p.name]))
 const assignmentTargets = Object.fromEntries(policies.flatMap(p => p.assignments.map(a => [a.id, `${a.targetType} ${a.targetValue}`])))
+// Every surface a policy can cover, named for the form, and the ones a new policy starts with.
+const SURFACE_LABELS: Record<string, string> = {
+  uploads: 'Uploads',
+  mail: 'Mail attachments',
+  realtime: 'Real-time file watch',
+  scheduled: 'Scheduled scans',
+  downloads: 'Downloads',
+  cli: 'Command-line scans',
+}
+const surfaceOptions = SCAN_SURFACES.map(key => ({ key, label: SURFACE_LABELS[key] ?? key }))
+const defaultSurfaces = [...defaultPolicy().surfaces]
 // Which controls to offer: the API still decides, on every request.
 const { canMutate } = await pageAccess()
-defineClientPayload({ canMutate, policyNames, assignmentTargets })
+defineClientPayload({ canMutate, policyNames, assignmentTargets, defaultSurfaces })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -30,33 +42,81 @@ const description = state('')
 const exclusionsText = state('**/.git/**\n**/node_modules/**')
 const schedule = state('0 3 * * *')
 const failClosed = state(true)
+const surfaces = state<string[]>([...defaultSurfaces])
 const assignPolicyId = state<number | null>(null)
 const assignTargetType = state<'host' | 'role' | 'platform' | 'all'>('all')
 const assignTargetValue = state('*')
 const simPathsText = state('/var/www/uploads/invoice.pdf\n/app/node_modules/pkg/index.js')
+const simSizeMb = state('4')
+// '' simulates the draft in the form; a policy id simulates that saved policy, suppressions and all.
+const simPolicyId = state('')
 const simFindingsText = state('ssh.password_auth')
 const simResult = state<Record<string, any> | null>(null)
 const simBusy = state(false)
 const errorMsg = state('')
 
+function toggleSurface(surface: string, checked: boolean): void {
+  const current = surfaces()
+  surfaces.set(checked ? [...new Set([...current, surface])] : current.filter(s => s !== surface))
+}
+
+/** A size in bytes, for the simulator's results. */
+function formatBytes(bytes: number | null): string {
+  if (bytes === null || bytes === undefined)
+    return 'unknown size'
+  if (bytes >= 1024 * 1024)
+    return `${Math.round((bytes / 1024 / 1024) * 10) / 10} MB`
+  if (bytes >= 1024)
+    return `${Math.round((bytes / 1024) * 10) / 10} KB`
+  return `${bytes} B`
+}
+
+/** What the policy does with a sample path. */
+function pathDecision(row: { decision: string, sizeBytes: number | null }, maxFileSizeBytes: number): string {
+  if (row.decision === 'skip_excluded')
+    return 'Skipped: excluded'
+  if (row.decision === 'skip_too_large')
+    return `Skipped: ${formatBytes(row.sizeBytes)} is over the ${formatBytes(maxFileSizeBytes)} limit`
+  return 'Scanned'
+}
+
+/** What the policy does with a sample finding key. */
+function findingDecision(row: { suppressed: boolean, expired: boolean, reason: string | null, expiresAt: string | null }): string {
+  if (row.suppressed)
+    return `Suppressed${row.expiresAt ? ` until ${row.expiresAt}` : ''}${row.reason ? `: ${row.reason}` : ''}`
+  if (row.expired)
+    return `Reported: its suppression ended ${row.expiresAt}`
+  return 'Reported'
+}
+
 async function runPolicySimulation(): Promise<void> {
-  simBusy.set(true)
   errorMsg.set('')
+  const sizeMb = Number(simSizeMb())
+  if (!Number.isFinite(sizeMb) || sizeMb < 0) {
+    errorMsg.set('The sample file size must be a number of megabytes of at least 0.')
+    return
+  }
+  simBusy.set(true)
   try {
     const exclusions = exclusionsText().split('\n').map(s => s.trim()).filter(Boolean)
-    const paths = simPathsText().split('\n').map(s => s.trim()).filter(Boolean).map(p => ({ path: p, sizeBytes: 4096 }))
+    const sizeBytes = Math.round(sizeMb * 1024 * 1024)
+    const paths = simPathsText().split('\n').map(s => s.trim()).filter(Boolean).map(p => ({ path: p, sizeBytes }))
     const findingKeys = simFindingsText().split('\n').map(s => s.trim()).filter(Boolean)
+    const policyId = Number(simPolicyId())
     simResult.set(await operatorApi<Record<string, any>>('/api/operator/policies/simulate', {
       method: 'POST',
-      json: {
-        candidate: {
-          name: name().trim() || 'Draft policy',
-          failClosed: failClosed(),
-          exclusions,
-        },
-        paths,
-        findingKeys,
-      },
+      json: policyId > 0
+        ? { policyId, paths, findingKeys }
+        : {
+            candidate: {
+              name: name().trim() || 'Draft policy',
+              surfaces: surfaces(),
+              failClosed: failClosed(),
+              exclusions,
+            },
+            paths,
+            findingKeys,
+          },
     }))
   }
   catch (err) {
@@ -69,6 +129,10 @@ async function runPolicySimulation(): Promise<void> {
 
 async function createPolicy(): Promise<void> {
   errorMsg.set('')
+  if (surfaces().length === 0) {
+    errorMsg.set('Choose at least one surface for the policy to scan.')
+    return
+  }
   try {
     const exclusions = exclusionsText().split('\n').map(s => s.trim()).filter(Boolean)
     await operatorApi('/api/operator/policies', {
@@ -76,7 +140,7 @@ async function createPolicy(): Promise<void> {
       json: {
         name: name().trim(),
         description: description().trim() || null,
-        surfaces: ['uploads', 'mail', 'realtime', 'downloads'],
+        surfaces: surfaces(),
         exclusions,
         failClosed: failClosed(),
         schedule: schedule().trim() || null,
@@ -84,6 +148,7 @@ async function createPolicy(): Promise<void> {
     })
     name.set('')
     description.set('')
+    surfaces.set([...defaultSurfaces])
     await refresh()
   }
   catch (err) {
@@ -240,6 +305,17 @@ async function deletePolicy(policyId: number): Promise<void> {
         <label class="block mb-1 font-medium text-xs gd-muted" for="pol-ex">Exclusions (one glob per line)</label>
         <textarea id="pol-ex" rows="3" class="font-mono text-xs gd-input" :value="exclusionsText()" @input="exclusionsText.set($event.target.value)"></textarea>
       </div>
+      <fieldset>
+        <legend class="mb-1 font-medium text-xs gd-muted">Surfaces to scan</legend>
+        <div class="grid gap-1.5 grid-cols-2">
+          @foreach(surfaceOptions as opt)
+            <label class="flex gap-2 items-center text-sm cursor-pointer">
+              <input type="checkbox" :checked="surfaces().includes('{{ opt.key }}')" @change="toggleSurface('{{ opt.key }}', $event.target.checked)">
+              <span>{{ opt.label }}</span>
+            </label>
+          @endforeach
+        </div>
+      </fieldset>
       <label class="flex gap-2 items-center text-sm cursor-pointer">
         <input type="checkbox" :checked="failClosed()" @change="failClosed.set($event.target.checked)">
         <span>Fail closed when scanner is unavailable</span>
@@ -251,7 +327,22 @@ async function deletePolicy(policyId: number): Promise<void> {
 
 <section class="mt-6 p-5 gd-panel">
   <h2 class="mb-1 font-semibold text-base">Policy dry-run simulator</h2>
-  <p class="mb-4 text-xs gd-muted">Test sample file paths and host finding keys against your draft exclusions above before rolling out a policy.</p>
+  <p class="mb-4 text-xs gd-muted">See what a policy would scan, skip and suppress before you roll it out: the draft in the form above, or a saved policy with its suppressions.</p>
+  <div class="grid gap-4 grid-cols-1 md:grid-cols-2 mb-4">
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="sim-policy">Policy to simulate</label>
+      <select id="sim-policy" class="gd-input" :value="simPolicyId()" @change="simPolicyId.set($event.target.value)">
+        <option value="">The draft in the form above</option>
+        @foreach(policies as pol)
+          <option value="{{ pol.id }}">{{ pol.name }}</option>
+        @endforeach
+      </select>
+    </div>
+    <div>
+      <label class="block mb-1 font-medium text-xs gd-muted" for="sim-size">Sample file size (MB)</label>
+      <input id="sim-size" type="number" min="0" step="any" class="gd-input" :value="simSizeMb()" @input="simSizeMb.set($event.target.value)">
+    </div>
+  </div>
   <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
     <div>
       <label class="block mb-1 font-medium text-xs gd-muted" for="sim-paths">Sample file paths (one per line)</label>
@@ -269,9 +360,14 @@ async function deletePolicy(policyId: number): Promise<void> {
   </div>
   <div :if="simResult()" class="mt-4 pt-4 space-y-2 text-xs border-t gd-border">
     <div class="font-semibold" x-text="'Simulation for ' + (simResult()?.policyName || 'draft')"></div>
-    <div x-for="row in (simResult()?.pathResults || [])" class="flex items-center justify-between p-2 rounded gd-surface">
-      <span class="font-mono" x-text="row.path"></span>
-      <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="row.decision"></span>
+    <p class="gd-muted" x-text="'Files over ' + formatBytes(simResult()?.maxFileSizeBytes ?? null) + ' are skipped. ' + (simResult()?.failClosed ? 'Fails closed: a file is refused when the scanner cannot be reached.' : 'Fails open: a file is let through when the scanner cannot be reached.')"></p>
+    <div x-for="row in (simResult()?.pathResults || [])" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
+      <span class="font-mono break-all" x-text="row.path"></span>
+      <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="pathDecision(row, simResult()?.maxFileSizeBytes ?? 0)"></span>
+    </div>
+    <div x-for="row in (simResult()?.findingResults || [])" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
+      <span class="font-mono break-all" x-text="row.findingKey"></span>
+      <span class="gd-badge" :class="row.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn'" x-text="findingDecision(row)"></span>
     </div>
   </div>
 </section>
