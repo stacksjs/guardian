@@ -235,6 +235,21 @@ describe('desktop watcher and restores', () => {
   })
 })
 
+describe('desktop privacy manifest', () => {
+  it.skipIf(process.platform !== 'darwin')('declares a reason for each required-reason API the bundle uses, and no other', () => {
+    const manifest = path.join(import.meta.dir, '../../app/Desktop/PrivacyInfo.xcprivacy')
+    const json = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', manifest], { stdout: 'pipe', timeout: 30_000 })
+    expect(json.exitCode).toBe(0)
+    const parsed = JSON.parse(json.stdout.toString()) as { NSPrivacyAccessedAPITypes: Array<{ NSPrivacyAccessedAPIType: string, NSPrivacyAccessedAPITypeReasons: string[] }> }
+    expect(Object.fromEntries(parsed.NSPrivacyAccessedAPITypes.map(t => [t.NSPrivacyAccessedAPIType, t.NSPrivacyAccessedAPITypeReasons]))).toEqual({
+      // The agent stats its own container and the user's files that scans and watched folders reach.
+      NSPrivacyAccessedAPICategoryFileTimestamp: ['C617.1', '3B52.1'],
+      NSPrivacyAccessedAPICategorySystemBootTime: ['35F9.1'],
+      NSPrivacyAccessedAPICategoryUserDefaults: ['CA92.1'],
+    })
+  })
+})
+
 describe('desktop enrolment', () => {
   it('enrols only with an https server or one on this Mac, and never sends the token otherwise', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-enrol-'))

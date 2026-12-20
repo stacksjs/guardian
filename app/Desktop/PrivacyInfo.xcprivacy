@@ -6,14 +6,28 @@
   <key>NSPrivacyTrackingDomains</key><array/>
   <key>NSPrivacyCollectedDataTypes</key><array/>
   <key>NSPrivacyAccessedAPITypes</key><array>
+    <!--
+      File size and timestamps, read with stat by the agent:
+      C617.1  files in the app's own container: the signature database, quarantine and state.
+      3B52.1  files the user granted access to: the watched folders the user chose, and the
+              files a scan reaches through the Full Disk Access the user grants in Settings.
+    -->
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
-      <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string></array>
+      <key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string><string>3B52.1</string></array>
     </dict>
+    <!--
+      Elapsed time: the Bun runtime's timers and performance.now() read mach_absolute_time
+      and mach_continuous_time. 35F9.1: measuring time between events in the app.
+    -->
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategorySystemBootTime</string>
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>35F9.1</string></array>
     </dict>
+    <!--
+      The Craft window runtime (craft-runtime) keeps its menu bar and window preferences in
+      NSUserDefaults. CA92.1: information only the app itself reads.
+    -->
     <dict>
       <key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string>
       <key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array>
