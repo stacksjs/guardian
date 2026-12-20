@@ -187,17 +187,18 @@ async function confirmQuarantineAction(): Promise<void> {
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
+        <caption class="sr-only">Quarantined files</caption>
         <thead>
           <tr>
-            <th>
+            <th scope="col">
               <input type="checkbox" aria-label="Select every held file" :checked="allHeldSelected()" :disabled="!heldShown() || heldIds.length === 0" @change="toggleAllHeld($event.target.checked)">
             </th>
-            <th>Original path</th>
-            <th>Signature</th>
-            <th>Host</th>
-            <th>Size</th>
-            <th>State</th>
-            <th>Actions</th>
+            <th scope="col">Original path</th>
+            <th scope="col">Signature</th>
+            <th scope="col">Host</th>
+            <th scope="col">Size</th>
+            <th scope="col">State</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>

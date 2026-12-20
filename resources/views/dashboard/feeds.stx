@@ -70,14 +70,15 @@ async function saveMalwareBazaar(): Promise<void> {
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
+        <caption class="sr-only">Published signature feeds</caption>
         <thead>
           <tr>
-            <th>Feed</th>
-            <th>Source</th>
-            <th>Version</th>
-            <th>Age</th>
-            <th>Status</th>
-            <th>SHA-256</th>
+            <th scope="col">Feed</th>
+            <th scope="col">Source</th>
+            <th scope="col">Version</th>
+            <th scope="col">Age</th>
+            <th scope="col">Status</th>
+            <th scope="col">SHA-256</th>
           </tr>
         </thead>
         <tbody>

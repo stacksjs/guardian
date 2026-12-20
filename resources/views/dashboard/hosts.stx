@@ -188,16 +188,17 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
+        <caption class="sr-only">Enrolled hosts</caption>
         <thead>
           <tr>
-            <th>Host</th>
-            <th>Platform</th>
-            <th>Role</th>
-            <th>Protection</th>
-            <th>Last seen</th>
-            <th>Open findings</th>
-            <th>Score</th>
-            <th>Actions</th>
+            <th scope="col">Host</th>
+            <th scope="col">Platform</th>
+            <th scope="col">Role</th>
+            <th scope="col">Protection</th>
+            <th scope="col">Last seen</th>
+            <th scope="col">Open findings</th>
+            <th scope="col">Score</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -330,12 +331,13 @@ async function unsuppressFindingById(fid: number): Promise<void> {
         <h3 class="mb-2 font-semibold text-xs gd-muted">Recent remote commands</h3>
         <div class="overflow-x-auto">
           <table class="gd-table">
+            <caption class="sr-only">Recent remote commands for {{ detail.host.name }}</caption>
             <thead>
               <tr>
-                <th>Command</th>
-                <th>Status</th>
-                <th>Issued by</th>
-                <th>Completed</th>
+                <th scope="col">Command</th>
+                <th scope="col">Status</th>
+                <th scope="col">Issued by</th>
+                <th scope="col">Completed</th>
               </tr>
             </thead>
             <tbody>

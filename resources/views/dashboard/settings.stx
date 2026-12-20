@@ -319,13 +319,14 @@ async function saveSettings(): Promise<void> {
       <h3 class="mb-2 font-semibold text-xs gd-muted">Recent alert deliveries</h3>
       <div class="overflow-x-auto">
         <table class="gd-table">
+          <caption class="sr-only">Recent alert deliveries</caption>
           <thead>
             <tr>
-              <th>Time</th>
-              <th>Channel</th>
-              <th>Event</th>
-              <th>Status</th>
-              <th>Attempts</th>
+              <th scope="col">Time</th>
+              <th scope="col">Channel</th>
+              <th scope="col">Event</th>
+              <th scope="col">Status</th>
+              <th scope="col">Attempts</th>
             </tr>
           </thead>
           <tbody>
@@ -385,13 +386,14 @@ async function saveSettings(): Promise<void> {
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
+        <caption class="sr-only">Operator audit log</caption>
         <thead>
           <tr>
-            <th>Time</th>
-            <th>Actor</th>
-            <th>Action</th>
-            <th>Target</th>
-            <th>Reason</th>
+            <th scope="col">Time</th>
+            <th scope="col">Actor</th>
+            <th scope="col">Action</th>
+            <th scope="col">Target</th>
+            <th scope="col">Reason</th>
           </tr>
         </thead>
         <tbody>

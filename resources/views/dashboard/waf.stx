@@ -322,6 +322,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
     @else
       <div class="overflow-x-auto">
         <table class="w-full text-xs">
+          <caption class="sr-only">Recent WAF events</caption>
           <thead>
             <tr class="text-left gd-muted">
               <th scope="col" class="px-5 py-2 font-medium">Time</th>

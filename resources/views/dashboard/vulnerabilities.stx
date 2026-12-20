@@ -151,16 +151,17 @@ async function rollbackPatch(id: number): Promise<void> {
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
+        <caption class="sr-only">CVE exposures</caption>
         <thead>
           <tr>
-            <th>CVE</th>
-            <th>Package</th>
-            <th>Ecosystem</th>
-            <th>Installed</th>
-            <th>Fixed in</th>
-            <th>CVSS</th>
-            <th>Hosts</th>
-            <th>KEV due</th>
+            <th scope="col">CVE</th>
+            <th scope="col">Package</th>
+            <th scope="col">Ecosystem</th>
+            <th scope="col">Installed</th>
+            <th scope="col">Fixed in</th>
+            <th scope="col">CVSS</th>
+            <th scope="col">Hosts</th>
+            <th scope="col">KEV due</th>
           </tr>
         </thead>
         <tbody>

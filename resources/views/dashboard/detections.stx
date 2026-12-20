@@ -196,14 +196,15 @@ function closeDetail(): void {
   </div>
   <div class="overflow-x-auto">
     <table class="gd-table">
+      <caption class="sr-only">Detections grouped by signature</caption>
       <thead>
         <tr>
-          <th>Signature</th>
-          <th>Severity</th>
-          <th>Source</th>
-          <th>Count</th>
-          <th>Hosts</th>
-          <th>Latest</th>
+          <th scope="col">Signature</th>
+          <th scope="col">Severity</th>
+          <th scope="col">Source</th>
+          <th scope="col">Count</th>
+          <th scope="col">Hosts</th>
+          <th scope="col">Latest</th>
         </tr>
       </thead>
       <tbody>
@@ -226,15 +227,16 @@ function closeDetail(): void {
   </div>
   <div class="overflow-x-auto">
     <table class="gd-table">
+      <caption class="sr-only">Detections matching the filter</caption>
       <thead>
         <tr>
-          <th>Signature</th>
-          <th>Severity</th>
-          <th>Source</th>
-          <th>Host</th>
-          <th>Path</th>
-          <th>Action</th>
-          <th>Seen</th>
+          <th scope="col">Signature</th>
+          <th scope="col">Severity</th>
+          <th scope="col">Source</th>
+          <th scope="col">Host</th>
+          <th scope="col">Path</th>
+          <th scope="col">Action</th>
+          <th scope="col">Seen</th>
         </tr>
       </thead>
       <tbody>
@@ -266,15 +268,16 @@ function closeDetail(): void {
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
+        <caption class="sr-only">Newest detections</caption>
         <thead>
           <tr>
-            <th>Signature</th>
-            <th>Severity</th>
-            <th>Source</th>
-            <th>Host</th>
-            <th>Path</th>
-            <th>Action</th>
-            <th>Seen</th>
+            <th scope="col">Signature</th>
+            <th scope="col">Severity</th>
+            <th scope="col">Source</th>
+            <th scope="col">Host</th>
+            <th scope="col">Path</th>
+            <th scope="col">Action</th>
+            <th scope="col">Seen</th>
           </tr>
         </thead>
         <tbody>
