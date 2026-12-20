@@ -6,8 +6,6 @@
 // would make every compilation that touches a name resolve every module.
 export const actions = {
   'Actions/Auth/RegisterAction': '../../../app/Actions/Auth/RegisterAction.ts',
-  'Actions/NotifyUser': '../../../app/Actions/NotifyUser.ts',
-  'Actions/SendWelcomeEmail': '../../../app/Actions/SendWelcomeEmail.ts',
   'Actions/AI/AskAction': '@stacksjs/defaults/app/Actions/AI/AskAction.ts',
   'Actions/AI/CompleteAction': '@stacksjs/defaults/app/Actions/AI/CompleteAction.ts',
   'Actions/AI/SummaryAction': '@stacksjs/defaults/app/Actions/AI/SummaryAction.ts',
@@ -798,6 +796,7 @@ export const actions = {
   'Actions/Monitoring/ErrorUnresolveAction': '@stacksjs/defaults/app/Actions/Monitoring/ErrorUnresolveAction.ts',
   'Actions/Monitoring/error-provider': '@stacksjs/defaults/app/Actions/Monitoring/error-provider.ts',
   'Actions/Newsletter/NewsletterWebhookAction': '@stacksjs/defaults/app/Actions/Newsletter/NewsletterWebhookAction.ts',
+  'Actions/NotifyUser': '@stacksjs/defaults/app/Actions/NotifyUser.ts',
   'Actions/Password/PasswordResetAction': '@stacksjs/defaults/app/Actions/Password/PasswordResetAction.ts',
   'Actions/Password/SendPasswordResetEmailAction': '@stacksjs/defaults/app/Actions/Password/SendPasswordResetEmailAction.ts',
   'Actions/Password/VerifyResetTokenAction': '@stacksjs/defaults/app/Actions/Password/VerifyResetTokenAction.ts',
@@ -826,6 +825,7 @@ export const actions = {
   'Actions/Queue/FetchQueuesAction': '@stacksjs/defaults/app/Actions/Queue/FetchQueuesAction.ts',
   'Actions/Realtime/FetchWebsocketsAction': '@stacksjs/defaults/app/Actions/Realtime/FetchWebsocketsAction.ts',
   'Actions/RobotsAction': '@stacksjs/defaults/app/Actions/RobotsAction.ts',
+  'Actions/SendWelcomeEmail': '@stacksjs/defaults/app/Actions/SendWelcomeEmail.ts',
   'Actions/SitemapAction': '@stacksjs/defaults/app/Actions/SitemapAction.ts',
   'Actions/Storefront/AcceptOrderOfferAction': '@stacksjs/defaults/app/Actions/Storefront/AcceptOrderOfferAction.ts',
   'Actions/Storefront/AddToCartAction': '@stacksjs/defaults/app/Actions/Storefront/AddToCartAction.ts',

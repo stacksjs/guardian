@@ -225,7 +225,6 @@ declare global {
   const Websocket: typeof import('@stacksjs/defaults/app/Models/realtime/Websocket.ts')['default']
   const PruneTelemetry: typeof import('../../../app/Jobs/PruneTelemetry')['default']
   const RebuildCveIndex: typeof import('../../../app/Jobs/RebuildCveIndex')['default']
-  const SendWelcomeEmail: typeof import('../../../app/Jobs/SendWelcomeEmail')['default']
   const SweepSecurityAlerts: typeof import('../../../app/Jobs/SweepSecurityAlerts')['default']
   const PruneAnalyticsEventsJob: typeof import('@stacksjs/defaults/app/Jobs/Analytics/PruneAnalyticsEventsJob.ts')['default']
   const RollupDailyAnalyticsJob: typeof import('@stacksjs/defaults/app/Jobs/Analytics/RollupDailyAnalyticsJob.ts')['default']

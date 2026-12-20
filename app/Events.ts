@@ -14,6 +14,7 @@ import { defineEvents } from '@stacksjs/events'
  */
 export default defineEvents({
   // eventName: ['Listener1', 'Listener2'] -> listeners resolve from ./app/Listeners/*, then ./app/Actions/*
-  'user:registered': ['SendWelcomeEmail'],
-  'user:created': ['NotifyUser'],
+  // None. Operator accounts are made by an administrator, not by signing up, so the scaffold's
+  // welcome email on user:registered and its log line on user:created are not wired. The map is
+  // kept, empty, so the framework's default map with those two entries is not used instead.
 })
