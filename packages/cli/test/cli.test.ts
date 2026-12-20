@@ -4,14 +4,18 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
 import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
+import { type CLI, cli } from '@stacksjs/clapp'
 import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
 import {
   activateDaemonService,
+  commandError,
+  createCLI,
   currentCliCommand,
   deactivateDaemonService,
   installDaemonService,
   normalizeIntervalMs,
   parseDurationMs,
+  registerGuardianCommands,
   runAuditCommand,
   runDaemonCommand,
   runDoctorCommand,
@@ -22,6 +26,7 @@ import {
   runStatusCommand,
   runWatchCommand,
   uninstallDaemonService,
+  writeCommandResult,
 } from '../src/index'
 
 function makeZip(filename: string, content: Uint8Array): Uint8Array {
@@ -614,5 +619,51 @@ describe('host checks and audits that do not run', () => {
     finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('what the CLI prints', () => {
+  function capture() {
+    const out: string[] = []
+    const err: string[] = []
+    return { out, err, ctx: { stdout: (line: string) => out.push(line), stderr: (line: string) => err.push(line) } }
+  }
+
+  it('puts an error on stderr as text, and on stdout as a JSON document that names it', () => {
+    const text = capture()
+    expect(writeCommandResult(commandError('no paths given.'), false, text.ctx)).toBe(4)
+    expect(text).toMatchObject({ out: [], err: ['Error: no paths given.'] })
+
+    const json = capture()
+    expect(writeCommandResult(commandError('no paths given.'), true, json.ctx)).toBe(4)
+    expect(json.err).toEqual([])
+    expect(JSON.parse(json.out[0]!)).toEqual({ error: 'no paths given.' })
+  })
+
+  it('keeps a result that ran on stdout, even one that exits non-zero', () => {
+    const found = capture()
+    writeCommandResult({ exitCode: 3, data: { detections: 1 }, humanText: 'Detections: 1' }, false, found.ctx)
+    // A report that was not delivered names its error below the top level: the scan still ran.
+    writeCommandResult({ exitCode: 4, data: { reported: { error: 'refused' } }, humanText: 'Reported: not delivered' }, false, found.ctx)
+    expect(found).toMatchObject({ out: ['Detections: 1', 'Reported: not delivered'], err: [] })
+  })
+
+  it('refuses a severity it does not know instead of throwing', async () => {
+    for (const result of [
+      await runScanCommand(['/nonexistent'], { minSeverity: 'severe' }),
+      await runHostCommand({ minSeverity: 'severe' }),
+      await runAuditCommand({ minSeverity: 'severe' }),
+    ]) {
+      expect(result.exitCode).toBe(4)
+      expect((result.data as { error: string }).error).toContain('--min-severity "severe" is not a severity')
+    }
+  })
+
+  it('registers the same commands and flags for buddy as for the guardian binary', () => {
+    const commands = (app: CLI) => app.commands.map(c => ({ name: c.rawName, options: c.options.map(o => o.rawName).sort() }))
+    const standalone = commands(createCLI()).filter(c => c.name !== '')
+    const buddy = commands(registerGuardianCommands(cli('buddy'), { prefix: 'guardian:' }))
+    expect(buddy).toEqual(standalone.map(c => ({ ...c, name: `guardian:${c.name}` })))
+    expect(standalone.map(c => c.name)).toContain('watch [...paths]')
   })
 })

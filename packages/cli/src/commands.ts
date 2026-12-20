@@ -80,6 +80,45 @@ export interface CommandResult<T = unknown> {
   humanText: string
 }
 
+/**
+ * The result of a command that could not do what was asked: `--json` prints `{ "error": ... }`
+ * and text output says so on stderr, both with exit code 4.
+ */
+export function commandError<T extends object = Record<never, never>>(message: string, extra?: T): CommandResult<T & { error: string }> {
+  return { exitCode: 4, data: { ...(extra ?? {} as T), error: message }, humanText: `Error: ${message}` }
+}
+
+/**
+ * Whether a result reports a command that could not run, as opposed to one that ran and found
+ * something: an error result names its error at the top of its data.
+ */
+export function isCommandError(result: CommandResult): boolean {
+  const data = result.data as { error?: unknown } | null
+  return result.exitCode === 4 && typeof data === 'object' && data !== null && typeof data.error === 'string'
+}
+
+/**
+ * Write a result the way both CLIs print it, and return its exit code. `--json` puts the data on
+ * stdout, an error included, so a script reads one document either way; text output puts an error
+ * on stderr and anything else on stdout.
+ */
+export function writeCommandResult(result: CommandResult, json: boolean, ctx: Pick<CliContext, 'stdout' | 'stderr'>): CommandResult['exitCode'] {
+  if (json)
+    ctx.stdout?.(JSON.stringify(result.data, null, 2))
+  else if (result.humanText)
+    (isCommandError(result) ? ctx.stderr : ctx.stdout)?.(result.humanText)
+  return result.exitCode
+}
+
+/** The context both CLIs run commands with: lines to this process's stdout and stderr. */
+export function processCliContext(ctx: CliContext = {}): CliContext {
+  return {
+    stdout: line => process.stdout.write(`${line}\n`),
+    stderr: line => process.stderr.write(`${line}\n`),
+    ...ctx,
+  }
+}
+
 export function resolveDataDir(ctx: CliContext = {}): string {
   return path.resolve(ctx.dataDir ?? process.env.GUARDIAN_DATA_DIR ?? path.join(os.homedir(), '.guardian'))
 }
@@ -143,13 +182,16 @@ function deliveryLine(delivery: ReportDelivery<unknown> | undefined): string | n
     : `Reported:   not delivered: ${delivery.error}`
 }
 
-function parseMinSeverity(value?: string): Severity {
+/** The --min-severity given, or null when it names no severity. */
+function parseMinSeverity(value?: string): Severity | null {
   if (!value)
     return 'info'
   const lower = value.toLowerCase()
-  if (SEVERITIES.includes(lower as Severity))
-    return lower as Severity
-  throw new Error(`Invalid --min-severity "${value}". Expected one of: ${SEVERITIES.join(', ')}`)
+  return SEVERITIES.includes(lower as Severity) ? lower as Severity : null
+}
+
+function minSeverityError(value: string | undefined): CommandResult<{ error: string }> {
+  return commandError(`--min-severity "${value}" is not a severity; use one of ${SEVERITIES.join(', ')}.`)
 }
 
 function formatBytes(bytes: number): string {
@@ -190,10 +232,12 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
   ctx: CliContext = {},
 ): Promise<CommandResult<TOpts extends { format: 'sarif' } ? SarifLog : ScanReport & { reported?: { created: number, replayed: number, spooled?: boolean } }>> {
   if (targets.length === 0)
-    return { exitCode: 4, data: {} as any, humanText: 'Error: provide at least one path to scan.' }
+    return commandError('provide at least one path to scan.') as any
 
   const paths = resolvePaths(ctx)
   const minSev = parseMinSeverity(options.minSeverity)
+  if (minSev === null)
+    return minSeverityError(options.minSeverity) as any
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
@@ -211,7 +255,7 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
   catch (err) {
     if (!(err instanceof EngineUnavailableError))
       throw err
-    return { exitCode: 4, data: { error: err.message } as any, humanText: `Error: ${err.message}` }
+    return commandError(err.message) as any
   }
   const coverage = engine.coverage()
   if (coverage.mode === 'baseline' && ctx.stderr)
@@ -366,7 +410,7 @@ export async function runWatchCommand(
   ctx: CliContext = {},
 ): Promise<CommandResult<{ watchedPaths: string[], eventsProcessed: number, detections: DetectionReport[] }>> {
   if (targets.length === 0)
-    return { exitCode: 4, data: { watchedPaths: [], eventsProcessed: 0, detections: [] }, humanText: 'Error: provide at least one directory to watch.' }
+    return commandError('provide at least one directory to watch.', { watchedPaths: [] as string[], eventsProcessed: 0, detections: [] as DetectionReport[] })
 
   const paths = resolvePaths(ctx)
   const policy = loadHostPolicy(paths.dir)
@@ -488,6 +532,8 @@ export async function runHostCommand(
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
   const minSev = parseMinSeverity(options.minSeverity)
+  if (minSev === null)
+    return minSeverityError(options.minSeverity)
   const engine = new EngineClient(ctx.engineOptions)
   let report: HostCheckReport
   try {
@@ -580,6 +626,8 @@ export async function runAuditCommand(
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
   const minSev = parseMinSeverity(options.minSeverity)
+  if (minSev === null)
+    return minSeverityError(options.minSeverity)
   const engine = new EngineClient(ctx.engineOptions)
   // The CVE index Guardian installed, verified against the key pinned at enrolment, unless
   // another index or key is given.
