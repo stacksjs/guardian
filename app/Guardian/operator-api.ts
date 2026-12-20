@@ -10,7 +10,7 @@ import { diffPolicies, parsePolicy } from '../../packages/core/src/policy'
 import { FINDING_CATEGORIES } from '../../packages/core/src/report'
 import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
-import { computeHostRiskFromRecords, computeHostRiskScore, isHostStale, parseUtcMs } from './risk-score'
+import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, parseUtcMs } from './risk-score'
 import { getSetting, getSettingsSnapshot, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
 import { approveVirtualPatch, listVirtualPatches, proposeVirtualPatchesForHost, rollbackVirtualPatch } from './virtual-patch'
@@ -101,7 +101,7 @@ export function getOverviewData(nowMs = Date.now()) {
     trend.push({ day: dayKey, score: dayScore, wafBlocked, wafLogged, detections: dayDet })
   }
 
-  const openCriticalFindings = findings.filter(f => !(f.suppressed === true || f.suppressed === 1) && String(f.severity) === 'critical').length
+  const openCriticalFindings = findings.filter(f => isFindingOpen(f, nowMs) && String(f.severity) === 'critical').length
   const kevExposureCount = exposures.filter(e => e.kev === true || e.kev === 1).length
   const heldQuarantineCount = quarantine.filter(q => String(q.state) === 'held').length
   const wafBlocked24h = wafEvents.filter(w => w.action === 'blocked' && parseUtcMs(String(w.occurred_at ?? '')) >= nowMs - 86_400_000).length
@@ -266,7 +266,7 @@ export function getDetectionDetail(detectionId: number) {
     : []
   const relatedFindings = hostId
     ? (db.selectFrom('findings').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(50).get() as Array<Record<string, unknown>>)
-        .filter(f => !(f.suppressed === true || f.suppressed === 1))
+        .filter(f => isFindingOpen(f, Date.now()))
         .slice(0, 10)
     : []
 
@@ -600,7 +600,8 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       details: parseJsonSafe(f.details, null),
       firstSeenAt: String(f.first_seen_at ?? ''),
       lastSeenAt: String(f.last_seen_at ?? ''),
-      suppressed: f.suppressed === true || f.suppressed === 1,
+      // Suppressed means in force now; an expired suppression leaves the finding open again.
+      suppressed: isSuppressionActive(f, nowMs),
       suppressionReason: f.suppression_reason ? String(f.suppression_reason) : null,
       suppressionExpiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
       suppressedBy: f.suppressed_by ? String(f.suppressed_by) : null,

@@ -6,7 +6,7 @@
  * source IP address, or a SHA-256 file hash. Produces a chronological timeline and suggests
  * reviewed ts-cloud blocklist config patches for repeat-offender IPs (never auto-blocking).
  */
-import { parseUtcMs } from './risk-score'
+import { isFindingOpen, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 import { SEVERITIES, type Severity, severityRank } from './severity'
 
@@ -86,7 +86,8 @@ export interface CorrelationInputs {
     category: string
     severity: Severity
     title: string
-    suppressed: boolean
+    /** Still reported and not suppressed; only open findings take part. */
+    open: boolean
     lastSeenAt: string
   }>
   windowMinutes?: number
@@ -173,7 +174,7 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
   }
 
   for (const f of inputs.findings) {
-    if (f.suppressed)
+    if (!f.open)
       continue
     if (severityRank(f.severity) < severityRank('medium'))
       continue
@@ -360,6 +361,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
     occurredAt: String(w.occurred_at ?? w.created_at ?? new Date().toISOString()),
   }))
 
+  const nowMs = Date.now()
   const findingRows = db.selectFrom('findings').selectAll().orderBy('id', 'desc').limit(500).get() as Array<Record<string, unknown>>
   const findings = findingRows.map(f => ({
     id: Number(f.id),
@@ -368,7 +370,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
     category: String(f.category),
     severity: String(f.severity ?? 'medium') as Severity,
     title: String(f.title),
-    suppressed: f.suppressed === true || f.suppressed === 1,
+    open: isFindingOpen(f, nowMs),
     lastSeenAt: String(f.last_seen_at ?? f.created_at ?? new Date().toISOString()),
   }))
 

@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { HttpError } from '@stacksjs/error-handling'
 import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { notifyAlertSafely } from './alerts'
-import { parseUtcMs } from './risk-score'
+import { isSuppressionActive, parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
 
@@ -443,16 +443,7 @@ export function resolveHostPolicy(host: HostRow): {
     .where('host_id', '=', hostId)
     .get() as Array<Record<string, unknown>>
   const suppressions = findingRows
-    .filter((f) => {
-      if (!(f.suppressed === true || f.suppressed === 1))
-        return false
-      if (f.suppression_expires_at) {
-        const exp = Date.parse(String(f.suppression_expires_at))
-        if (Number.isFinite(exp) && exp <= nowMs)
-          return false
-      }
-      return true
-    })
+    .filter(f => isSuppressionActive(f, nowMs))
     .map(f => ({
       findingKey: String(f.finding_key),
       check: String(f.check),

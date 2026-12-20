@@ -101,7 +101,7 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
         category: 'persistence',
         severity: 'high',
         title: 'New cron job executes from /tmp',
-        suppressed: false,
+        open: true,
         lastSeenAt: '2026-12-06T11:05:00Z',
       }],
       windowMinutes: 30,

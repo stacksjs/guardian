@@ -11,7 +11,7 @@ import {
 } from '../../packages/core/src/policy'
 import { listAuditLogs } from './audit'
 import { getOverviewData, getWafOverview, listCveExposures, listHosts, listQuarantineItems } from './operator-api'
-import { parseUtcMs } from './risk-score'
+import { isFindingOpen, parseUtcMs } from './risk-score'
 
 export interface CompliancePostureReport {
   generatedAt: string
@@ -125,7 +125,7 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
       })
     }
 
-    if (!isSup || isExpired) {
+    if (isFindingOpen(f, nowMs)) {
       if (String(f.severity) === 'critical')
         openCritical++
       else if (String(f.severity) === 'high')

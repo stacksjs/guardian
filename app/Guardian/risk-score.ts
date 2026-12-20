@@ -58,15 +58,20 @@ const DETECTION_WEIGHT: Record<Severity, number> = {
   critical: 20,
 }
 
-function isSuppressedActive(row: Record<string, unknown>, nowMs: number): boolean {
+/** Whether a finding row's suppression is in force: set, and not past its expiry. */
+export function isSuppressionActive(row: Record<string, unknown>, nowMs: number): boolean {
   if (!(row.suppressed === true || row.suppressed === 1))
     return false
-  if (row.suppression_expires_at) {
-    const exp = Date.parse(String(row.suppression_expires_at))
-    if (Number.isFinite(exp) && exp <= nowMs)
-      return false
-  }
-  return true
+  const expiresMs = parseUtcMs(row.suppression_expires_at ? String(row.suppression_expires_at) : null)
+  return !(Number.isFinite(expiresMs) && expiresMs <= nowMs)
+}
+
+/**
+ * Whether a finding row is open: no suppression is in force. Every count, score and list of open
+ * findings goes through this, so they agree.
+ */
+export function isFindingOpen(row: Record<string, unknown>, nowMs: number): boolean {
+  return !isSuppressionActive(row, nowMs)
 }
 
 /**
@@ -114,7 +119,7 @@ export function computeHostRiskFromRecords(input: {
   // 1. Open unsuppressed host findings (cap 45)
   let findingPenalty = 0
   for (const f of input.findings) {
-    if (isSuppressedActive(f, nowMs))
+    if (!isFindingOpen(f, nowMs))
       continue
     const sev = String(f.severity ?? 'medium') as Severity
     if (sev in findingsBySeverity)
