@@ -1072,6 +1072,8 @@ export async function runDoctorCommand(
     spoolProblems.push(`${spoolStats.pending} report(s) queued offline (${formatBytes(spoolStats.bytes)}) awaiting server flush`)
   if (spoolStats.rejected > 0)
     spoolProblems.push(`${spoolStats.rejected} report(s) the server refused are kept in ${spool.rejectedDir}`)
+  if (spoolStats.evicted > 0)
+    spoolProblems.push(`${spoolStats.evicted} report(s) were dropped to keep the spool within its limits, the last at ${spoolStats.lastEvictedAt ?? 'an unknown time'}`)
   checks.push({
     name: 'spool',
     status: spoolProblems.length > 0 ? 'warn' : 'pass',

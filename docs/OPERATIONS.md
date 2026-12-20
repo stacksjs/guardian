@@ -69,7 +69,9 @@ credential, the report is queued in the host's spool (`~/.guardian/spool/`), and
 it later, waiting longer after each failed try, up to five minutes. A report the server refuses as
 malformed, too large or invalid (400, 413 or 422) is never queued: the command prints why and exits
 with 4. One already queued that the server refuses moves to `spool/rejected/`, where the 50 newest
-are kept to be read. `guardian doctor` warns about queued and refused reports.
+are kept to be read. The spool holds 500 reports or 16 MiB; a report larger than that is refused,
+and older reports are dropped to make room. `guardian doctor` warns about queued, refused and dropped
+reports.
 
 ### Enrolment
 

@@ -7,7 +7,9 @@
  * connectivity returns.
  *
  * A report the server refuses as malformed, oversized or invalid is not retried: it moves to
- * `rejected/` for an operator to read.
+ * `rejected/` for an operator to read. A report bigger than the whole spool is refused when
+ * queued, and reports dropped to keep the spool within its limits are counted in
+ * `evicted.json`, so neither loss is silent.
  */
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
@@ -55,6 +57,27 @@ export interface SpoolStats {
   bytes: number
   /** Reports the server refused, kept in `rejected/`. */
   rejected: number
+  /** Reports dropped, oldest first, to keep the spool within its limits. */
+  evicted: number
+  lastEvictedAt: string | null
+}
+
+/** A report too large for the spool even when it is empty. */
+export class SpoolEntryTooLargeError extends Error {
+  readonly bytes: number
+  readonly maxBytes: number
+
+  constructor(bytes: number, maxBytes: number) {
+    super(`The report is ${bytes} bytes, more than the spool holds (${maxBytes} bytes), so it was not queued.`)
+    this.name = 'SpoolEntryTooLargeError'
+    this.bytes = bytes
+    this.maxBytes = maxBytes
+  }
+}
+
+interface EvictionLedger {
+  count: number
+  lastAt: string | null
 }
 
 export class ReportSpool {
@@ -85,7 +108,7 @@ export class ReportSpool {
     if (!fs.existsSync(dir))
       return []
     return fs.readdirSync(dir)
-      .filter(f => f.endsWith('.json'))
+      .filter(f => f.endsWith('.json') && f !== 'evicted.json')
       .sort()
   }
 
@@ -128,16 +151,20 @@ export class ReportSpool {
         // File vanished concurrently
       }
     }
+    const ledger = this.readLedger()
     return {
       pending: files.length,
       bytes,
       rejected: this.listFiles(this.rejectedDir).length,
+      evicted: ledger.count,
+      lastEvictedAt: ledger.lastAt,
     }
   }
 
   /**
    * Queue a report. A report already queued under the same idempotency key is not queued
-   * twice.
+   * twice. Throws
+   * `SpoolEntryTooLargeError` for a report bigger than the spool's byte limit.
    */
   enqueue(payload: SpoolPayload, idempotencyKey?: string, nowMs = Date.now()): SpoolEntry {
     this.ensureDir()
@@ -162,8 +189,12 @@ export class ReportSpool {
       payload,
     }
 
+    const bytes = Buffer.byteLength(this.serialize(entry))
+    if (bytes > this.maxBytes)
+      throw new SpoolEntryTooLargeError(bytes, this.maxBytes)
+
     this.writeEntry(entry)
-    this.enforceBounds()
+    this.enforceBounds(nowMs)
     return entry
   }
 
@@ -186,7 +217,24 @@ export class ReportSpool {
     this.writeAtomic(this.entryPath(entry.id), this.serialize(entry))
   }
 
-  private enforceBounds(): void {
+  private ledgerPath(): string {
+    return path.join(this.spoolDir, 'evicted.json')
+  }
+
+  private readLedger(): EvictionLedger {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.ledgerPath(), 'utf8')) as Partial<EvictionLedger>
+      return {
+        count: Number.isSafeInteger(parsed.count) && parsed.count! > 0 ? parsed.count! : 0,
+        lastAt: typeof parsed.lastAt === 'string' ? parsed.lastAt : null,
+      }
+    }
+    catch {
+      return { count: 0, lastAt: null }
+    }
+  }
+
+  private enforceBounds(nowMs: number): void {
     const files = this.listFiles()
     if (files.length === 0)
       return
@@ -194,16 +242,29 @@ export class ReportSpool {
     let totalBytes = 0
     const sized = files.map((file) => {
       const full = path.join(this.spoolDir, file)
-      const size = fs.existsSync(full) ? fs.statSync(full).size : 0
+      let size = 0
+      try {
+        size = fs.statSync(full).size
+      }
+      catch {
+        // Flushed concurrently
+      }
       totalBytes += size
       return { full, size }
     })
 
-    while (sized.length > this.maxEntries || (sized.length > 1 && totalBytes > this.maxBytes)) {
+    // The newest entry always fits on its own (enqueue refuses one that does not), so this
+    // stops with it still queued.
+    let evicted = 0
+    while (sized.length > this.maxEntries || totalBytes > this.maxBytes) {
       const oldest = sized.shift()!
       totalBytes -= oldest.size
-      if (fs.existsSync(oldest.full))
-        fs.unlinkSync(oldest.full)
+      fs.rmSync(oldest.full, { force: true })
+      evicted++
+    }
+    if (evicted > 0) {
+      const ledger = this.readLedger()
+      this.writeAtomic(this.ledgerPath(), `${JSON.stringify({ count: ledger.count + evicted, lastAt: new Date(nowMs).toISOString() })}\n`)
     }
   }
 
