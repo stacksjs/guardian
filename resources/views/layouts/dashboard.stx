@@ -9,6 +9,9 @@ interface InheritedContext {
 const activeNav = typeof navKey !== 'undefined' ? navKey : 'overview'
 // What a page could not load (see app/Guardian/page-load.ts); the page shows none of its content.
 const pageLoadError = typeof loadError !== 'undefined' ? loadError : ''
+// Every page here is behind sign-in: the head keeps it out of search and drops the public site's
+// canonical and social metadata.
+const privatePage = true
 // The visitor's role, from the session the page middleware admitted. Pages disable the controls
 // that change something for a role that may not, and this says why.
 const access = await pageAccess()

@@ -6,7 +6,11 @@
 
   A page names itself by declaring `pageTitle`, `pageDescription` or
   `canonicalPath` in its own server script. A page that declares none of
-  them describes the site. --}}
+  them describes the site.
+
+  A layout for pages behind sign-in declares `privatePage`: those pages are
+  kept out of search results and carry no canonical, social or structured
+  data, which would describe the public site on a page nobody else can open. --}}
 <script server>
 import { config } from '@stacksjs/config'
 
@@ -14,9 +18,11 @@ interface InheritedContext {
   pageTitle?: string
   pageDescription?: string
   canonicalPath?: string
+  privatePage?: boolean
 }
 
 const appName = config.app.name || 'Guardian'
+const isPrivatePage = typeof privatePage !== 'undefined' && privatePage === true
 
 // APP_URL is often a bare host (`guardian.stacksjs.com`), which is not a valid
 // canonical href on its own.
@@ -74,6 +80,9 @@ const structuredData = JSON.stringify({
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+@if(isPrivatePage)
+<meta name="robots" content="noindex, nofollow">
+@else
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{{ appName }}">
 <meta property="og:title" content="{{ headTitle }}">
@@ -91,3 +100,4 @@ const structuredData = JSON.stringify({
 <meta name="twitter:description" content="{{ headDescription }}">
 <meta name="twitter:image" content="{{ ogImageUrl }}">
 <script type="application/ld+json">{!! structuredData !!}</script>
+@endif

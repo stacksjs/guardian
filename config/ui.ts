@@ -60,8 +60,12 @@ export default {
   app: {
     head: { title: app.name },
   },
+  // `enabled` turns on stx's fallback: social-preview tags added to any page whose head has
+  // none. Guardian's head partial (resources/partials/head.stx) writes the complete set for every
+  // public page, so the fallback would only ever reach a signed-in dashboard page, which leaves
+  // them out on purpose and is marked noindex.
   seo: {
-    enabled: true,
+    enabled: false,
     socialPreview: true,
     defaultConfig: {
       title: app.name,
