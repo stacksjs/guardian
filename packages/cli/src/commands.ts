@@ -190,6 +190,8 @@ function parseMinSeverity(value?: string): Severity | null {
   return SEVERITIES.includes(lower as Severity) ? lower as Severity : null
 }
 
+const NOT_ENROLLED_FOR_REPORT = '--report requires an enrolled host. Run `guardian enrol <server> <token>` first.'
+
 function minSeverityError(value: string | undefined): CommandResult<{ error: string }> {
   return commandError(`--min-severity "${value}" is not a severity; use one of ${SEVERITIES.join(', ')}.`)
 }
@@ -238,6 +240,10 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
   const minSev = parseMinSeverity(options.minSeverity)
   if (minSev === null)
     return minSeverityError(options.minSeverity) as any
+  // Checked before anything is scanned or quarantined, so a host that cannot report changes nothing.
+  const enrolled = options.report ? loadEnrolmentConfig(paths.enrolmentFile) : null
+  if (options.report && !enrolled)
+    return commandError(NOT_ENROLLED_FOR_REPORT) as any
   const exclusions = Array.isArray(options.exclude)
     ? options.exclude
     : options.exclude ? [options.exclude] : []
@@ -326,15 +332,7 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
 
     let reported: { created: number, replayed: number, spooled?: boolean, error?: string } | undefined
     let delivery: ReportDelivery<{ created: number, replayed: number }> | undefined
-    if (options.report) {
-      const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
-      if (!enrolled) {
-        return {
-          exitCode: 4,
-          data: report as any,
-          humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
-        }
-      }
+    if (enrolled) {
       const api = new GuardianApiClient({
         baseUrl: enrolled.serverUrl,
         credential: enrolled.credential,
@@ -534,6 +532,9 @@ export async function runHostCommand(
   const minSev = parseMinSeverity(options.minSeverity)
   if (minSev === null)
     return minSeverityError(options.minSeverity)
+  const enrolled = options.report ? loadEnrolmentConfig(paths.enrolmentFile) : null
+  if (options.report && !enrolled)
+    return commandError(NOT_ENROLLED_FOR_REPORT)
   const engine = new EngineClient(ctx.engineOptions)
   let report: HostCheckReport
   try {
@@ -547,15 +548,7 @@ export async function runHostCommand(
   const filtered = report.findings.filter(f => severityRank(f.severity) >= severityRank(minSev))
 
   let delivery: ReportDelivery<unknown> | undefined
-  if (options.report) {
-    const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
-    if (!enrolled) {
-      return {
-        exitCode: 4,
-        data: report,
-        humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
-      }
-    }
+  if (enrolled) {
     const api = new GuardianApiClient({
       baseUrl: enrolled.serverUrl,
       credential: enrolled.credential,
@@ -628,13 +621,17 @@ export async function runAuditCommand(
   const minSev = parseMinSeverity(options.minSeverity)
   if (minSev === null)
     return minSeverityError(options.minSeverity)
+  const enrolment = loadEnrolmentConfig(paths.enrolmentFile)
+  const enrolled = options.report ? enrolment : null
+  if (options.report && !enrolled)
+    return commandError(NOT_ENROLLED_FOR_REPORT)
   const engine = new EngineClient(ctx.engineOptions)
   // The CVE index Guardian installed, verified against the key pinned at enrolment, unless
   // another index or key is given.
   const installedIndex = feedInstallPath(paths.feedsDir, 'cve')
   const cveIndexPath = options.cveIndex ?? (fs.existsSync(installedIndex) ? installedIndex : undefined)
   const cveKeyHex = options.cveKey
-    ?? (cveIndexPath === installedIndex ? loadEnrolmentConfig(paths.enrolmentFile)?.feedKey?.publicKey : undefined)
+    ?? (cveIndexPath === installedIndex ? enrolment?.feedKey?.publicKey : undefined)
   let report: CveAuditReport
   try {
     report = await engine.runCveAudit({ cveIndexPath, cveKeyHex })
@@ -649,15 +646,7 @@ export async function runAuditCommand(
     .sort((a, b) => Number(b.kev) - Number(a.kev) || (b.cvss ?? 0) - (a.cvss ?? 0))
 
   let delivery: ReportDelivery<unknown> | undefined
-  if (options.report) {
-    const enrolled = loadEnrolmentConfig(paths.enrolmentFile)
-    if (!enrolled) {
-      return {
-        exitCode: 4,
-        data: report,
-        humanText: 'Error: --report requires an enrolled host. Run `guardian enrol <server> <token>` first.',
-      }
-    }
+  if (enrolled) {
     const api = new GuardianApiClient({
       baseUrl: enrolled.serverUrl,
       credential: enrolled.credential,

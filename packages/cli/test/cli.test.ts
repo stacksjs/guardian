@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
+import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, saveEnrolmentConfig, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
 import { type CLI, cli } from '@stacksjs/clapp'
 import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
 import {
@@ -98,6 +98,26 @@ describe('@guardian/cli commands', () => {
     expect(res.data.infected).toBe(2)
     expect(res.data.detections.map(d => d.signature)).toEqual([EICAR_SIGNATURE, EICAR_SIGNATURE])
     expect(validateScanReportForIngest(res.data)).toEqual([])
+  })
+
+  it('refuses --report on a host that is not enrolled before scanning or quarantining anything', async () => {
+    const sample = path.join(tmpDir, 'unenrolled', 'dropper.bin')
+    fs.mkdirSync(path.dirname(sample), { recursive: true })
+    fs.writeFileSync(sample, EICAR_TEST_STRING, 'ascii')
+    const unenrolled = path.join(tmpDir, 'unenrolled-data')
+    let scanned = false
+    const res = await runScanCommand([sample], { report: true, quarantine: true }, {
+      dataDir: unenrolled,
+      stderr: () => { scanned = true },
+    })
+    expect(res.exitCode).toBe(4)
+    expect((res.data as unknown as { error: string }).error).toContain('--report requires an enrolled host')
+    expect(scanned).toBe(false)
+    expect(fs.readFileSync(sample, 'ascii')).toBe(EICAR_TEST_STRING)
+    expect(new QuarantineStore(path.join(unenrolled, 'quarantine')).list('held')).toEqual([])
+
+    for (const other of [await runHostCommand({ report: true }, { dataDir: unenrolled }), await runAuditCommand({ report: true }, { dataDir: unenrolled })])
+      expect(other).toMatchObject({ exitCode: 4, data: { error: expect.stringContaining('--report requires an enrolled host') } })
   })
 
   it('quarantines on scan and supports quarantine ls, restore with override, and permanent rm', async () => {
@@ -605,6 +625,15 @@ describe('host checks and audits that do not run', () => {
         return new Response('{}')
       }) as unknown as typeof fetch
       const ctx = { dataDir: dir, fetchImpl, engineOptions: { zavBinary: path.join(dir, 'no-zav-here') } }
+      saveEnrolmentConfig(path.join(dir, 'enrolment.json'), {
+        serverUrl: 'https://guardian.local',
+        hostId: 1,
+        hostName: 'zav-missing',
+        nodeId: 'node-1',
+        credential: 'gdh_test',
+        feedKey: null,
+        enrolledAt: new Date().toISOString(),
+      })
 
       const host = await runHostCommand({ report: true }, ctx)
       expect(host.exitCode).toBe(4)
