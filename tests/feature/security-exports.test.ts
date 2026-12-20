@@ -232,4 +232,20 @@ describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializ
     expect(stix.objects.some(o => o.type === 'incident')).toBe(true)
     expect(stix.objects.some(o => o.type === 'indicator' && String(o.pattern).includes('198.51.100.77'))).toBe(true)
   })
+
+  it('keeps every operator response out of browser and proxy caches, exports and errors included', async () => {
+    for (const url of [
+      '/api/operator/overview',
+      '/api/operator/detections?format=csv',
+      `/api/operator/detections?format=sarif&hostId=${exportHostId}`,
+      '/api/operator/cves?format=cyclonedx',
+      '/api/operator/incidents?format=stix',
+      '/api/operator/reports/posture?format=markdown',
+      '/api/operator/metrics',
+      '/api/operator/hosts/999999',
+    ]) {
+      const res = await http.get(url, { actingAs: viewer })
+      expect({ url, cacheControl: res.headers.get('cache-control'), nosniff: res.headers.get('x-content-type-options') }).toEqual({ url, cacheControl: 'no-store', nosniff: 'nosniff' })
+    }
+  })
 })

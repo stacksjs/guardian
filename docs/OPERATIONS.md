@@ -165,6 +165,9 @@ a restore needs the signature override (`--override`) even when nothing matches.
 signature, the groups count every match. The CSV and SARIF exports hold every match, whatever the
 page; the CSV is streamed.
 
+Every response under `/api/operator`, these exports included, is sent with
+`Cache-Control: no-store`, so no browser or proxy cache keeps fleet data.
+
 - **SARIF 2.1.0:** `GET /api/operator/detections?format=sarif`, `guardian scan --format sarif`, `guardian host --format sarif`
 - **CycloneDX 1.5 VEX:** `GET /api/operator/cves?format=cyclonedx`, `guardian audit --format cyclonedx`
 - **STIX 2.1 Bundle:** `GET /api/operator/incidents?format=stix`

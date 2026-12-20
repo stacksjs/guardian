@@ -52,5 +52,6 @@ export default defineMiddleware({
   'verified': 'EnsureEmailIsVerified',
   'csrf': 'Csrf',
   'compress': 'Compress',
+  'cache.headers': 'SetCacheHeaders',
   // Add more middleware aliases here
 })
