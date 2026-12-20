@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test'
+import type { AnalyticsConfig } from '@stacksjs/types'
+import { injectsAnalyticsHead } from '@stacksjs/analytics'
 import { config, enterRequestScope, installRequestScope } from '@stacksjs/config'
 import { renderView } from '../support/render'
 
@@ -27,6 +29,17 @@ describe.skipIf(onPostgres)('the head of a page', () => {
     expect(page).toContain('<meta name="robots" content="noindex, nofollow">')
     expect(page).not.toMatch(/rel="canonical"|property="og:|name="twitter:|application\/ld\+json/)
   }, 60_000)
+
+  it('carries no analytics tag on any page, as the privacy page says', () => {
+    // The production server adds the tag only when config.analytics.injectHead is set, on the
+    // paths injectsAnalyticsHead approves; stx adds one only from an analytics block in its own
+    // config, which Guardian does not have.
+    const analytics = config.analytics as AnalyticsConfig
+    expect(analytics.enabled).toBe(false)
+    expect(analytics.injectHead).not.toBe(true)
+    for (const path of ['/', '/privacy', '/dashboard', '/dashboard/detections', '/app/tray'])
+      expect(injectsAnalyticsHead(analytics, path)).toBe(false)
+  })
 
   it('gives the public address as canonical, and never a local one', async () => {
     const configured = config.app.url
