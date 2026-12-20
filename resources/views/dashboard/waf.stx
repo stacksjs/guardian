@@ -10,8 +10,13 @@ const navKey = 'waf'
 // `?site=` narrows the page to one site, as incidents and risk deductions link to it.
 const siteFilter = queryText(pageQuery().site, 253)
 const wafData = getWafOverview({ site: siteFilter })
-const fleet = await listFederatedNodes()
+// The federated fleet comes from the zig-waf controller, which can take seconds to answer or not
+// answer at all, so it is asked for only when the fleet tab is opened (`?tab=fleet`), never on
+// every visit to the page.
+const fleetOpened = pageQuery().tab === 'fleet'
+const fleet = fleetOpened ? await listFederatedNodes() : { configured: true, nodes: [] }
 const sharedConsole = await renderWafConsoleSections(wafData, fleet)
+const fleetHref = `/dashboard/waf?tab=fleet${siteFilter ? `&site=${encodeURIComponent(siteFilter)}` : ''}`
 
 // Site names and request paths come from traffic hitting the protected sites,
 // so they never go into an event-handler attribute: the browser decodes the
@@ -27,10 +32,10 @@ const wafTargets = wafData.sites.map(site => ({
   site: site.site,
   rules: site.topRules.map(rule => ({ ruleId: rule.ruleId, pathPattern: rule.suggestedPathPattern ?? '' })),
 }))
-defineClientPayload({ wafTargets })
+defineClientPayload({ wafTargets, fleetOpened })
 </script>
 <script client>
-const activeTab = state<'sites' | 'events' | 'rulesets' | 'wizard' | 'fleet'>('sites')
+const activeTab = state<'sites' | 'events' | 'rulesets' | 'wizard' | 'fleet'>(fleetOpened ? 'fleet' : 'sites')
 const wizardSite = state('')
 const wizardRuleId = state('')
 const wizardPath = state('')
@@ -161,7 +166,11 @@ async function rollbackSite(siteIndex: number): Promise<void> {
     <button type="button" class="gd-btn" :class="activeTab() === 'events' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('events')">Live events</button>
     <button type="button" class="gd-btn" :class="activeTab() === 'rulesets' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('rulesets')">Rulesets</button>
     <button type="button" class="gd-btn" :class="activeTab() === 'wizard' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('wizard')">Exclusion wizard</button>
-    <button type="button" class="gd-btn" :class="activeTab() === 'fleet' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('fleet')">Federated fleet</button>
+    @if(fleetOpened)
+      <button type="button" class="gd-btn" :class="activeTab() === 'fleet' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('fleet')">Federated fleet</button>
+    @else
+      <a href="{{ fleetHref }}" class="gd-btn gd-btn-secondary">Federated fleet</a>
+    @endif
   </div>
 </div>
 
