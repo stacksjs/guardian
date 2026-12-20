@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, describe, expect, it } from 'bun:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -125,6 +125,43 @@ export function open() { throw new Error('unused') }
         delete process.env.GUARDIAN_ZAV_FFI_MODULE
       else process.env.GUARDIAN_ZAV_FFI_MODULE = saved
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('what a scan counts', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-scan-count-'))
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
+
+  it('follows a symlinked scan root, but no symlink inside it', async () => {
+    const real = path.join(dir, 'real')
+    fs.mkdirSync(real)
+    fs.writeFileSync(path.join(real, 'eicar.com'), EICAR)
+    const outside = path.join(dir, 'outside')
+    fs.mkdirSync(outside)
+    fs.writeFileSync(path.join(outside, 'eicar.com'), EICAR)
+    fs.symlinkSync(outside, path.join(real, 'escape'))
+    const link = path.join(dir, 'link')
+    fs.symlinkSync(real, link)
+
+    const report = await new EngineClient().scanPaths([link])
+    expect(report.files).toBe(1)
+    expect(report.detections.map(d => d.path)).toEqual([path.join(link, 'eicar.com')])
+  })
+
+  it('counts a target or folder it cannot read as an error', async () => {
+    const report = await new EngineClient().scanPaths([path.join(dir, 'missing')])
+    expect(report.errors).toBe(1)
+    if (process.getuid?.() === 0)
+      return
+    const locked = path.join(dir, 'locked')
+    fs.mkdirSync(path.join(locked, 'inner'), { recursive: true })
+    fs.chmodSync(path.join(locked, 'inner'), 0o000)
+    try {
+      expect((await new EngineClient().scanPaths([locked])).errors).toBe(1)
+    }
+    finally {
+      fs.chmodSync(path.join(locked, 'inner'), 0o700)
     }
   })
 })

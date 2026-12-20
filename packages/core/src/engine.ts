@@ -537,15 +537,27 @@ export async function tryLoadZavFfi(options: ZavFfiLoadOptions = {}): Promise<Za
   return null
 }
 
-function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraExclusions: readonly string[] = []): string[] {
+/**
+ * The regular files under a scan target, and how many places could not be read. The target
+ * itself is followed if it is a symlink, since it was named on purpose (`/tmp` on macOS is one);
+ * symlinks inside it are not, so a scan cannot be led out of the tree or round a loop.
+ */
+function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraExclusions: readonly string[] = []): { files: string[], unreadable: number } {
   const resolved = path.resolve(targetPath)
-  const stat = fs.lstatSync(resolved)
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(resolved)
+  }
+  catch {
+    return { files: [], unreadable: 1 }
+  }
   if (stat.isFile())
-    return shouldExcludePath(resolved, policy, extraExclusions) ? [] : [resolved]
+    return { files: shouldExcludePath(resolved, policy, extraExclusions) ? [] : [resolved], unreadable: 0 }
   if (!stat.isDirectory())
-    return []
+    return { files: [], unreadable: 1 }
 
   const results: string[] = []
+  let unreadable = 0
   const stack: string[] = [resolved]
   while (stack.length > 0) {
     const dir = stack.pop()!
@@ -554,6 +566,7 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
       entries = fs.readdirSync(dir, { withFileTypes: true })
     }
     catch {
+      unreadable++
       continue
     }
     for (const entry of entries) {
@@ -569,7 +582,7 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
     }
   }
   results.sort()
-  return results
+  return { files: results, unreadable }
 }
 
 function currentPlatform(): HostPlatform {
@@ -764,11 +777,9 @@ export class EngineClient {
     const allFiles: string[] = []
     let errors = 0
     for (const target of targets) {
-      if (!fs.existsSync(target)) {
-        errors++
-        continue
-      }
-      allFiles.push(...collectFiles(target, policy, extraExclusions))
+      const collected = collectFiles(target, policy, extraExclusions)
+      errors += collected.unreadable
+      allFiles.push(...collected.files)
     }
 
     let files = 0
