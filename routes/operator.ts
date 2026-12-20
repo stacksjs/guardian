@@ -331,7 +331,6 @@ route.post('/waf/sites/{site}/exclusions', async (request: any) => {
 route.patch('/waf/sites/{site}/checklist', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as {
     crsGatesPassed?: boolean
-    detectionStartedAt?: string
     fpRate?: number
     maxFpRate?: number
     minDetectionDays?: number

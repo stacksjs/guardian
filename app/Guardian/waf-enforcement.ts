@@ -8,6 +8,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
+import { parseUtcMs } from './risk-score'
 
 export type WafMode = 'off' | 'detection' | 'blocking'
 export type ParanoiaLevel = 1 | 2 | 3 | 4
@@ -305,12 +306,23 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
   }
 }
 
+/**
+ * The program's floor for graduating to blocking: at least this long in detection mode, and a
+ * false-positive rate no higher than this. An operator may hold a site to a stricter bar, never
+ * a looser one, so the four gates cannot be talked down to nothing.
+ */
+export const GRADUATION_MIN_DETECTION_DAYS = 7
+export const GRADUATION_MAX_FP_RATE = 0.01
+
 /** Evaluate all 4 mandatory graduation gates for a site. */
 export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs = Date.now()): GraduationEvaluation {
-  const startedMs = record.detectionStartedAt ? Date.parse(record.detectionStartedAt) : Number.NaN
+  const startedMs = parseUtcMs(record.detectionStartedAt)
   const daysInDetection = Number.isFinite(startedMs)
     ? Math.max(0, Math.floor((nowMs - startedMs) / 86_400_000))
     : 0
+  // Rows saved before the floor was enforced are held to it all the same.
+  const minDetectionDays = Math.max(record.minDetectionDays, GRADUATION_MIN_DETECTION_DAYS)
+  const maxFpRate = Math.min(record.maxFpRate, GRADUATION_MAX_FP_RATE)
 
   const items: GraduationChecklistItem[] = [
     {
@@ -321,14 +333,14 @@ export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs =
     },
     {
       id: 'detection_days',
-      label: `At least ${record.minDetectionDays} day(s) in detection mode`,
-      passed: daysInDetection >= record.minDetectionDays,
-      detail: `${daysInDetection} of ${record.minDetectionDays} day(s) completed`,
+      label: `At least ${minDetectionDays} day(s) in detection mode`,
+      passed: daysInDetection >= minDetectionDays,
+      detail: `${daysInDetection} of ${minDetectionDays} day(s) completed`,
     },
     {
       id: 'fp_rate',
-      label: `False-positive rate at or below ${(record.maxFpRate * 100).toFixed(2)}%`,
-      passed: record.fpRate <= record.maxFpRate,
+      label: `False-positive rate at or below ${(maxFpRate * 100).toFixed(2)}%`,
+      passed: record.fpRate <= maxFpRate,
       detail: `Current false-positive rate is ${(record.fpRate * 100).toFixed(2)}%`,
     },
     {
@@ -424,12 +436,15 @@ export function addSiteExclusion(
   return { record: updated, patch }
 }
 
-/** Update checklist inputs (CRS gates, detection start, FP rate, exclusions reviewed) for a site. */
+/**
+ * Update checklist inputs (CRS gates, FP rate, stricter thresholds, exclusions reviewed) for a
+ * site. The detection clock is not among them: it starts when Guardian first tracks the site and
+ * restarts on rollback, so it cannot be set back to skip the waiting period.
+ */
 export function updateSiteGraduationChecks(
   site: string,
   updates: {
     crsGatesPassed?: boolean
-    detectionStartedAt?: string
     fpRate?: number
     maxFpRate?: number
     minDetectionDays?: number
@@ -440,12 +455,24 @@ export function updateSiteGraduationChecks(
   },
   actor: string,
 ): WafGraduationRecord {
+  if ('detectionStartedAt' in updates)
+    throw new HttpError(422, 'The detection clock cannot be set: it runs from when the site entered detection mode.')
+  const rate = (value: unknown, field: string) => {
+    if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1))
+      throw new HttpError(422, `${field} must be a number from 0 to 1.`)
+  }
+  rate(updates.fpRate, 'fpRate')
+  rate(updates.maxFpRate, 'maxFpRate')
+  if (updates.maxFpRate !== undefined && updates.maxFpRate > GRADUATION_MAX_FP_RATE)
+    throw new HttpError(422, `maxFpRate cannot be above ${GRADUATION_MAX_FP_RATE}: a site can be held to a stricter bar, not a looser one.`)
+  if (updates.minDetectionDays !== undefined && (!Number.isInteger(updates.minDetectionDays) || updates.minDetectionDays < GRADUATION_MIN_DETECTION_DAYS || updates.minDetectionDays > 365))
+    throw new HttpError(422, `minDetectionDays must be a whole number from ${GRADUATION_MIN_DETECTION_DAYS} to 365.`)
+
   const record = getOrCreateSiteGraduation(site)
   const now = new Date().toISOString()
   db.updateTable('waf_graduations')
     .set({
       crs_gates_passed: updates.crsGatesPassed ?? record.crsGatesPassed,
-      detection_started_at: updates.detectionStartedAt ?? record.detectionStartedAt,
       fp_rate: updates.fpRate ?? record.fpRate,
       max_fp_rate: updates.maxFpRate ?? record.maxFpRate,
       min_detection_days: updates.minDetectionDays ?? record.minDetectionDays,
@@ -478,6 +505,8 @@ export function graduateSiteToBlocking(site: string, actor: string, reason: stri
     throw new HttpError(422, 'A reason is required to graduate a site to blocking mode.')
 
   const record = getOrCreateSiteGraduation(site)
+  if (record.mode === 'blocking')
+    throw new HttpError(409, `Site "${site}" is already in blocking mode.`)
   const evaluation = evaluateGraduationChecklist(record, nowMs)
   if (!evaluation.eligible) {
     const failed = evaluation.items.filter(i => !i.passed).map(i => i.label).join('; ')
@@ -507,18 +536,27 @@ export function graduateSiteToBlocking(site: string, actor: string, reason: stri
   return getOrCreateSiteGraduation(site)
 }
 
-/** Roll a site back from blocking to detection mode with an audited reason. */
-export function rollbackSiteToDetection(site: string, actor: string, reason: string): WafGraduationRecord {
+/**
+ * Roll a site back from blocking to detection mode with an audited reason. The detection clock
+ * starts again: whatever made blocking go wrong has to be watched for a full period before the
+ * site can graduate a second time.
+ */
+export function rollbackSiteToDetection(site: string, actor: string, reason: string, nowMs = Date.now()): WafGraduationRecord {
   const trimmedReason = reason.trim()
   if (trimmedReason.length < 4)
     throw new HttpError(422, 'A reason is required to roll back a site to detection mode.')
 
   const record = getOrCreateSiteGraduation(site)
-  const now = new Date().toISOString()
+  if (record.mode !== 'blocking')
+    throw new HttpError(409, `Site "${site}" is not in blocking mode.`)
+  const now = new Date(nowMs).toISOString()
   db.updateTable('waf_graduations')
     .set({
       mode: 'detection',
       rollback_reason: trimmedReason,
+      detection_started_at: now,
+      graduated_by: null,
+      graduated_at: null,
       updated_at: now,
     })
     .where('id', '=', record.id)

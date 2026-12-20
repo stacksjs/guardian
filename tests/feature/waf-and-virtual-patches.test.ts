@@ -218,23 +218,36 @@ describe('WAF detection-to-enforcement workflow (P10.11)', () => {
     // Graduation is refused until ALL 4 checklist gates pass
     expect(() => graduateSiteToBlocking(site, 'ops@example.com', 'Trying early')).toThrow(/not eligible/)
 
-    const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000).toISOString()
     const ready = updateSiteGraduationChecks(site, {
       crsGatesPassed: true,
-      detectionStartedAt: tenDaysAgo,
       fpRate: 0.002,
       exclusionsReviewed: true,
     }, 'ops@example.com')
-    const check = evaluateGraduationChecklist(ready)
-    expect(check.eligible).toBe(true)
+    // Every gate but time passes; the operator can neither lower the bar nor set the clock back.
+    expect(evaluateGraduationChecklist(ready).eligible).toBe(false)
+    expect(() => updateSiteGraduationChecks(site, { minDetectionDays: 0 }, 'ops@example.com')).toThrow(/minDetectionDays/)
+    expect(() => updateSiteGraduationChecks(site, { maxFpRate: 1 }, 'ops@example.com')).toThrow(/stricter bar/)
+    expect(() => updateSiteGraduationChecks(site, { detectionStartedAt: '2020-01-01T00:00:00Z' } as never, 'ops@example.com')).toThrow(/detection clock/)
+    // A row saved with looser values before the floor existed is still held to it.
+    db.updateTable('waf_graduations').set({ min_detection_days: 0, max_fp_rate: 1 }).where('site', '=', site).execute()
+    expect(evaluateGraduationChecklist(getOrCreateSiteGraduation(site)).items.find(i => i.id === 'detection_days')!.passed).toBe(false)
+    expect(updateSiteGraduationChecks(site, { minDetectionDays: 14 }, 'ops@example.com').minDetectionDays).toBe(14)
+    updateSiteGraduationChecks(site, { minDetectionDays: 7, maxFpRate: 0.01 }, 'ops@example.com')
 
-    const blocking = graduateSiteToBlocking(site, 'ops@example.com', '10 clean days in detection')
+    const tenDaysOn = Date.now() + 10 * 86_400_000
+    expect(evaluateGraduationChecklist(getOrCreateSiteGraduation(site), tenDaysOn).eligible).toBe(true)
+    const blocking = graduateSiteToBlocking(site, 'ops@example.com', '10 clean days in detection', tenDaysOn)
     expect(blocking.mode).toBe('blocking')
     expect(blocking.graduatedBy).toBe('ops@example.com')
+    expect(() => graduateSiteToBlocking(site, 'ops@example.com', 'again', tenDaysOn)).toThrow(/already in blocking/)
 
-    const rolledBack = rollbackSiteToDetection(site, 'ops@example.com', 'Investigating checkout spike')
+    const rolledBack = rollbackSiteToDetection(site, 'ops@example.com', 'Investigating checkout spike', tenDaysOn)
     expect(rolledBack.mode).toBe('detection')
     expect(rolledBack.rollbackReason).toBe('Investigating checkout spike')
+    expect(rolledBack.graduatedAt).toBeNull()
+    // The waiting period starts over: blocking again needs another full week in detection.
+    expect(() => graduateSiteToBlocking(site, 'ops@example.com', 'Straight back', tenDaysOn + 86_400_000)).toThrow(/not eligible/)
+    expect(() => rollbackSiteToDetection(site, 'ops@example.com', 'Twice over')).toThrow(/not in blocking/)
 
     const audits = listAuditLogs({ targetType: 'waf_site', limit: 20 })
     expect(audits.some(a => a.action === 'waf.graduated_to_blocking')).toBe(true)
