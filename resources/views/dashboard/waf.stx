@@ -22,7 +22,7 @@ const sites = wafData.sites.map((site, siteIndex) => ({
 }))
 const wafTargets = wafData.sites.map(site => ({
   site: site.site,
-  rules: site.topRules.map(rule => ({ ruleId: rule.ruleId, samplePath: rule.samplePaths[0] ?? '' })),
+  rules: site.topRules.map(rule => ({ ruleId: rule.ruleId, pathPattern: rule.suggestedPathPattern ?? '' })),
 }))
 defineClientPayload({ wafTargets })
 </script>
@@ -44,7 +44,7 @@ function prefillWizard(siteIndex: number, ruleIndex: number): void {
     return
   wizardSite.set(target.site)
   wizardRuleId.set(String(rule.ruleId))
-  wizardPath.set(rule.samplePath)
+  wizardPath.set(rule.pathPattern)
   wizardReason.set('')
   activeTab.set('wizard')
 }

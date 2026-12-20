@@ -38,6 +38,11 @@ export function escapeSecLang(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ')
 }
 
+/** A regex that matches exactly `path`: every metacharacter escaped, both ends anchored. */
+export function exactPathPattern(path: string): string {
+  return `^${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`
+}
+
 /**
  * Validate a regex pattern for SecLang `@rx`, rejecting catastrophic backtracking and syntax
  * errors, matching ts-cloud `protection/waf.ts`.

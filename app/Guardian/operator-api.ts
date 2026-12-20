@@ -17,6 +17,7 @@ import {
   type ParanoiaLevel,
   addSiteExclusion,
   evaluateGraduationChecklist,
+  exactPathPattern,
   getOrCreateSiteGraduation,
   graduateSiteToBlocking,
   renderExclusionConfigPatch,
@@ -994,13 +995,20 @@ export function getWafOverview(filter: { site?: string } = {}) {
     const topRules = [...ruleCounts.values()]
       .sort((a, b) => b.count - a.count)
       .slice(0, 10)
-      .map(r => ({
-        ruleId: r.ruleId,
-        count: r.count,
-        avgScore: Math.round(r.avgScore * 10) / 10,
-        samplePaths: [...r.samplePaths].slice(0, 5),
-        messages: [...r.messages].slice(0, 3),
-      }))
+      .map((r) => {
+        const samplePaths = [...r.samplePaths].slice(0, 5)
+        return {
+          ruleId: r.ruleId,
+          count: r.count,
+          avgScore: Math.round(r.avgScore * 10) / 10,
+          samplePaths,
+          // An exclusion is a regex, so a sampled path is only a safe default
+          // once it is escaped and anchored: `.`, `?` or `+` in a real path
+          // would otherwise widen the exclusion beyond the path that fired.
+          suggestedPathPattern: samplePaths[0] ? exactPathPattern(samplePaths[0]) : undefined,
+          messages: [...r.messages].slice(0, 3),
+        }
+      })
 
     // False-positive candidates: rules firing repeatedly in detection mode on the same path with moderate score
     const fpCandidates = topRules
@@ -1008,7 +1016,7 @@ export function getWafOverview(filter: { site?: string } = {}) {
       .map(r => ({
         ruleId: r.ruleId,
         hits: r.count,
-        suggestedPathPattern: r.samplePaths[0] ? `^${r.samplePaths[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$` : undefined,
+        suggestedPathPattern: r.suggestedPathPattern,
         sampleMessage: r.messages[0] ?? `Rule ${r.ruleId} logged ${r.count} times`,
       }))
 
