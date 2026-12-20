@@ -169,7 +169,24 @@ page; the CSV is streamed.
 - **CycloneDX 1.5 VEX:** `GET /api/operator/cves?format=cyclonedx`, `guardian audit --format cyclonedx`
 - **STIX 2.1 Bundle:** `GET /api/operator/incidents?format=stix`
 - **Executive Posture Report:** `GET /api/operator/reports/posture` (JSON) or `?format=markdown` (SOC2/ISO-27001 evidence)
-- **Audit Log Archive & Integrity:** `GET /api/operator/audit-logs/archive` (NDJSON with `X-Guardian-Archive-SHA256` digest header) and `GET /api/operator/audit-logs/integrity` (SHA-256 chain digest across all immutable audit rows)
+- **Audit Log Archive & Integrity:** `GET /api/operator/audit-logs/archive` (NDJSON with `X-Guardian-Archive-SHA256` digest header) and `GET /api/operator/audit-logs/integrity` (the audit hash chain checked entry by entry)
+
+### The audit log's hash chain
+
+Each audit entry is written with its place in a hash chain and a SHA-256 hash over everything it
+holds (actor, action, target, reason, metadata, time and id) and the hash of the entry before it,
+in the framework's audit chain format. The chain's head, the newest place and hash, is kept beside
+it. `GET /api/operator/audit-logs/integrity` checks every entry against its stored hash and the
+chain against its head: `chain.status` is `ok`, or `broken` with `chain.break` naming the first
+entry that was edited or is missing, and `chain.outside` counting entries written outside the
+chain. Entries written before the chain existed join it, oldest first, with the next entry.
+
+The check finds an entry changed through the database, but someone who can rewrite the database
+can also rewrite every hash after the entry they change. To catch that, record
+`chainDigestSha256` (the head's hash) and `chain.head.seq` somewhere the database cannot reach,
+such as a ticket or a write-once store, on a schedule. A later check must show the entry at that
+place with that same hash (each archive line carries `chainSeq` and `chainHash`); if it does not,
+the log was rewritten.
 
 ## Operator Settings
 

@@ -335,7 +335,7 @@ export function buildGuardianOpenApiSpec() {
         get: op('Download NDJSON archival snapshot of immutable audit logs with SHA-256 digest header', 'Operator Control Plane', VIEWER_AUTH),
       },
       '/api/operator/audit-logs/integrity': {
-        get: op('Compute SHA-256 hash chain digest and monotonicity check over immutable audit logs', 'Operator Control Plane', VIEWER_AUTH),
+        get: op('Check every audit log entry against its stored hash chain and report the chain head', 'Operator Control Plane', VIEWER_AUTH),
       },
       '/api/operator/retention': {
         get: op('Inspect telemetry retention windows and Postgres monthly partition DDL', 'Operator Control Plane', VIEWER_AUTH),

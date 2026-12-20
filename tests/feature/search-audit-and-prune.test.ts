@@ -189,26 +189,16 @@ describe.skipIf(onPostgres)('fleet global search and audit-log cryptographic int
     // Enough entries to cross several pages.
     const t0 = Date.parse('2026-03-01T00:00:00Z')
     db.transaction(() => {
-      for (let i = 0; i < 2100; i++) {
-        db.insertInto('audit_logs').values({
-          actor: 'paging@example.test',
-          action: i % 2 ? 'paging.odd' : 'paging.even',
-          target_type: 'audit',
-          target_id: String(i),
-          uuid: crypto.randomUUID(),
-          created_at: new Date(t0 + i * 60_000).toISOString(),
-        }).execute()
-      }
+      for (let i = 0; i < 2100; i++)
+        recordAudit({ actor: 'paging@example.test', action: i % 2 ? 'paging.odd' : 'paging.even', targetType: 'audit', targetId: String(i) }, t0 + i * 60_000)
     })
 
-    // The chain, recomputed here from one read of the whole log.
     const all = db.selectFrom('audit_logs').selectAll().orderBy('id', 'asc').get() as Array<Record<string, unknown>>
-    let chain = '0'.repeat(64)
-    for (const r of all)
-      chain = crypto.createHash('sha256').update(JSON.stringify([chain, Number(r.id), String(r.actor ?? ''), String(r.action ?? 'unknown'), String(r.target_type ?? ''), String(r.target_id ?? ''), r.reason ? String(r.reason) : null, String(r.created_at ?? '')])).digest('hex')
-    const integrity = await (await http.get('/api/operator/audit-logs/integrity', { actingAs: viewer })).json() as { totalRecords: number, chainDigestSha256: string, lastRecordId: number, actionCounts: Record<string, number> }
+    const integrity = await (await http.get('/api/operator/audit-logs/integrity', { actingAs: viewer })).json() as { totalRecords: number, chainDigestSha256: string, lastRecordId: number, actionCounts: Record<string, number>, chain: { status: string, checked: number, head: { seq: number, hash: string } } }
     expect(integrity.totalRecords).toBe(all.length)
-    expect(integrity.chainDigestSha256).toBe(chain)
+    expect(integrity.chain.status).toBe('ok')
+    expect(integrity.chain.checked).toBe(all.length)
+    expect(integrity.chainDigestSha256).toBe(String(all[all.length - 1]!.chain_hash))
     expect(integrity.lastRecordId).toBe(Number(all[all.length - 1]!.id))
     expect(integrity.actionCounts['paging.odd']).toBe(1050)
 

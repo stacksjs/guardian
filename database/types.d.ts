@@ -109,6 +109,8 @@ declare module '@stacksjs/database' {
       target_id: string
       reason: string
       metadata: unknown
+      chain_seq: number | bigint
+      chain_hash: string
     }
     authors: {
       // columns

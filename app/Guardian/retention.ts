@@ -260,6 +260,9 @@ export function writeAuditLogsArchive(options: { before?: string } = {}): AuditA
           reason: r.reason ? String(r.reason) : null,
           metadata: r.metadata ?? null,
           createdAt: String(r.created_at ?? ''),
+          uuid: r.uuid ? String(r.uuid) : null,
+          chainSeq: r.chain_seq === null || r.chain_seq === undefined ? null : Number(r.chain_seq),
+          chainHash: r.chain_hash ? String(r.chain_hash) : null,
         })}\n`)
       }
       if (lines.length === 0)

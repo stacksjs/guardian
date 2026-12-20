@@ -1751,6 +1751,23 @@
             "isUnique": true,
             "isNullable": true,
             "hasDefault": false
+          },
+          {
+            "name": "chain_seq",
+            "type": "bigint",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false
+          },
+          {
+            "name": "chain_hash",
+            "type": "string",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false,
+            "maxLength": 64
           }
         ],
         "indexes": [
@@ -1774,6 +1791,13 @@
             "name": "audit_logs_uuid_unique",
             "columns": [
               "uuid"
+            ],
+            "type": "unique"
+          },
+          {
+            "name": "audit_logs_chain_seq_unique",
+            "columns": [
+              "chain_seq"
             ],
             "type": "unique"
           }
@@ -2532,7 +2556,7 @@
       }
     ]
   },
-  "hash": "0256b16596ff75b76a6f41d893df5d3e264d5581bdbc9cb93e597321d50ce022",
+  "hash": "2b422a9c5a9afe9cde4bcb9c2d666e7f6de5de9c079310f7e2f1bc8f0b67e502",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-20T14:15:14.849Z"
+  "updatedAt": "2026-12-20T15:12:19.567Z"
 }

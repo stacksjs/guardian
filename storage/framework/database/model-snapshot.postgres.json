@@ -1766,6 +1766,23 @@
             "isUnique": true,
             "isNullable": true,
             "hasDefault": false
+          },
+          {
+            "name": "chain_seq",
+            "type": "bigint",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false
+          },
+          {
+            "name": "chain_hash",
+            "type": "string",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false,
+            "maxLength": 64
           }
         ],
         "indexes": [
@@ -1789,6 +1806,13 @@
             "name": "audit_logs_uuid_unique",
             "columns": [
               "uuid"
+            ],
+            "type": "unique"
+          },
+          {
+            "name": "audit_logs_chain_seq_unique",
+            "columns": [
+              "chain_seq"
             ],
             "type": "unique"
           }
@@ -2554,7 +2578,7 @@
       }
     ]
   },
-  "hash": "81806f2144e3bf95d8e48bdd8fe766160e46fb235caf01c84208c9d7cbe182ff",
+  "hash": "93c8496bc65f4a91ac9a1dde107af87204788722e85434a5417f102e239da494",
   "dialect": "postgres",
-  "updatedAt": "2026-12-20T14:15:14.987Z"
+  "updatedAt": "2026-12-20T15:12:19.740Z"
 }
