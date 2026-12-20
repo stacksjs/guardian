@@ -33,7 +33,10 @@ export interface PublicAlertChannel {
   name: string
   kind: AlertChannelKind
   enabled: boolean
-  url?: string
+  /** Whether a destination URL is stored. The URL itself is never returned. */
+  urlConfigured: boolean
+  /** Host of the destination, enough to tell channels apart without exposing the path. */
+  urlHost?: string
   secretConfigured: boolean
   emailTo?: string
   createdAt: string
@@ -173,13 +176,32 @@ export function listRawAlertChannels(): AlertChannelRecord[] {
   return readJsonSetting<AlertChannelRecord[]>(CHANNELS_KEY, [])
 }
 
+/**
+ * The host of a stored destination URL, or undefined when it does not parse.
+ * Slack, Discord and most webhook receivers authenticate the sender by a
+ * secret in the URL path, so the path and query are never part of the
+ * public view: anyone who can read a full URL can post as Guardian.
+ */
+function destinationHost(url: string | undefined): string | undefined {
+  if (!url)
+    return undefined
+  try {
+    return new URL(url).host || undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
 export function toPublicChannel(ch: AlertChannelRecord): PublicAlertChannel {
+  const urlHost = destinationHost(ch.url)
   return {
     id: ch.id,
     name: ch.name,
     kind: ch.kind,
     enabled: ch.enabled,
-    ...(ch.url ? { url: ch.url } : {}),
+    urlConfigured: Boolean(ch.url && ch.url.trim().length > 0),
+    ...(urlHost ? { urlHost } : {}),
     secretConfigured: Boolean(ch.secret && ch.secret.trim().length > 0),
     ...(ch.emailTo ? { emailTo: ch.emailTo } : {}),
     createdAt: ch.createdAt,

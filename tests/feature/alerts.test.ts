@@ -163,9 +163,15 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
         },
       })
       expect(createRes.status).toBe(201)
-      const created = await createRes.json() as { channel: { id: string, secretConfigured: boolean, secret?: string } }
+      const created = await createRes.json() as { channel: { id: string, secretConfigured: boolean, secret?: string, url?: string, urlConfigured: boolean, urlHost?: string } }
       expect(created.channel.secretConfigured).toBe(true)
       expect(created.channel.secret).toBeUndefined()
+      // The destination URL is a credential for Slack-style receivers: only its host is shown.
+      expect(created.channel.url).toBeUndefined()
+      expect(created.channel.urlConfigured).toBe(true)
+      expect(created.channel.urlHost).toBe(`127.0.0.1:${receiver.port}`)
+      const listed = await http.get('/api/operator/alerts', { actingAs: operator })
+      expect(await listed.text()).not.toContain('/hook')
 
       // Send a test notification via API.
       const testRes = await http.post(`/api/operator/alerts/channels/${created.channel.id}/test`, { actingAs: operator })

@@ -295,6 +295,11 @@ async function saveSettings(): Promise<void> {
             <span class="font-medium">{{ ch.name }}</span>
             <span class="ml-2 gd-badge gd-badge-neutral">{{ ch.kind }}</span>
             <span class="ml-1 gd-badge {{ ch.enabled ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ ch.enabled ? 'Enabled' : 'Disabled' }}</span>
+            @if(ch.urlHost)
+              <span class="ml-2 font-mono gd-muted">{{ ch.urlHost }}</span>
+            @elseif(ch.emailTo)
+              <span class="ml-2 font-mono gd-muted">{{ ch.emailTo }}</span>
+            @endif
           </div>
           <div class="flex gap-2">
             <button type="button" class="gd-btn gd-btn-secondary" @click="testAlertChannel({{ ch.channelIndex }})" :disabled="channelBusy()">Send test</button>

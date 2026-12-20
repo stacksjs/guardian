@@ -321,7 +321,7 @@ export function buildGuardianOpenApiSpec() {
         }),
       },
       '/api/operator/alerts': {
-        get: op('List configured alert channels (secrets redacted), rules, and recent deliveries', 'Operator Control Plane', VIEWER_AUTH),
+        get: op('List configured alert channels (secrets and destination URLs redacted to their host), rules, and recent deliveries', 'Operator Control Plane', VIEWER_AUTH),
       },
       '/api/operator/alerts/channels': {
         post: op('Create or update an alert notification channel (SSRF-validated)', 'Operator Control Plane', OPERATOR_AUTH, {

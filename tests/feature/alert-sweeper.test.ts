@@ -4,7 +4,7 @@ import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { sweepSecurityAlerts } from '../../app/Guardian/alert-sweeper'
-import { upsertAlertChannel, upsertAlertRule } from '../../app/Guardian/alerts'
+import { updateAlertChannel, upsertAlertChannel, upsertAlertRule } from '../../app/Guardian/alerts'
 import { createEnrolmentToken, enrolHost, ingestFindings, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
 import SweepSecurityAlerts from '../../app/Jobs/SweepSecurityAlerts'
 import { freshDatabase } from '../support/database'
@@ -113,7 +113,7 @@ describe.skipIf(onPostgres)('scheduled stale-host and correlated incident alert 
     expect(second.deliveries.every(d => d.status === 'deduplicated')).toBe(true)
 
     // Disable channel before testing HTTP endpoint & Job so they don't make external network calls
-    upsertAlertChannel({ id: ch.id, name: ch.name, kind: 'webhook', url: ch.url, enabled: false }, 'sweep-op@example.test')
+    updateAlertChannel(ch.id, { enabled: false }, 'sweep-op@example.test')
 
     const jobResult = await SweepSecurityAlerts.handle!({} as any)
     expect(jobResult).toBeDefined()
