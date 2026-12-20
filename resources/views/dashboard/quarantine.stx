@@ -2,10 +2,12 @@
 @section('content')
 <script server>
 import { listQuarantineItems } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 
 const pageTitle = 'Quarantine'
 const navKey = 'quarantine'
-const items = listQuarantineItems()
+const { data, loadError } = loadPageData('quarantined files', () => listQuarantineItems())
+const items = data ?? []
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -73,7 +75,7 @@ async function confirmQuarantineAction(): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">Quarantine</h1>
@@ -162,4 +164,5 @@ async function confirmQuarantineAction(): Promise<void> {
     </div>
   @endif
 </section>
+@endif
 @endsection

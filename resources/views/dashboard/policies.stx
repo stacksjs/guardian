@@ -2,10 +2,12 @@
 @section('content')
 <script server>
 import { listPoliciesWithAssignments } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 
 const pageTitle = 'Policies'
 const navKey = 'policies'
-const policies = listPoliciesWithAssignments()
+const { data, loadError } = loadPageData('policies', () => listPoliciesWithAssignments())
+const policies = data ?? []
 
 // Policy names and assignment targets are operator text, so they never go into an event-handler
 // attribute, where the browser decodes them before the handler runs. Handlers take ids; the
@@ -139,7 +141,7 @@ async function deletePolicy(policyId: number): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="mb-6">
   <h1 class="font-semibold text-2xl tracking-tight">Policies</h1>
   <p class="mt-1 text-sm gd-muted">Configure scan surfaces, exclusions, fail-closed posture, and schedules, then assign policies to hosts or roles.</p>
@@ -267,4 +269,5 @@ async function deletePolicy(policyId: number): Promise<void> {
     </div>
   </div>
 </section>
+@endif
 @endsection

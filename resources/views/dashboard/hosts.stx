@@ -2,27 +2,33 @@
 @section('content')
 <script server>
 import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Hosts'
 const navKey = 'hosts'
-const hosts = listHosts()
-// `?host=<id>` opens that host, which is where risk deductions, incidents and search link to;
-// without one, the first host that has lost points, or the first host. Only the open host's
-// detail is built: a panel per host would read every host's findings, scans and commands on
-// every visit to show one of them.
-const requestedHostId = queryId(pageQuery().host)
-const openHostId = (hosts.find(h => h.id === requestedHostId) ?? hosts.find(h => h.score < 100) ?? hosts[0])?.id
-// On a page with a client script, stx renders a nested @foreach on the server only when its list
-// starts with a server variable or an enclosing loop variable; `detail?.x` or `Object.entries(...)`
-// is handed to the browser instead, where `detail` does not exist and the list comes out empty.
-// So each loop below walks a plain property of a panel built here, in a list of at most one.
-const hostPanels = openHostId === undefined
-  ? []
-  : [getHostDetail(openHostId)].map(detail => ({
-      ...detail,
-      categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
-    }))
+const { data: page, loadError } = loadPageData('hosts', () => {
+  const hosts = listHosts()
+  // `?host=<id>` opens that host, which is where risk deductions, incidents and search link to;
+  // without one, the first host that has lost points, or the first host. Only the open host's
+  // detail is built: a panel per host would read every host's findings, scans and commands on
+  // every visit to show one of them.
+  const requestedHostId = queryId(pageQuery().host)
+  const openHostId = (hosts.find(h => h.id === requestedHostId) ?? hosts.find(h => h.score < 100) ?? hosts[0])?.id
+  // On a page with a client script, stx renders a nested @foreach on the server only when its list
+  // starts with a server variable or an enclosing loop variable; `detail?.x` or `Object.entries(...)`
+  // is handed to the browser instead, where `detail` does not exist and the list comes out empty.
+  // So each loop below walks a plain property of a panel built here, in a list of at most one.
+  const hostPanels = openHostId === undefined
+    ? []
+    : [getHostDetail(openHostId)].map(detail => ({
+        ...detail,
+        categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
+      }))
+  return { hosts, hostPanels }
+})
+const hosts = page?.hosts ?? []
+const hostPanels = page?.hostPanels ?? []
 // Host names are chosen by the agent, so confirmations read them from the escaped payload.
 const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
 defineClientPayload({ hostNames })
@@ -144,7 +150,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">Hosts and findings</h1>
@@ -343,4 +349,5 @@ async function unsuppressFindingById(fid: number): Promise<void> {
     @endif
   </section>
 @endforeach
+@endif
 @endsection

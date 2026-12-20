@@ -3,24 +3,31 @@
 <script server>
 import { listAlertConfig } from '../../../app/Guardian/alerts'
 import { listAuditLogs } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 import { getSettingsSnapshot } from '../../../app/Guardian/settings'
 
 const pageTitle = 'Settings'
 const navKey = 'settings'
-const settings = getSettingsSnapshot()
-const alertConfig = listAlertConfig()
-const auditLogs = listAuditLogs({ limit: 40 })
+const { data: page, loadError } = loadPageData('settings', () => ({
+  settings: getSettingsSnapshot(),
+  alertConfig: listAlertConfig(),
+  auditLogs: listAuditLogs({ limit: 40 }),
+}))
+const settings = page?.settings
+const alertConfig = page?.alertConfig
+const auditLogs = page?.auditLogs ?? []
 
 // Channel ids are caller-chosen strings, so handlers receive a position and
 // read the id from the escaped client payload instead of an attribute.
-const channels = alertConfig.channels.map((ch, channelIndex) => ({ ...ch, channelIndex }))
-const channelIds = alertConfig.channels.map(ch => ch.id)
-// The form starts from what is saved, so saving it changes only what the operator changed.
+const channels = (alertConfig?.channels ?? []).map((ch, channelIndex) => ({ ...ch, channelIndex }))
+const channelIds = (alertConfig?.channels ?? []).map(ch => ch.id)
+// The form starts from what is saved, so saving it changes only what the operator changed. When
+// nothing could be read, the forms are not shown, and these only keep the page's script whole.
 const savedSettings = {
-  staleHostMinutes: settings.staleHostMinutes,
-  correlationWindowMinutes: settings.correlationWindowMinutes,
-  wafControllerUrl: settings.wafControllerUrl,
-  retention: settings.retention,
+  staleHostMinutes: settings?.staleHostMinutes ?? 0,
+  correlationWindowMinutes: settings?.correlationWindowMinutes ?? 0,
+  wafControllerUrl: settings?.wafControllerUrl ?? '',
+  retention: settings?.retention ?? { wafEventsDays: 0, scansDays: 0, detectionsDays: 0, hostCommandsDays: 0, batchSize: 0 },
 }
 defineClientPayload({ channelIds, savedSettings })
 </script>
@@ -211,7 +218,7 @@ async function saveSettings(): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="mb-6">
   <h1 class="font-semibold text-2xl tracking-tight">Settings and audit log</h1>
   <p class="mt-1 text-sm gd-muted">Configure stale host detection, correlation windows, and federated zig-waf controller credentials.</p>
@@ -396,4 +403,5 @@ async function saveSettings(): Promise<void> {
     </div>
   @endif
 </section>
+@endif
 @endsection

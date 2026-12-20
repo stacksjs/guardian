@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryFlag, queryText } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Vulnerabilities'
@@ -10,8 +11,9 @@ const navKey = 'vulnerabilities'
 const urlQuery = pageQuery()
 const cveFilter = { cveId: queryText(urlQuery.cve, 64), kevOnly: queryFlag(urlQuery.kev) }
 const filtered = Boolean(cveFilter.cveId || cveFilter.kevOnly)
-const cveData = listCveExposures(cveFilter)
-const hosts = listHosts()
+const { data: page, loadError } = loadPageData('CVE exposures', () => ({ cveData: listCveExposures(cveFilter), hosts: listHosts() }))
+const cveData = page?.cveData
+const hosts = page?.hosts ?? []
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -100,7 +102,7 @@ async function rollbackPatch(id: number): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">CVE exposure</h1>
@@ -214,4 +216,5 @@ async function rollbackPatch(id: number): Promise<void> {
     </div>
   @endif
 </section>
+@endif
 @endsection

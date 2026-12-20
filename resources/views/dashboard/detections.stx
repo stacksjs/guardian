@@ -2,11 +2,12 @@
 @section('content')
 <script server>
 import { getDetectionDetail, listDetections } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Detections'
 const navKey = 'detections'
-const initial = listDetections()
+const { data: initial, loadError } = loadPageData('detections', () => listDetections())
 
 // `?id=<detection>` opens that detection, as incidents and risk deductions link to it.
 const requestedDetectionId = queryId(pageQuery().id)
@@ -113,7 +114,7 @@ async function openDetail(id: number): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">Detections</h1>
@@ -292,4 +293,5 @@ async function openDetail(id: number): Promise<void> {
     <div><dt class="text-xs gd-muted">Related WAF events in window</dt><dd class="mt-1" x-text="(selectedDetail()?.relatedWaf || []).length"></dd></div>
   </dl>
 </section>
+@endif
 @endsection

@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { getWafOverview, listFederatedNodes } from '../../../app/Guardian/operator-api'
+import { loadPageDataAsync } from '../../../app/Guardian/page-load'
 import { pageQuery, queryText } from '../../../app/Guardian/page-query'
 import { renderWafConsoleSections } from '../../../app/Guardian/waf-console-adapter'
 
@@ -9,13 +10,17 @@ const pageTitle = 'Web firewall'
 const navKey = 'waf'
 // `?site=` narrows the page to one site, as incidents and risk deductions link to it.
 const siteFilter = queryText(pageQuery().site, 253)
-const wafData = getWafOverview({ site: siteFilter })
 // The federated fleet comes from the zig-waf controller, which can take seconds to answer or not
 // answer at all, so it is asked for only when the fleet tab is opened (`?tab=fleet`), never on
 // every visit to the page.
 const fleetOpened = pageQuery().tab === 'fleet'
-const fleet = fleetOpened ? await listFederatedNodes() : { configured: true, nodes: [] }
-const sharedConsole = await renderWafConsoleSections(wafData, fleet)
+const { data: page, loadError } = await loadPageDataAsync('web firewall data', async () => {
+  const wafData = getWafOverview({ site: siteFilter })
+  const fleet = fleetOpened ? await listFederatedNodes() : { configured: true, nodes: [] }
+  return { wafData, sharedConsole: await renderWafConsoleSections(wafData, fleet) }
+})
+const wafData = page?.wafData ?? { sites: [] as ReturnType<typeof getWafOverview>['sites'] }
+const sharedConsole = page?.sharedConsole
 const fleetHref = `/dashboard/waf?tab=fleet${siteFilter ? `&site=${encodeURIComponent(siteFilter)}` : ''}`
 
 // Site names and request paths come from traffic hitting the protected sites,
@@ -142,7 +147,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <style>{!! sharedConsole.tokensCss !!}</style>
 
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
@@ -298,4 +303,5 @@ async function rollbackSite(siteIndex: number): Promise<void> {
     </div>
   @endif
 </div>
+@endif
 @endsection

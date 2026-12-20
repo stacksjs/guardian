@@ -2,12 +2,14 @@
 @section('content')
 <script server>
 import { listSignatureFeeds } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 
 const pageTitle = 'Signature feeds'
 const navKey = 'feeds'
-const data = listSignatureFeeds()
-// The form starts from what is saved, so saving it never turns the feed off by accident.
-defineClientPayload({ savedMalwareBazaar: { enabled: data.malwareBazaar.enabled, termsAccepted: data.malwareBazaar.termsAccepted } })
+const { data, loadError } = loadPageData('signature feeds', () => listSignatureFeeds())
+// The form starts from what is saved, so saving it never turns the feed off by accident. It is not
+// shown at all when the feeds could not be loaded.
+defineClientPayload({ savedMalwareBazaar: { enabled: data?.malwareBazaar.enabled ?? false, termsAccepted: data?.malwareBazaar.termsAccepted ?? false } })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -44,7 +46,7 @@ async function saveMalwareBazaar(): Promise<void> {
   }
 }
 </script>
-
+@if(!loadError)
 <div class="mb-6">
   <h1 class="font-semibold text-2xl tracking-tight">Signature feeds</h1>
   <p class="mt-1 text-sm gd-muted">ClamAV CVDs are compiled locally on each host and never re-hosted. Guardian serves only its signed rule pack and CVE index.</p>
@@ -111,4 +113,5 @@ async function saveMalwareBazaar(): Promise<void> {
     <button type="button" class="gd-btn gd-btn-primary" @click="saveMalwareBazaar()" :disabled="saving()">Save MalwareBazaar setting</button>
   </div>
 </section>
+@endif
 @endsection

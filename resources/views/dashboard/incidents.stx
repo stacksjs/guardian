@@ -2,12 +2,14 @@
 @section('content')
 <script server>
 import { buildCorrelatedIncidents } from '../../../app/Guardian/operator-api'
+import { loadPageData } from '../../../app/Guardian/page-load'
 
 const pageTitle = 'Incidents'
 const navKey = 'incidents'
-const incidents = buildCorrelatedIncidents()
+const { data, loadError } = loadPageData('incidents', () => buildCorrelatedIncidents())
+const incidents = data ?? []
 </script>
-
+@if(!loadError)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">Correlated incidents</h1>
@@ -63,5 +65,6 @@ const incidents = buildCorrelatedIncidents()
       </section>
     @endforeach
   </div>
+@endif
 @endif
 @endsection

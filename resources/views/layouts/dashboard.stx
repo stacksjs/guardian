@@ -1,9 +1,12 @@
 <script server>
 interface InheritedContext {
   navKey?: string
+  loadError?: string
 }
 
 const activeNav = typeof navKey !== 'undefined' ? navKey : 'overview'
+// What a page could not load (see app/Guardian/page-load.ts); the page shows none of its content.
+const pageLoadError = typeof loadError !== 'undefined' ? loadError : ''
 const navItems = [
   { key: 'overview', label: 'Overview', href: '/dashboard', icon: 'i-hugeicons-dashboard-square-01' },
   { key: 'detections', label: 'Detections', href: '/dashboard/detections', icon: 'i-hugeicons-alert-02' },
@@ -153,6 +156,9 @@ function toggleTheme(): void {
             <span>Signed in with read-only access. Mutating actions are restricted to Guardian operators.</span>
             <span class="gd-badge gd-badge-neutral">Read-only</span>
           </div>
+          @if(pageLoadError)
+            <div role="alert" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger">{{ pageLoadError }}</div>
+          @endif
           @yield('content')
         </div>
       </main>
