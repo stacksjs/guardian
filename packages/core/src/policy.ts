@@ -200,30 +200,68 @@ export function diffPolicies(before: GuardianPolicy, after: GuardianPolicy): Pol
   return changes
 }
 
-function globMatch(pattern: string, target: string): boolean {
-  const normalizedTarget = target.replaceAll('\\', '/')
+type PathTest = (normalizedTarget: string) => boolean
+
+/** Compiled exclusion patterns, so a walk over many files builds each one once. */
+const compiledPatterns = new Map<string, PathTest>()
+
+function compilePattern(pattern: string): PathTest {
+  const cached = compiledPatterns.get(pattern)
+  if (cached)
+    return cached
   const normalizedPattern = pattern.replaceAll('\\', '/')
+  let test: PathTest
   if (!normalizedPattern.includes('*') && !normalizedPattern.includes('?')) {
-    return normalizedTarget === normalizedPattern
-      || normalizedTarget.startsWith(`${normalizedPattern}/`)
-      || normalizedTarget.includes(`/${normalizedPattern}/`)
-      || normalizedTarget.endsWith(`/${normalizedPattern}`)
+    test = target => target === normalizedPattern
+      || target.startsWith(`${normalizedPattern}/`)
+      || target.includes(`/${normalizedPattern}/`)
+      || target.endsWith(`/${normalizedPattern}`)
   }
-  const escaped = normalizedPattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*\//g, '\u0001')
-    .replace(/\*\*/g, '\u0002')
-    .replace(/\*/g, '[^/]*')
-    .replace(/\?/g, '[^/]')
-    .replace(/\u0001/g, '(?:.*/)?')
-    .replace(/\u0002/g, '.*')
-  return new RegExp(`^(?:.*/)?${escaped}$`).test(normalizedTarget)
+  else {
+    const escaped = normalizedPattern
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*\//g, '\u0001')
+      .replace(/\*\*/g, '\u0002')
+      .replace(/\*/g, '[^/]*')
+      .replace(/\?/g, '[^/]')
+      .replace(/\u0001/g, '(?:.*/)?')
+      .replace(/\u0002/g, '.*')
+    const regex = new RegExp(`^(?:.*/)?${escaped}$`)
+    test = target => regex.test(target)
+  }
+  compiledPatterns.set(pattern, test)
+  return test
+}
+
+export interface PathExclusions {
+  /** Whether the file or folder at `filePath` is excluded. */
+  excludes: (filePath: string) => boolean
+  /**
+   * Whether everything under the folder at `dirPath` is excluded, so a walk need not enter it:
+   * the folder itself matches, or its path with a trailing slash does. The latter holds only
+   * when the rest of a pattern is `*` or `**`, which match any entry inside, so a folder such
+   * as `node_modules` is skipped whole under a pattern like `node_modules/**` as well as under
+   * `node_modules` itself.
+   */
+  prunes: (dirPath: string) => boolean
+}
+
+/** The exclusions of a policy and of the command line, compiled once for a walk. */
+export function pathExclusions(policy?: GuardianPolicy | null, extraExclusions: readonly string[] = []): PathExclusions {
+  const tests = [...(policy?.exclusions ?? []), ...extraExclusions].map(compilePattern)
+  const matches = (target: string) => tests.some(test => test(target))
+  return {
+    excludes: filePath => matches(filePath.replaceAll('\\', '/')),
+    prunes: (dirPath) => {
+      const target = dirPath.replaceAll('\\', '/')
+      return matches(target) || matches(`${target}/`)
+    },
+  }
 }
 
 /** Check whether a file path matches any exclusion pattern in a policy or extra CLI exclusions. */
 export function shouldExcludePath(filePath: string, policy?: GuardianPolicy | null, extraExclusions: readonly string[] = []): boolean {
-  const patterns = [...(policy?.exclusions ?? []), ...extraExclusions]
-  return patterns.some(pattern => globMatch(pattern, filePath))
+  return pathExclusions(policy, extraExclusions).excludes(filePath)
 }
 
 /** Check whether a finding is actively suppressed (ignoring expired suppressions). */

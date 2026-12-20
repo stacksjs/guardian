@@ -190,6 +190,32 @@ export function openEngine() {
   })
 })
 
+describe('excluded folders', () => {
+  it('are not entered, and a pattern that excludes only some files in a folder still enters it', async () => {
+    const tree = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-prune-'))
+    const write = (rel: string) => {
+      fs.mkdirSync(path.dirname(path.join(tree, rel)), { recursive: true })
+      fs.writeFileSync(path.join(tree, rel), 'x')
+    }
+    for (const rel of ['app/main.ts', 'app/node_modules/pkg/index.js', 'cache/a.bin', 'build/app.js', 'build/app.css', 'build/sub/deep.js'])
+      write(rel)
+    // A folder the walk cannot read: entering it would count as unreadable.
+    for (const locked of ['app/node_modules', 'cache'])
+      fs.chmodSync(path.join(tree, locked), 0o000)
+    try {
+      const engine = new EngineClient({ policy: policy(false) })
+      const report = await engine.scanPaths([tree], { exclude: ['**/node_modules/**', 'cache/*', 'build/*.js'] })
+      expect(report.errors).toBe(0)
+      expect(report.files).toBe(3)
+    }
+    finally {
+      for (const locked of ['app/node_modules', 'cache'])
+        fs.chmodSync(path.join(tree, locked), 0o755)
+      fs.rmSync(tree, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('what a scan counts', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-scan-count-'))
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))

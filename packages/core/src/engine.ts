@@ -14,7 +14,7 @@ import * as fs from 'node:fs'
 import * as net from 'node:net'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import { type GuardianPolicy, shouldExcludePath } from './policy'
+import { type GuardianPolicy, pathExclusions } from './policy'
 import {
   type CveAuditReport,
   type DetectionReport,
@@ -617,8 +617,9 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
   catch {
     return { files: [], unreadable: 1 }
   }
+  const exclusions = pathExclusions(policy, extraExclusions)
   if (stat.isFile())
-    return { files: shouldExcludePath(resolved, policy, extraExclusions) ? [] : [resolved], unreadable: 0 }
+    return { files: exclusions.excludes(resolved) ? [] : [resolved], unreadable: 0 }
   if (!stat.isDirectory())
     return { files: [], unreadable: 1 }
 
@@ -637,14 +638,16 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
     }
     for (const entry of entries) {
       const full = path.join(dir, entry.name)
-      if (shouldExcludePath(full, policy, extraExclusions))
-        continue
       if (entry.isSymbolicLink())
         continue
-      if (entry.isDirectory())
-        stack.push(full)
-      else if (entry.isFile())
+      if (entry.isDirectory()) {
+        // An excluded folder is not entered, rather than walked to exclude each file in it.
+        if (!exclusions.prunes(full))
+          stack.push(full)
+      }
+      else if (entry.isFile() && !exclusions.excludes(full)) {
         results.push(full)
+      }
     }
   }
   results.sort()
