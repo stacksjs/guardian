@@ -53,10 +53,28 @@ jobs:
       - name: Copy and STX hygiene check
         run: bun run check:copy
 
+      # The OpenAPI document and the console components are copies from
+      # zig-waf, each recording the commit it came from. With zig-waf checked
+      # out (whole history, so any recorded commit is there), both checks read
+      # the upstream files at that commit and fail on any difference, instead
+      # of comparing the copies only with their own recorded digests.
+      - name: Checkout zig-waf
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: zig-utils/zig-waf
+          path: .engine/zig-waf
+          fetch-depth: 0
+
       - name: zig-waf OpenAPI contract check
+        env:
+          GUARDIAN_ZIG_WAF: ${{ github.workspace }}/.engine/zig-waf
+          GUARDIAN_REQUIRE_ZIG_WAF: '1'
         run: bun run check:waf-contract
 
       - name: zig-waf console component parity check
+        env:
+          GUARDIAN_ZIG_WAF: ${{ github.workspace }}/.engine/zig-waf
+          GUARDIAN_REQUIRE_ZIG_WAF: '1'
         run: bun run check:waf-console
 
   typecheck:
