@@ -4,7 +4,12 @@
  *
  * Usage:
  *   bun scripts/build-cli.ts [--target bun-darwin-arm64] [--all]
+ *
+ * Beside the binaries it writes SHA256SUMS for the ones this run built, in the format
+ * `shasum -a 256 -c SHA256SUMS` (or `sha256sum -c`) checks, so a downloaded binary can be checked
+ * against the sums published with it.
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
@@ -36,6 +41,7 @@ if (selected.length === 0) {
   process.exit(1)
 }
 
+const built: string[] = []
 for (const target of selected) {
   const outfile = path.join(outDir, target.slug)
   console.log(`Building ${target.slug} (${target.bunTarget})...`)
@@ -48,5 +54,30 @@ for (const target of selected) {
     process.exit(proc.exitCode ?? 1)
   }
   fs.chmodSync(outfile, 0o755)
+  built.push(outfile)
   console.log(`Built ${outfile}`)
 }
+
+/** One `sha256sum` line, hashed in chunks so a 60 MB binary is never held in memory twice. */
+function checksumLine(file: string): string {
+  const hash = createHash('sha256')
+  const fd = fs.openSync(file, 'r')
+  const chunk = Buffer.alloc(1 << 20)
+  try {
+    for (let read = fs.readSync(fd, chunk); read > 0; read = fs.readSync(fd, chunk))
+      hash.update(chunk.subarray(0, read))
+  }
+  finally {
+    fs.closeSync(fd)
+  }
+  return `${hash.digest('hex')}  ${path.basename(file)}`
+}
+
+const sums = path.join(outDir, 'SHA256SUMS')
+fs.writeFileSync(sums, `${built.map(checksumLine).join('\n')}\n`)
+const check = Bun.spawnSync(['shasum', '-a', '256', '-c', 'SHA256SUMS'], { cwd: outDir, stdout: 'pipe', stderr: 'pipe' })
+if (check.exitCode !== 0) {
+  console.error(`SHA256SUMS does not verify:\n${check.stdout.toString()}${check.stderr.toString()}`)
+  process.exit(1)
+}
+console.log(`Wrote ${sums}`)
