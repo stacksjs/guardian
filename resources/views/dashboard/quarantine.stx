@@ -160,11 +160,11 @@ async function confirmQuarantineAction(): Promise<void> {
   </div>
 </section>
 
-<div class="flex flex-wrap gap-2 mb-4" role="tablist" aria-label="Quarantine state filter">
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('all')">All ({{ items.length }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('held')">Held ({{ stateCounts.held }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('restored')">Restored ({{ stateCounts.restored }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('deleted')">Deleted ({{ stateCounts.deleted }})</button>
+<div class="flex flex-wrap gap-2 mb-4" role="group" aria-label="Show files by state">
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'all' ? 'true' : 'false'" @click="showState('all')">All ({{ items.length }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'held' ? 'true' : 'false'" @click="showState('held')">Held ({{ stateCounts.held }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'restored' ? 'true' : 'false'" @click="showState('restored')">Restored ({{ stateCounts.restored }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'deleted' ? 'true' : 'false'" @click="showState('deleted')">Deleted ({{ stateCounts.deleted }})</button>
 </div>
 
 <section class="overflow-hidden gd-panel">

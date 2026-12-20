@@ -105,6 +105,28 @@ function setGradReason(siteIndex: number, value: string): void {
 const message = state('')
 const errorMsg = state('')
 
+// Arrow keys, Home and End move between the section tabs, as in any tab list, and show the
+// section moved to. The fleet tab is a link until the fleet is loaded: it takes focus, and Enter
+// follows it.
+function moveBetweenTabs(event: KeyboardEvent): void {
+  const steps: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 }
+  if (!(event.key in steps) && event.key !== 'Home' && event.key !== 'End')
+    return
+  event.preventDefault()
+  const current = event.currentTarget as HTMLElement
+  const tabs = [...(current.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+  const at = tabs.indexOf(current)
+  const next = event.key === 'Home'
+    ? tabs[0]
+    : event.key === 'End' ? tabs[tabs.length - 1] : tabs[(at + steps[event.key]! + tabs.length) % tabs.length]
+  if (!next)
+    return
+  next.focus()
+  const section = next.dataset.tab as ReturnType<typeof activeTab> | undefined
+  if (section)
+    activeTab.set(section)
+}
+
 function prefillWizard(siteIndex: number, ruleIndex: number): void {
   const target = wafTargets[siteIndex]
   const rule = target?.rules[ruleIndex]
@@ -199,14 +221,14 @@ async function rollbackSite(siteIndex: number): Promise<void> {
     <p class="mt-1 text-sm gd-muted">Take each site from detection to blocking: review what its rules caught, exclude false positives, and graduate it.</p>
   </div>
   <div class="flex flex-wrap gap-2" role="tablist" aria-label="WAF sections">
-    <button type="button" class="gd-btn" :class="activeTab() === 'sites' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('sites')">Sites and graduation</button>
-    <button type="button" class="gd-btn" :class="activeTab() === 'events' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('events')">Recent events</button>
-    <button type="button" class="gd-btn" :class="activeTab() === 'rulesets' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('rulesets')">Generated config</button>
-    <button type="button" class="gd-btn" :class="activeTab() === 'wizard' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('wizard')">Exclusion wizard</button>
+    <button type="button" role="tab" id="waf-tab-sites" data-tab="sites" aria-controls="waf-panel-sites" class="gd-btn" :class="activeTab() === 'sites' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'sites' ? 'true' : 'false'" :tabindex="activeTab() === 'sites' ? '0' : '-1'" @click="activeTab.set('sites')" @keydown="moveBetweenTabs($event)">Sites and graduation</button>
+    <button type="button" role="tab" id="waf-tab-events" data-tab="events" aria-controls="waf-panel-events" class="gd-btn" :class="activeTab() === 'events' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'events' ? 'true' : 'false'" :tabindex="activeTab() === 'events' ? '0' : '-1'" @click="activeTab.set('events')" @keydown="moveBetweenTabs($event)">Recent events</button>
+    <button type="button" role="tab" id="waf-tab-rulesets" data-tab="rulesets" aria-controls="waf-panel-rulesets" class="gd-btn" :class="activeTab() === 'rulesets' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'rulesets' ? 'true' : 'false'" :tabindex="activeTab() === 'rulesets' ? '0' : '-1'" @click="activeTab.set('rulesets')" @keydown="moveBetweenTabs($event)">Generated config</button>
+    <button type="button" role="tab" id="waf-tab-wizard" data-tab="wizard" aria-controls="waf-panel-wizard" class="gd-btn" :class="activeTab() === 'wizard' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'wizard' ? 'true' : 'false'" :tabindex="activeTab() === 'wizard' ? '0' : '-1'" @click="activeTab.set('wizard')" @keydown="moveBetweenTabs($event)">Exclusion wizard</button>
     @if(fleetOpened)
-      <button type="button" class="gd-btn" :class="activeTab() === 'fleet' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="activeTab.set('fleet')">Federated fleet</button>
+      <button type="button" role="tab" id="waf-tab-fleet" data-tab="fleet" aria-controls="waf-panel-fleet" class="gd-btn" :class="activeTab() === 'fleet' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'fleet' ? 'true' : 'false'" :tabindex="activeTab() === 'fleet' ? '0' : '-1'" @click="activeTab.set('fleet')" @keydown="moveBetweenTabs($event)">Federated fleet</button>
     @else
-      <a href="{{ fleetHref }}" class="gd-btn gd-btn-secondary">Federated fleet</a>
+      <a href="{{ fleetHref }}" role="tab" id="waf-tab-fleet" aria-selected="false" tabindex="-1" class="gd-btn gd-btn-secondary" @keydown="moveBetweenTabs($event)">Federated fleet</a>
     @endif
   </div>
 </div>
@@ -214,7 +236,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
 <div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
-<div :if="activeTab() === 'sites'">
+<div id="waf-panel-sites" role="tabpanel" aria-labelledby="waf-tab-sites" tabindex="0" :if="activeTab() === 'sites'">
   @if(sites.length === 0 && siteFilter)
     <section class="p-8 text-center gd-panel">
       <h2 class="font-semibold text-base">No site named {{ siteFilter }}</h2>
@@ -289,7 +311,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   @endif
 </div>
 
-<div :if="activeTab() === 'events'">
+<div id="waf-panel-events" role="tabpanel" aria-labelledby="waf-tab-events" tabindex="0" :if="activeTab() === 'events'">
   <section class="gd-panel">
     <div class="p-5">
       <h2 class="font-semibold text-base">Recent events</h2>
@@ -330,7 +352,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   </section>
 </div>
 
-<div :if="activeTab() === 'rulesets'" class="space-y-4">
+<div id="waf-panel-rulesets" role="tabpanel" aria-labelledby="waf-tab-rulesets" tabindex="0" :if="activeTab() === 'rulesets'" class="space-y-4">
   <p class="text-xs gd-muted">What Guardian generates for each site from its mode, thresholds and recorded exclusions. It is applied through a reviewed config/security.ts change, never edited here: the exclusion wizard writes that change.</p>
   @if(siteConfigs.length === 0)
     <section class="p-5 gd-panel">
@@ -351,7 +373,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   @endforeach
 </div>
 
-<div :if="activeTab() === 'wizard'" class="space-y-4">
+<div id="waf-panel-wizard" role="tabpanel" aria-labelledby="waf-tab-wizard" tabindex="0" :if="activeTab() === 'wizard'" class="space-y-4">
   <section class="p-5 gd-panel" aria-labelledby="exclusion-impact-title">
     <h2 id="exclusion-impact-title" class="font-semibold text-base">What the exclusion would match</h2>
     <p class="mt-1 text-sm" role="status" x-text="impactText()"></p>
@@ -385,7 +407,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   </section>
 </div>
 
-<div :if="activeTab() === 'fleet'" class="space-y-4">
+<div id="waf-panel-fleet" role="tabpanel" aria-labelledby="waf-tab-fleet" tabindex="0" :if="activeTab() === 'fleet'" class="space-y-4">
   <div class="flex items-center justify-between">
     <p class="text-xs gd-muted">The WAF nodes the zig-waf controller knows, matched to Guardian hosts by node ID.</p>
     <a href="/dashboard/settings" class="text-xs gd-btn gd-btn-secondary">Configure controller</a>
