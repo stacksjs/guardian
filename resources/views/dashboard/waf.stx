@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { getWafOverview, listFederatedNodes } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageDataAsync } from '../../../app/Guardian/page-load'
 import { pageQuery, queryText } from '../../../app/Guardian/page-query'
 import { renderWafConsoleSections } from '../../../app/Guardian/waf-console-adapter'
@@ -40,7 +41,9 @@ const wafTargets = wafData.sites.map(site => ({
   site: site.site,
   rules: site.topRules.map(rule => ({ ruleId: rule.ruleId, pathPattern: rule.suggestedPathPattern ?? '' })),
 }))
-defineClientPayload({ wafTargets, fleetOpened })
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate, wafTargets, fleetOpened })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -203,9 +206,9 @@ async function rollbackSite(siteIndex: number): Promise<void> {
             <div class="flex gap-2 items-center">
               <span class="gd-badge {{ site.mode === 'blocking' ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ site.mode }}</span>
               @if(site.mode === 'detection')
-                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="graduateSite({{ site.siteIndex }})" :disabled="{{ !site.checklist.eligible }}">Graduate to blocking</button>
+                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="graduateSite({{ site.siteIndex }})" :disabled="!canMutate || {{ !site.checklist.eligible }}">Graduate to blocking</button>
               @else
-                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackSite({{ site.siteIndex }})">Roll back to detection</button>
+                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackSite({{ site.siteIndex }})" :disabled="!canMutate">Roll back to detection</button>
               @endif
             </div>
           </div>
@@ -236,7 +239,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
                   @foreach(site.topRules as rule)
                     <div class="flex items-center justify-between text-xs">
                       <span class="font-mono">Rule {{ rule.ruleId }} ({{ rule.count }} hits, avg {{ rule.avgScore }})</span>
-                      <button type="button" class="text-xs gd-link" @click="prefillWizard({{ site.siteIndex }}, {{ rule.ruleIndex }})">Exclude</button>
+                      <button type="button" class="text-xs gd-link" @click="prefillWizard({{ site.siteIndex }}, {{ rule.ruleIndex }})" :disabled="!canMutate">Exclude</button>
                     </div>
                   @endforeach
                 </div>
@@ -283,7 +286,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
       </div>
     </div>
     <div class="mt-4">
-      <button type="button" class="gd-btn gd-btn-primary" @click="submitExclusion()">Generate reviewed exclusion patch</button>
+      <button type="button" class="gd-btn gd-btn-primary" @click="submitExclusion()" :disabled="!canMutate">Generate reviewed exclusion patch</button>
     </div>
     <pre :if="generatedPatch()" class="overflow-x-auto mt-4 p-4 font-mono text-xs rounded-lg gd-surface" x-text="generatedPatch()"></pre>
   </section>

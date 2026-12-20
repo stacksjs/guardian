@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { listPoliciesWithAssignments } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
@@ -17,7 +18,9 @@ const policies = data ?? []
 // names travel in the client payload, which stx escapes for a script context.
 const policyNames = Object.fromEntries(policies.map(p => [p.id, p.name]))
 const assignmentTargets = Object.fromEntries(policies.flatMap(p => p.assignments.map(a => [a.id, `${a.targetType} ${a.targetValue}`])))
-defineClientPayload({ policyNames, assignmentTargets })
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate, policyNames, assignmentTargets })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -170,9 +173,9 @@ async function deletePolicy(policyId: number): Promise<void> {
               </div>
               <div class="flex gap-2 items-center">
                 <span class="gd-badge {{ pol.failClosed ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ pol.failClosed ? 'Fail-closed' : 'Fail-open' }}</span>
-                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set({{ pol.id }})">Assign</button>
+                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set({{ pol.id }})" :disabled="!canMutate">Assign</button>
                 @if(pol.assignments.length === 0)
-                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="deletePolicy({{ pol.id }})">Delete</button>
+                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="deletePolicy({{ pol.id }})" :disabled="!canMutate">Delete</button>
                 @endif
               </div>
             </div>
@@ -184,7 +187,7 @@ async function deletePolicy(policyId: number): Promise<void> {
                 @foreach(pol.assignments as a)
                   <span class="inline-flex gap-1 items-center gd-badge gd-badge-neutral">
                     {{ a.targetType }}: {{ a.targetValue }}
-                    <button type="button" class="gd-link" aria-label="Remove assignment {{ a.targetType }} {{ a.targetValue }}" @click="unassignPolicy({{ pol.id }}, {{ a.id }})">Remove</button>
+                    <button type="button" class="gd-link" aria-label="Remove assignment {{ a.targetType }} {{ a.targetValue }}" @click="unassignPolicy({{ pol.id }}, {{ a.id }})" :disabled="!canMutate">Remove</button>
                   </span>
                 @endforeach
               </div>
@@ -212,7 +215,7 @@ async function deletePolicy(policyId: number): Promise<void> {
         </div>
       </div>
       <div class="flex gap-2 mt-3">
-        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="assignPolicy()">Confirm assignment</button>
+        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="assignPolicy()" :disabled="!canMutate">Confirm assignment</button>
         <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set(null)">Cancel</button>
       </div>
     </div>
@@ -241,7 +244,7 @@ async function deletePolicy(policyId: number): Promise<void> {
         <input type="checkbox" :checked="failClosed()" @change="failClosed.set($event.target.checked)">
         <span>Fail closed when scanner is unavailable</span>
       </label>
-      <button type="button" class="w-full gd-btn gd-btn-primary" @click="createPolicy()">Create policy</button>
+      <button type="button" class="w-full gd-btn gd-btn-primary" @click="createPolicy()" :disabled="!canMutate">Create policy</button>
     </div>
   </section>
 </div>

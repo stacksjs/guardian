@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { listQuarantineItems } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
@@ -11,6 +12,9 @@ const pageTitle = 'Quarantine'
 const navKey = 'quarantine'
 const { data, loadError } = loadPageData('quarantined files', () => listQuarantineItems())
 const items = data ?? []
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -85,8 +89,8 @@ async function confirmQuarantineAction(): Promise<void> {
     <p class="mt-1 text-sm gd-muted">Held files stay on each host. Restore and delete commands are sent to the host and confirmed on the next report.</p>
   </div>
   <div class="flex gap-2 items-center">
-    <button type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore')" :disabled="selectedIds().length === 0">Restore selected</button>
-    <button type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete')" :disabled="selectedIds().length === 0">Delete selected permanently</button>
+    <button type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore')" :disabled="!canMutate || selectedIds().length === 0">Restore selected</button>
+    <button type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete')" :disabled="!canMutate || selectedIds().length === 0">Delete selected permanently</button>
   </div>
 </div>
 
@@ -106,7 +110,7 @@ async function confirmQuarantineAction(): Promise<void> {
       <input id="q-reason" type="text" class="gd-input" placeholder="Explain why this action is safe" :value="actionReason()" @input="actionReason.set($event.target.value)">
     </div>
     <div class="flex gap-2 items-center">
-      <button type="button" class="gd-btn" :class="pendingAction() === 'delete' ? 'gd-btn-danger' : 'gd-btn-primary'" @click="confirmQuarantineAction()" :disabled="submitting()">
+      <button type="button" class="gd-btn" :class="pendingAction() === 'delete' ? 'gd-btn-danger' : 'gd-btn-primary'" @click="confirmQuarantineAction()" :disabled="!canMutate || submitting()">
         <span x-text="submitting() ? 'Queueing...' : (pendingAction() === 'delete' ? 'Confirm permanent delete' : 'Confirm restore')"></span>
       </button>
       <button type="button" class="gd-btn gd-btn-secondary" @click="pendingAction.set(null)">Cancel</button>
@@ -156,8 +160,8 @@ async function confirmQuarantineAction(): Promise<void> {
               <td><span class="gd-badge {{ item.state === 'held' ? 'gd-badge-warn' : (item.state === 'restored' ? 'gd-badge-ok' : 'gd-badge-neutral') }}">{{ item.state }}</span></td>
               <td class="space-x-2 whitespace-nowrap">
                 @if(item.state === 'held')
-                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="beginAction('restore', {{ item.id }})">Restore</button>
-                  <button type="button" class="text-xs gd-btn gd-btn-danger" @click="beginAction('delete', {{ item.id }})">Delete</button>
+                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="beginAction('restore', {{ item.id }})" :disabled="!canMutate">Restore</button>
+                  <button type="button" class="text-xs gd-btn gd-btn-danger" @click="beginAction('delete', {{ item.id }})" :disabled="!canMutate">Delete</button>
                 @endif
               </td>
             </tr>

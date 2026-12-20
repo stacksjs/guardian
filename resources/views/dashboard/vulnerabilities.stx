@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryFlag, queryText } from '../../../app/Guardian/page-query'
 
@@ -17,6 +18,9 @@ const filtered = Boolean(cveFilter.cveId || cveFilter.kevOnly)
 const { data: page, loadError } = loadPageData('CVE exposures', () => ({ cveData: listCveExposures(cveFilter), hosts: listHosts() }))
 const cveData = page?.cveData
 const hosts = page?.hosts ?? []
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -119,7 +123,7 @@ async function rollbackPatch(id: number): Promise<void> {
         <option value="{{ host.id }}">{{ host.name }}</option>
       @endforeach
     </select>
-    <button type="button" class="gd-btn gd-btn-primary" @click="proposePatches()" :disabled="busy() || !selectedHostId()">Propose virtual patches</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="proposePatches()" :disabled="!canMutate || busy() || !selectedHostId()">Propose virtual patches</button>
   </div>
 </div>
 
@@ -200,10 +204,10 @@ async function rollbackPatch(id: number): Promise<void> {
             </div>
             <div class="flex gap-2 items-center">
               @if(vp.status === 'proposed' || vp.status === 'approved')
-                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="approvePatch({{ vp.id }})">Approve and roll out</button>
+                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="approvePatch({{ vp.id }})" :disabled="!canMutate">Approve and roll out</button>
               @endif
               @if(vp.status === 'rolled_out')
-                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackPatch({{ vp.id }})">Roll back</button>
+                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackPatch({{ vp.id }})" :disabled="!canMutate">Roll back</button>
               @endif
             </div>
           </div>

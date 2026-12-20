@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
@@ -34,7 +35,9 @@ const hosts = page?.hosts ?? []
 const hostPanels = page?.hostPanels ?? []
 // Host names are chosen by the agent, so confirmations read them from the escaped payload.
 const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
-defineClientPayload({ hostNames })
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate, hostNames })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -161,7 +164,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   </div>
   <div class="flex gap-2 items-center">
     <input type="text" class="max-w-44 gd-input" placeholder="Token label" :value="tokenLabel()" @input="tokenLabel.set($event.target.value)" aria-label="Enrolment token label">
-    <button type="button" class="gd-btn gd-btn-primary" @click="mintToken()">Mint enrolment token</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="mintToken()" :disabled="!canMutate">Mint enrolment token</button>
   </div>
 </div>
 
@@ -224,7 +227,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
               <td class="whitespace-nowrap">
                 <div class="flex gap-1.5 items-center">
                   <a href="/dashboard/hosts?host={{ host.id }}" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary">Inspect</a>
-                  <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})">Revoke</button>
+                  <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})" :disabled="!canMutate">Revoke</button>
                 </div>
               </td>
             </tr>
@@ -249,7 +252,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
     </div>
   </div>
   <div class="flex gap-2 mt-4">
-    <button type="button" class="gd-btn gd-btn-primary" @click="submitSuppression()">Save suppression</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="submitSuppression()" :disabled="!canMutate">Save suppression</button>
     <button type="button" class="gd-btn gd-btn-secondary" @click="suppressFindingId.set(null)">Cancel</button>
   </div>
 </section>
@@ -264,10 +267,10 @@ async function unsuppressFindingById(fid: number): Promise<void> {
       <div class="flex flex-wrap gap-2 items-center">
         <span class="gd-badge {{ detail.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail.risk.score }}/100</span>
         <input type="text" class="max-w-36 gd-input" placeholder="/var/www" :value="scanTargetPath()" @input="scanTargetPath.set($event.target.value)" aria-label="Remote scan path">
-        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="queueHostAction({{ detail.host.id }}, 'scan_now')">Scan now</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'feed_update')">Update feeds</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'policy_sync')">Sync policy</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail.host.id }})">Rotate key</button>
+        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="queueHostAction({{ detail.host.id }}, 'scan_now')" :disabled="!canMutate">Scan now</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'feed_update')" :disabled="!canMutate">Update feeds</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'policy_sync')" :disabled="!canMutate">Sync policy</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail.host.id }})" :disabled="!canMutate">Rotate key</button>
       </div>
     </div>
 
@@ -311,9 +314,9 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                     <p class="mt-1 gd-muted">{{ f.remediation }}</p>
                   @endif
                   @if(!f.suppressed && !f.resolvedAt)
-                    <button type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})">Suppress finding</button>
+                    <button type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})" :disabled="!canMutate">Suppress finding</button>
                   @elseif(f.suppressed)
-                    <button type="button" class="mt-1 text-xs gd-link" @click="unsuppressFindingById({{ f.id }})">Unsuppress</button>
+                    <button type="button" class="mt-1 text-xs gd-link" @click="unsuppressFindingById({{ f.id }})" :disabled="!canMutate">Unsuppress</button>
                   @endif
                 </div>
               @endforeach

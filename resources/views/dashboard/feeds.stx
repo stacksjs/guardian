@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { listSignatureFeeds } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
@@ -12,7 +13,9 @@ const navKey = 'feeds'
 const { data, loadError } = loadPageData('signature feeds', () => listSignatureFeeds())
 // The form starts from what is saved, so saving it never turns the feed off by accident. It is not
 // shown at all when the feeds could not be loaded.
-defineClientPayload({ savedMalwareBazaar: { enabled: data?.malwareBazaar.enabled ?? false, termsAccepted: data?.malwareBazaar.termsAccepted ?? false } })
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate, savedMalwareBazaar: { enabled: data?.malwareBazaar.enabled ?? false, termsAccepted: data?.malwareBazaar.termsAccepted ?? false } })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -113,7 +116,7 @@ async function saveMalwareBazaar(): Promise<void> {
       <input type="checkbox" class="mt-0.5" :checked="mbTerms()" @change="mbTerms.set($event.target.checked)">
       <span>I acknowledge MalwareBazaar non-commercial terms and supply my own API key.</span>
     </label>
-    <button type="button" class="gd-btn gd-btn-primary" @click="saveMalwareBazaar()" :disabled="saving()">Save MalwareBazaar setting</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="saveMalwareBazaar()" :disabled="!canMutate || saving()">Save MalwareBazaar setting</button>
   </div>
 </section>
 @endif

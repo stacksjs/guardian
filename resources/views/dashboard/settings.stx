@@ -3,6 +3,7 @@
 <script server>
 import { listAlertConfig } from '../../../app/Guardian/alerts'
 import { listAuditLogs } from '../../../app/Guardian/operator-api'
+import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { getSettingsSnapshot } from '../../../app/Guardian/settings'
 
@@ -32,7 +33,9 @@ const savedSettings = {
   wafControllerUrl: settings?.wafControllerUrl ?? '',
   retention: settings?.retention ?? { wafEventsDays: 0, scansDays: 0, detectionsDays: 0, hostCommandsDays: 0, batchSize: 0 },
 }
-defineClientPayload({ channelIds, savedSettings })
+// Which controls to offer: the API still decides, on every request.
+const { canMutate } = await pageAccess()
+defineClientPayload({ canMutate, channelIds, savedSettings })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -251,7 +254,7 @@ async function saveSettings(): Promise<void> {
     </div>
   </div>
   <div class="mt-4">
-    <button type="button" class="gd-btn gd-btn-primary" @click="saveSettings()" :disabled="saving()">Save settings</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="saveSettings()" :disabled="!canMutate || saving()">Save settings</button>
   </div>
 </section>
 
@@ -285,8 +288,8 @@ async function saveSettings(): Promise<void> {
     </div>
   </div>
   <div class="flex flex-wrap gap-2 mt-4">
-    <button type="button" class="gd-btn gd-btn-primary" @click="addAlertChannel()" :disabled="channelBusy()">Add channel</button>
-    <button type="button" class="gd-btn gd-btn-secondary" @click="runAlertSweep()" :disabled="channelBusy()">Sweep stale and incidents now</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="addAlertChannel()" :disabled="!canMutate || channelBusy()">Add channel</button>
+    <button type="button" class="gd-btn gd-btn-secondary" @click="runAlertSweep()" :disabled="!canMutate || channelBusy()">Sweep stale and incidents now</button>
   </div>
 
   @if(channels.length > 0)
@@ -304,8 +307,8 @@ async function saveSettings(): Promise<void> {
             @endif
           </div>
           <div class="flex gap-2">
-            <button type="button" class="gd-btn gd-btn-secondary" @click="testAlertChannel({{ ch.channelIndex }})" :disabled="channelBusy()">Send test</button>
-            <button type="button" class="gd-btn gd-btn-secondary" @click="toggleAlertChannel({{ ch.channelIndex }}, {{ ch.enabled ? 'false' : 'true' }})" :disabled="channelBusy()">{{ ch.enabled ? 'Disable' : 'Enable' }}</button>
+            <button type="button" class="gd-btn gd-btn-secondary" @click="testAlertChannel({{ ch.channelIndex }})" :disabled="!canMutate || channelBusy()">Send test</button>
+            <button type="button" class="gd-btn gd-btn-secondary" @click="toggleAlertChannel({{ ch.channelIndex }}, {{ ch.enabled ? 'false' : 'true' }})" :disabled="!canMutate || channelBusy()">{{ ch.enabled ? 'Disable' : 'Enable' }}</button>
           </div>
         </div>
       @endforeach
@@ -364,8 +367,8 @@ async function saveSettings(): Promise<void> {
     </div>
   </div>
   <div class="flex flex-wrap gap-2 mt-4">
-    <button type="button" class="gd-btn gd-btn-primary" @click="saveRetention()" :disabled="retentionBusy()">Save retention</button>
-    <button type="button" class="gd-btn gd-btn-secondary" @click="runPruneNow()" :disabled="retentionBusy()">Run prune now</button>
+    <button type="button" class="gd-btn gd-btn-primary" @click="saveRetention()" :disabled="!canMutate || retentionBusy()">Save retention</button>
+    <button type="button" class="gd-btn gd-btn-secondary" @click="runPruneNow()" :disabled="!canMutate || retentionBusy()">Run prune now</button>
   </div>
 </section>
 

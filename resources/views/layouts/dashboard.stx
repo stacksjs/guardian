@@ -1,4 +1,6 @@
 <script server>
+import { pageAccess } from '../../../app/Guardian/page-access'
+
 interface InheritedContext {
   navKey?: string
   loadError?: string
@@ -7,6 +9,11 @@ interface InheritedContext {
 const activeNav = typeof navKey !== 'undefined' ? navKey : 'overview'
 // What a page could not load (see app/Guardian/page-load.ts); the page shows none of its content.
 const pageLoadError = typeof loadError !== 'undefined' ? loadError : ''
+// The visitor's role, from the session the page middleware admitted. Pages disable the controls
+// that change something for a role that may not, and this says why.
+const access = await pageAccess()
+const readOnly = !access.canMutate
+const consoleRole = readOnly ? `Read-only (${access.role})` : 'Operator console'
 const navItems = [
   { key: 'overview', label: 'Overview', href: '/dashboard', icon: 'i-hugeicons-dashboard-square-01' },
   { key: 'detections', label: 'Detections', href: '/dashboard/detections', icon: 'i-hugeicons-alert-02' },
@@ -25,8 +32,6 @@ import { operatorApi } from '../../functions/operator-api'
 
 const mobileNavOpen = state(false)
 const colorMode = useColorMode()
-const consoleRole = state('Operator console')
-const isReadOnly = state(false)
 const quickQuery = state('')
 const quickResults = state<Record<string, any> | null>(null)
 const quickSearching = state(false)
@@ -48,24 +53,6 @@ async function runQuickSearch(): Promise<void> {
     quickSearching.set(false)
   }
 }
-
-onMount(() => {
-  void fetch('/api/operator/me', { headers: { Accept: 'application/json' } })
-    .then(res => (res.ok ? res.json() : null))
-    .then((data: { role?: string, canMutate?: boolean } | null) => {
-      if (!data)
-        return
-      if (data.canMutate === false) {
-        isReadOnly.set(true)
-        consoleRole.set(`Read-only (${data.role ?? 'viewer'})`)
-      }
-      else if (data.role === 'operator') {
-        isReadOnly.set(false)
-        consoleRole.set('Operator console')
-      }
-    })
-    .catch(() => {})
-})
 
 function toggleTheme(): void {
   colorMode.toggle()
@@ -145,17 +132,19 @@ function toggleTheme(): void {
           @endforeach
         </nav>
         <div class="flex items-center justify-between p-4 text-xs border-t gd-border gd-muted">
-          <span>{{ consoleRole() }}</span>
+          <span>{{ consoleRole }}</span>
           <a href="/" class="gd-link">Home</a>
         </div>
       </aside>
 
-      <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0" :class="isReadOnly() ? 'gd-readonly' : ''">
+      <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0">
         <div class="mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 max-w-7xl">
-          <div x-show="isReadOnly()" class="flex items-center justify-between mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
-            <span>Signed in with read-only access. Mutating actions are restricted to Guardian operators.</span>
-            <span class="gd-badge gd-badge-neutral">Read-only</span>
-          </div>
+          @if(readOnly)
+            <div class="flex items-center justify-between mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
+              <span>Signed in with read-only access. Controls that change something are turned off; only a Guardian operator can use them.</span>
+              <span class="gd-badge gd-badge-neutral">Read-only</span>
+            </div>
+          @endif
           @if(pageLoadError)
             <div role="alert" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger">{{ pageLoadError }}</div>
           @endif
@@ -245,7 +234,6 @@ function toggleTheme(): void {
   .gd-btn-danger { background: var(--danger); color: #ffffff; border: 1px solid var(--danger); }
   .gd-btn-danger:hover { opacity: 0.9; }
   .gd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .gd-readonly .gd-btn-primary, .gd-readonly .gd-btn-danger { opacity: 0.45; pointer-events: none; }
   .gd-input { width: 100%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--canvas); color: var(--text); font-size: 0.875rem; }
   .gd-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   .gd-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
@@ -254,6 +242,7 @@ function toggleTheme(): void {
   .gd-badge-ok, .gd-badge-healthy { background: var(--ok-soft); color: var(--ok); }
   .gd-badge-neutral { background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
   .gd-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  button.gd-link:disabled { opacity: 0.45; cursor: not-allowed; text-decoration: none; }
   .gd-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
   .gd-table th { text-align: left; padding: 10px 12px; font-weight: 600; font-size: 0.75rem; color: var(--muted); border-bottom: 1px solid var(--border); }
   .gd-table td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
