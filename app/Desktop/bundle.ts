@@ -178,8 +178,26 @@ export function systemExtensionLayout(appDir: string): SystemExtensionLayout {
   }
 }
 
+/**
+ * The build number Guardian's bundles carry as `CFBundleVersion`. macOS replaces an installed
+ * system extension only when its version changes, so every build needs a new one: `GUARDIAN_BUILD`
+ * when set (a release pipeline's run number), else the commit count, which grows with each commit.
+ * Rebuilding one commit twice needs `GUARDIAN_BUILD`. With neither, it is the version itself.
+ */
+export function bundleBuildNumber(override: string | undefined, commitCount: number | undefined, version: string): string {
+  const explicit = override?.trim()
+  if (explicit) {
+    if (!/^\d+(?:\.\d+){0,2}$/.test(explicit))
+      throw new Error(`GUARDIAN_BUILD must be up to three dot-separated numbers, not ${explicit}`)
+    return explicit
+  }
+  if (commitCount !== undefined && Number.isInteger(commitCount) && commitCount > 0)
+    return String(commitCount)
+  return version
+}
+
 /** Info.plist of the extension; the same keys as zig-anti-virus packaging/macos/endpoint-security. */
-export function systemExtensionInfoPlist(version: string): Record<string, string> {
+export function systemExtensionInfoPlist(version: string, build: string = version): Record<string, string> {
   return {
     CFBundleDevelopmentRegion: 'en',
     CFBundleExecutable: 'zav-es-helper',
@@ -188,7 +206,7 @@ export function systemExtensionInfoPlist(version: string): Record<string, string
     CFBundleName: 'Guardian Endpoint Security Extension',
     CFBundlePackageType: 'SYSX',
     CFBundleShortVersionString: version,
-    CFBundleVersion: version,
+    CFBundleVersion: build,
     LSMinimumSystemVersion: '13.0',
     NSEndpointSecurityMachServiceName: `${ES_EXTENSION_BUNDLE_ID}.xpc`,
     NSSystemExtensionUsageDescription: 'Guardian uses Endpoint Security to block malicious executables before they run.',

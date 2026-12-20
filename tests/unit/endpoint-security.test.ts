@@ -213,13 +213,19 @@ describe('extension activation (P11.09)', () => {
 
 describe('extension bundling and signing (P11.09)', () => {
   it('lays out the extension and seals the app after re-signing it', async () => {
-    const { codesignPlan, endpointSecurityEntitlements, plistXml, systemExtensionInfoPlist, systemExtensionLayout } = await import('../../app/Desktop/bundle')
+    const { bundleBuildNumber, codesignPlan, endpointSecurityEntitlements, plistXml, systemExtensionInfoPlist, systemExtensionLayout } = await import('../../app/Desktop/bundle')
     const layout = systemExtensionLayout('/build/Guardian.app')
     expect(layout.executable).toBe(`/build/Guardian.app/Contents/Library/SystemExtensions/${ES_EXTENSION_ID}.systemextension/Contents/MacOS/zav-es-helper`)
     expect(layout.activationLibrary).toBe('/build/Guardian.app/Contents/Frameworks/libguardian-sysext.dylib')
 
     const info = systemExtensionInfoPlist('1.2.3')
     expect(info).toMatchObject({ CFBundleIdentifier: ES_EXTENSION_ID, CFBundlePackageType: 'SYSX', CFBundleVersion: '1.2.3' })
+    // Each build carries a new CFBundleVersion so macOS replaces the installed extension.
+    expect(systemExtensionInfoPlist('1.2.3', '812')).toMatchObject({ CFBundleShortVersionString: '1.2.3', CFBundleVersion: '812' })
+    expect(bundleBuildNumber(undefined, 812, '1.2.3')).toBe('812')
+    expect(bundleBuildNumber(' 900 ', 812, '1.2.3')).toBe('900')
+    expect(bundleBuildNumber(undefined, undefined, '1.2.3')).toBe('1.2.3')
+    expect(() => bundleBuildNumber('nightly', 812, '1.2.3')).toThrow('GUARDIAN_BUILD')
     const ents = endpointSecurityEntitlements('TEAMID1234')
     expect(ents.extension['com.apple.application-identifier']).toBe(`TEAMID1234.${ES_EXTENSION_ID}`)
     expect(ents.installer['com.apple.developer.system-extension.install']).toBe(true)

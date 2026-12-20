@@ -19,7 +19,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
 import { GUARDIAN_VERSION } from '../packages/core/src/version'
-import { codesignPlan, endpointSecurityEntitlements, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
+import { bundleBuildNumber, codesignPlan, endpointSecurityEntitlements, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
 
 const root = path.resolve(import.meta.dir, '..')
 const appDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'Guardian.app')
@@ -45,6 +45,11 @@ if (compile.exitCode !== 0) {
 }
 fs.chmodSync(outBinary, 0o755)
 
+// The build number both Info.plists carry; see bundleBuildNumber for why each build needs a new one.
+const commitCount = Number(Bun.spawnSync(['git', 'rev-list', '--count', 'HEAD'], { cwd: root }).stdout.toString().trim()) || undefined
+const GUARDIAN_BUILD = bundleBuildNumber(process.env.GUARDIAN_BUILD, commitCount, GUARDIAN_VERSION)
+console.log(`Guardian ${GUARDIAN_VERSION} (build ${GUARDIAN_BUILD})`)
+
 // Generate Contents/Info.plist from app/Desktop/Info.plist.json and Guardian's version
 const plistBase = JSON.parse(fs.readFileSync(path.join(root, 'app', 'Desktop', 'Info.plist.json'), 'utf8')) as Record<string, unknown>
 const plistData = {
@@ -54,7 +59,7 @@ const plistData = {
   CFBundleExecutable: 'Guardian',
   CFBundlePackageType: 'APPL',
   CFBundleShortVersionString: GUARDIAN_VERSION,
-  CFBundleVersion: GUARDIAN_VERSION,
+  CFBundleVersion: GUARDIAN_BUILD,
   NSHighResolutionCapable: true,
   ...plistBase,
 }
@@ -103,7 +108,7 @@ if (esHelper) {
   fs.mkdirSync(path.dirname(esLayout.executable), { recursive: true })
   fs.copyFileSync(esHelper, esLayout.executable)
   fs.chmodSync(esLayout.executable, 0o755)
-  fs.writeFileSync(esLayout.infoPlist, plistXml(systemExtensionInfoPlist(GUARDIAN_VERSION)))
+  fs.writeFileSync(esLayout.infoPlist, plistXml(systemExtensionInfoPlist(GUARDIAN_VERSION, GUARDIAN_BUILD)))
   const esDatabase = process.env.GUARDIAN_ES_DATABASE?.trim()
   if (esDatabase) {
     fs.mkdirSync(path.dirname(esLayout.database), { recursive: true })
