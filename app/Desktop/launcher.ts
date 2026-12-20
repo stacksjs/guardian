@@ -16,6 +16,7 @@ import process from 'node:process'
 import { DesktopAgentService } from './agent-service'
 import { type DesktopPlatform, agentEngineEnv, bundleLayout, dataDir, runtimeSupports, windowArgs } from './bundle'
 import { createLoopbackGuard } from './loopback-guard'
+import { type Child, FORWARDED_SIGNALS, StartupError, readReadyLine, serveOnRememberedPort, stopChildren, stopChildrenOnSignal, whenOrphaned } from './supervisor'
 import { SYSEXT_COMMAND, runSysextCommand } from './system-extension'
 
 const APP_NAME = 'Guardian'
@@ -53,9 +54,10 @@ async function runBundledAgent(): Promise<void> {
   let boundPort = 0
   const guard = createLoopbackGuard({ port: () => boundPort })
 
-  const server = Bun.serve({
+  // The remembered port keeps the window's origin stable; another program may hold it by now.
+  const server = serveOnRememberedPort(listenPort => Bun.serve({
     hostname: '127.0.0.1',
-    port,
+    port: listenPort,
     async fetch(req) {
       const denied = guard.check(req)
       if (denied)
@@ -104,7 +106,7 @@ async function runBundledAgent(): Promise<void> {
         return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 422 })
       }
     },
-  })
+  }), port)
 
   boundPort = server.port ?? 0
   const handshake: AgentHandshake = {
@@ -113,13 +115,20 @@ async function runBundledAgent(): Promise<void> {
     trayUrl: guard.launchUrl(guard.mintLaunchToken(), '/app/tray'),
   }
   console.log(`${READY_PREFIX}${JSON.stringify(handshake)}`)
+  let stopping = false
   const shutdown = async () => {
+    if (stopping)
+      return
+    stopping = true
     server.stop(true)
     await agent.stop()
     process.exit(0)
   }
-  process.on('SIGTERM', () => { void shutdown() })
-  process.on('SIGINT', () => { void shutdown() })
+  for (const signal of FORWARDED_SIGNALS)
+    process.on(signal, () => { void shutdown() })
+  const launcherPid = Number(process.env.GUARDIAN_LAUNCHER_PID ?? 0)
+  if (Number.isInteger(launcherPid) && launcherPid > 0)
+    whenOrphaned(launcherPid, () => { void shutdown() })
 }
 
 if (import.meta.main) {
@@ -144,34 +153,28 @@ if (import.meta.main) {
     env: {
       ...agentEngineEnv(process.env, layout, platform),
       GUARDIAN_DATA_DIR: appDataDir,
+      GUARDIAN_LAUNCHER_PID: String(process.pid),
       GUARDIAN_AGENT_PORT: String(Number.isInteger(rememberedPort) && rememberedPort > 0 ? rememberedPort : 0),
     },
     stdout: 'pipe',
     stderr: 'inherit',
   })
 
-  let handshake: AgentHandshake | null = null
-  const deadline = Date.now() + STARTUP_TIMEOUT_MS
-  const reader = agentProc.stdout.getReader()
-  const decoder = new TextDecoder()
-  let buf = ''
-  while (!handshake && Date.now() < deadline) {
-    const chunk = await reader.read()
-    if (chunk.done)
-      break
-    buf += decoder.decode(chunk.value, { stream: true })
-    let newline = buf.indexOf('\n')
-    while (!handshake && newline >= 0) {
-      handshake = parseAgentHandshake(buf.slice(0, newline).trim())
-      buf = buf.slice(newline + 1)
-      newline = buf.indexOf('\n')
-    }
-  }
-  reader.releaseLock()
+  // From here on the agent and the window stop with the launcher, whatever stops it.
+  const children: Child[] = [agentProc]
+  stopChildrenOnSignal(() => children)
 
-  if (!handshake) {
-    agentProc.kill('SIGTERM')
-    console.error(`[${APP_NAME}] Agent server did not report a port within ${STARTUP_TIMEOUT_MS}ms.`)
+  let handshake: AgentHandshake
+  try {
+    handshake = await readReadyLine(agentProc.stdout, {
+      parse: parseAgentHandshake,
+      timeoutMs: STARTUP_TIMEOUT_MS,
+      drain: chunk => process.stdout.write(chunk),
+    })
+  }
+  catch (err) {
+    await stopChildren(children)
+    console.error(`[${APP_NAME}] ${err instanceof StartupError ? err.message : String(err)}`)
     process.exit(1)
   }
   fs.writeFileSync(portFile, `${handshake.port}\n`, { mode: 0o600 })
@@ -190,7 +193,15 @@ if (import.meta.main) {
     stdout: 'inherit',
     stderr: 'inherit',
   })
-  const exitCode = await craftProc.exited
-  agentProc.kill('SIGTERM')
-  process.exit(exitCode)
+  children.push(craftProc)
+  // Either one ending ends the app: a window without its agent shows nothing, and an agent
+  // without its window is a process nobody can reach.
+  const first = await Promise.race([
+    craftProc.exited.then(code => ({ who: 'window', code })),
+    agentProc.exited.then(code => ({ who: 'agent', code })),
+  ])
+  if (first.who === 'agent')
+    console.error(`[${APP_NAME}] The agent stopped (exit ${first.code}); closing the window.`)
+  await stopChildren(children)
+  process.exit(first.who === 'window' ? first.code : 1)
 }
