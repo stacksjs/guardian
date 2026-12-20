@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { upsertAlertChannel } from '../../app/Guardian/alerts'
 import { createEnrolmentToken, enrolHost, ingestWafEvents } from '../../app/Guardian/ingest'
+import { exactPathPattern } from '../../app/Guardian/waf-enforcement'
 import { freshDatabase } from '../support/database'
 import { eventBindings, renderView } from '../support/render'
 
@@ -38,19 +39,27 @@ describe.skipIf(onPostgres)('dashboard event handlers never carry attacker-contr
 
   it('keeps WAF site names and request paths out of handler attributes', async () => {
     const html = await renderView('dashboard/waf')
-    const handlers = eventBindings(html).join('\n')
-    expect(handlers).toContain('prefillWizard(0, 0)')
-    expect(handlers).toContain('graduateSite(0)')
+    const bindings = eventBindings(html)
+    const handlers = bindings.join('\n')
+    const siteCalls = bindings.filter(b => /^(?:prefillWizard|graduateSite|rollbackSite)\(/.test(b))
+    expect(siteCalls.some(b => b.startsWith('prefillWizard('))).toBe(true)
+    for (const call of siteCalls)
+      expect(call).toMatch(/^\w+\(\d+(?:, \d+)?\)$/)
     expect(handlers).not.toContain('alert(document.domain)')
     expect(handlers).not.toContain('shop')
-    // The values still reach the client, inside the escaped script payload.
-    expect(html).toContain(JSON.stringify(HOSTILE_PATH).replace(/</g, '\\u003c'))
+    // The wizard prefill still reaches the client, as an anchored pattern
+    // inside the escaped script payload.
+    expect(html).toContain(JSON.stringify(exactPathPattern(HOSTILE_PATH)))
   }, 60_000)
 
   it('keeps caller-chosen alert channel ids out of handler attributes', async () => {
     const html = await renderView('dashboard/settings')
-    const handlers = eventBindings(html).join('\n')
-    expect(handlers).toContain('testAlertChannel(0)')
+    const bindings = eventBindings(html)
+    const handlers = bindings.join('\n')
+    const channelCalls = bindings.filter(b => /^(?:testAlertChannel|toggleAlertChannel)\(/.test(b))
+    expect(channelCalls.length).toBeGreaterThan(0)
+    for (const call of channelCalls)
+      expect(call).toMatch(/^\w+\(\d+(?:, (?:true|false))?\)$/)
     expect(handlers).not.toContain('alert(1)')
     expect(html).toContain(JSON.stringify(HOSTILE_CHANNEL_ID))
   }, 60_000)
