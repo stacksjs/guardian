@@ -840,8 +840,8 @@ export class EngineClient {
     const resolved = path.resolve(filePath)
     if (this.transport === 'in-process' && this.ffiEngine?.scanPath)
       return withOutcome(await this.ffiEngine.scanPath(resolved))
-    const bytes = new Uint8Array(fs.readFileSync(resolved))
-    return this.scanBuffer(bytes)
+    // A Buffer is a Uint8Array: wrapping it in a new one would copy the whole file a second time.
+    return this.scanBuffer(fs.readFileSync(resolved))
   }
 
   /** Recursively scan one or more paths and return a ScanReport matching the P10.02 ingest schema. */
