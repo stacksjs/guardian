@@ -13,6 +13,10 @@ export default {
   url: env.APP_URL || 'guardian.localhost',
   charset: 'UTF-8',
 
+  // Guardian keeps no mailing list, so the framework's public signup and its double opt-in link
+  // are not mounted. The unsubscribe routes stay, as the framework requires.
+  newsletter: { signup: false },
+
   server: {
     // Explicit opt-in: a generated application must never reconcile the
     // framework repository's shared mail server or mailboxes.

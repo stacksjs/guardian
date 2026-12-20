@@ -138,3 +138,10 @@ describe('self-registration', () => {
     expect(res.status).toBe(404)
   })
 })
+
+describe('the framework\'s public contact form', () => {
+  it('is closed, so nobody can have the server mail the team inbox', async () => {
+    const res = await http.post('/api/contact', { body: { name: 'Walk In', email: 'operator-auth-contact@example.com', message: 'Please reset your fleet password at this link.' } })
+    expect(res.status).toBe(404)
+  })
+})

@@ -6,6 +6,7 @@
 // would make every compilation that touches a name resolve every module.
 export const actions = {
   'Actions/Auth/RegisterAction': '../../../app/Actions/Auth/RegisterAction.ts',
+  'Actions/ContactAction': '../../../app/Actions/ContactAction.ts',
   'Actions/AI/AskAction': '@stacksjs/defaults/app/Actions/AI/AskAction.ts',
   'Actions/AI/CompleteAction': '@stacksjs/defaults/app/Actions/AI/CompleteAction.ts',
   'Actions/AI/SummaryAction': '@stacksjs/defaults/app/Actions/AI/SummaryAction.ts',
@@ -278,7 +279,6 @@ export const actions = {
   'Actions/Commerce/WaitlistRestaurantUpdateAction': '@stacksjs/defaults/app/Actions/Commerce/WaitlistRestaurantUpdateAction.ts',
   'Actions/Commerce/commerce-action': '@stacksjs/defaults/app/Actions/Commerce/commerce-action.ts',
   'Actions/ConfirmSubscriptionAction': '@stacksjs/defaults/app/Actions/ConfirmSubscriptionAction.ts',
-  'Actions/ContactAction': '@stacksjs/defaults/app/Actions/ContactAction.ts',
   'Actions/Dashboard/Actions/GetActions': '@stacksjs/defaults/app/Actions/Dashboard/Actions/GetActions.ts',
   'Actions/Dashboard/Analytics/BlogAnalyticsAction': '@stacksjs/defaults/app/Actions/Dashboard/Analytics/BlogAnalyticsAction.ts',
   'Actions/Dashboard/Analytics/BrowserAnalyticsAction': '@stacksjs/defaults/app/Actions/Dashboard/Analytics/BrowserAnalyticsAction.ts',
