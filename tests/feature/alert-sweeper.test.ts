@@ -112,6 +112,19 @@ describe.skipIf(onPostgres)('scheduled stale-host and correlated incident alert 
     expect(sentEvents.length).toBe(countAfterFirst)
     expect(second.deliveries.every(d => d.status === 'deduplicated')).toBe(true)
 
+    // A condition that persists past the cooldown is still the same condition: no repeat.
+    await sweepSecurityAlerts({ nowMs: nowMs + 120 * 60_000, fetchImpl: stubFetch, baseDelayMs: 0 })
+    expect(sentEvents.length).toBe(countAfterFirst)
+
+    // The host checks in, then goes quiet again: a new stale episode alerts once more.
+    const laterIso = new Date(nowMs + 125 * 60_000).toISOString()
+    db.updateTable('hosts').set({ last_seen_at: laterIso }).where('id', '=', staleEnrolled.hostId).execute()
+    await sweepSecurityAlerts({ nowMs: nowMs + 126 * 60_000, fetchImpl: stubFetch, baseDelayMs: 0 })
+    expect(sentEvents.length).toBe(countAfterFirst)
+    await sweepSecurityAlerts({ nowMs: nowMs + 240 * 60_000, fetchImpl: stubFetch, baseDelayMs: 0 })
+    expect(sentEvents.filter(e => e === 'stale_host').length).toBe(2 * first.deliveries.filter(d => d.eventKind === 'stale_host').length)
+    expect(sentEvents.filter(e => e === 'incident').length).toBe(first.deliveries.filter(d => d.eventKind === 'incident').length)
+
     // Disable channel before testing HTTP endpoint & Job so they don't make external network calls
     updateAlertChannel(ch.id, { enabled: false }, 'sweep-op@example.test')
 

@@ -46,7 +46,7 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
   })
 
   it('groups a malicious upload, WAF hits, and persistence finding into one correlated incident with a blocklist proposal', () => {
-    const incidents = correlateEvents({
+    const inputs: Parameters<typeof correlateEvents>[0] = {
       hosts: [{ id: 1, name: 'edge-1' }],
       detections: [{
         id: 101,
@@ -96,10 +96,22 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
         lastSeenAt: '2026-12-06T11:05:00Z',
       }],
       windowMinutes: 30,
-    })
+    }
+    const incidents = correlateEvents(inputs)
 
     expect(incidents.length).toBe(1)
     const inc = incidents[0]!
+    // Named after its earliest event, and unchanged when later events join it or a separate
+    // incident appears ahead of it in the list.
+    expect(inc.id).toBe('inc-waf-201')
+    const later = correlateEvents({
+      ...inputs,
+      hosts: [...inputs.hosts, { id: 2, name: 'edge-2' }],
+      detections: [...inputs.detections, { ...inputs.detections[0]!, id: 102, path: '/var/www/uploads/shell2.php', sha256: 'b'.repeat(64), createdAt: '2026-12-06T11:10:00Z' }],
+      findings: [...inputs.findings, { ...inputs.findings[0]!, id: 401, hostId: 2, title: 'Rootkit module loaded', severity: 'critical', lastSeenAt: '2026-12-06T10:00:00Z' }],
+    })
+    expect(later.map(i => i.id).sort()).toEqual(['inc-find-401', 'inc-waf-201'])
+    expect(later.find(i => i.id === 'inc-waf-201')!.eventCount).toBe(5)
     expect(inc.engines.sort()).toEqual(['files', 'host', 'waf'])
     expect(inc.severity).toBe('critical')
     expect(inc.timeline.length).toBe(4)

@@ -35,6 +35,10 @@ export interface BlocklistProposal {
 }
 
 export interface CorrelatedIncident {
+  /**
+   * Named after the incident's earliest event, so it stays the same from one correlation run to
+   * the next while that event is in view. New events joining the incident do not change it.
+   */
   id: string
   title: string
   severity: Severity
@@ -241,7 +245,6 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
   }
 
   const incidents: CorrelatedIncident[] = []
-  let idx = 1
   for (const members of groups.values()) {
     const engineSet = new Set<EngineKind>(members.map(m => m.engine))
     const hostIdSet = new Set<number>(members.map(m => m.hostId))
@@ -286,7 +289,8 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
       : sortedTimeline[0]!.title
 
     incidents.push({
-      id: `inc-${idx++}`,
+      // Members keep the time order of `events`, so the first is the earliest.
+      id: `inc-${members[0]!.id}`,
       title,
       severity: worst,
       engines,
