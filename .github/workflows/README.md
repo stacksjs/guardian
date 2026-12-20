@@ -1,19 +1,27 @@
 # GitHub Actions
 
-This folder contains the following GitHub Actions:
+This folder contains the following GitHub Actions. Every action is pinned to a commit SHA.
 
-- [CI][CI] — all CI jobs for the project
+- [CI][CI]: all CI jobs for the project
   - lints the code
   - `typecheck`s the code
   - runs the test suite
   - runs on `ubuntu-latest`
-- [Release][Release] — on a `v*` tag, generates the changelog and creates the GitHub release
-- [Labeler][Labeler] — labels pull requests from `.github/labeler.yml`
-- [Deploy][Deploy] — deploys each green push to `main` with `buddy deploy`
-- [Preview][Preview] — deploys every pull request to `pr-<number>.<preview domain>` with `buddy deploy:preview`, comments the URL, and removes it when the pull request closes
+- [Release][Release]: on a `v*` tag, creates the GitHub release once the `release` environment approves it. Guardian publishes no npm packages.
+- [Labeler][Labeler]: labels pull requests from `.github/labeler.yml`
+- [Deploy][Deploy]: deploys each green push to `main` with `buddy deploy`. A manual run deploys `main` only.
+- [Preview][Preview]: deploys a pull request labelled `preview` to `pr-<number>.<preview domain>` with `buddy deploy:preview`, comments the URL, and removes it when the pull request closes or loses the label
+- [Buddy Bot][BuddyBot]: opens dependency update pull requests with the locked `@buddysh/buddy`
+- [Issue graph][IssueGraph]: keeps the `ready` and `blocked` labels in step with the issue graph
+- [Linux kernel qualification][LinuxKernel]: collects Linux evidence for the engine
+
+Required reviewers belong on the `production`, `preview` and `release` environments, in the repository's environment settings: each of those runs gets production credentials or publishes.
 
 [CI]: ./ci.yml
 [Release]: ./release.yml
 [Labeler]: ./labeler.yml
 [Deploy]: ./deploy.yml
 [Preview]: ./preview.yml
+[BuddyBot]: ./buddy-bot.yml
+[IssueGraph]: ./issue-graph.yml
+[LinuxKernel]: ./linux-kernel-qualification.yml

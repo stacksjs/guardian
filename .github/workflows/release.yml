@@ -1,5 +1,11 @@
 name: Release
 
+# Guardian publishes no npm packages (every package.json is private and
+# config/library.ts sets `releaseable: false`), so a release is the GitHub
+# release alone. It waits on the `release` environment: give that environment
+# required reviewers, because AGENTS.md requires the maintainer to approve
+# each release.
+
 on:
   push:
     tags:
@@ -57,65 +63,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: bun buddy release:accept --tag "$RELEASE_TAG" --directory storage/framework/runtime/accepted-library-release
-      - name: Retain accepted candidate and source receipt
-        if: steps.library.outputs.accepted == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: stacks-accepted-library
-          path: storage/framework/runtime/accepted-library-release/
-          if-no-files-found: error
-          retention-days: 30
-
-  publish:
-    name: Publish exact libraries
-    needs: accept
-    if: needs.accept.outputs.accepted == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-      - name: Setup Pantry
-        uses: pantry-pm/pantry/packages/action@cdb82193cb344c2b881a88ea79f88243f5522e0f # v0.11.75
-        with:
-          install: 'false'
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: stacks-accepted-library
-          path: storage/framework/runtime/library-release/
-      - name: Publish original archives and read back actual bytes
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          BUN_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_USERCONFIG: ${{ github.workspace }}/.npmrc
-        # Native publication reaccepts provider ownership and compares the local
-        # candidate to the original provider ZIP before invoking the publisher.
-        run: |
-          umask 077
-          printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > .npmrc
-          chmod 600 .npmrc
-          bun buddy release:publish
-      - name: Retain registry receipt
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: stacks-library-registry-receipt
-          path: |
-            storage/framework/runtime/library-release/registry-receipt.json
-            storage/framework/runtime/library-release/accepted-source.json
-            storage/framework/runtime/library-release/candidate.json
-          if-no-files-found: error
 
   release:
     name: GitHub release
-    needs: [accept, publish]
-    if: always() && needs.accept.result == 'success' && (needs.publish.result == 'success' || needs.accept.outputs.accepted != 'true')
+    needs: accept
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
@@ -128,20 +81,18 @@ jobs:
         with:
           install: 'false'
       - run: bun install --frozen-lockfile --ignore-scripts
-      - name: Fetch durable release receipts
-        if: needs.accept.outputs.accepted == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: stacks-library-registry-receipt
-          path: storage/framework/runtime/library-release-receipts/
+      # Nothing here publishes libraries. Should config/library.ts make one
+      # releaseable, stop rather than cut a release that silently left it out.
+      - name: Refuse unpublished libraries
+        env:
+          HAS_LIBRARIES: ${{ needs.accept.outputs.accepted }}
+        run: |
+          if [ "$HAS_LIBRARIES" = 'true' ]; then
+            echo '::error::config/library.ts has releaseable libraries, but this workflow publishes none. Add a publish job before releasing.'
+            exit 1
+          fi
       - name: Create standard GitHub release
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.accept.outputs.tag }}
-          HAS_LIBRARIES: ${{ needs.accept.outputs.accepted }}
-        run: |
-          if [ "$HAS_LIBRARIES" = 'true' ]; then
-            bun buddy release:github "$RELEASE_TAG" --assets storage/framework/runtime/library-release-receipts/candidate.json,storage/framework/runtime/library-release-receipts/accepted-source.json,storage/framework/runtime/library-release-receipts/registry-receipt.json
-          else
-            bun buddy release:github "$RELEASE_TAG"
-          fi
+        run: bun buddy release:github "$RELEASE_TAG"
