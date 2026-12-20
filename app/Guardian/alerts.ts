@@ -15,6 +15,7 @@ import { getSettingRaw, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
 import { createPinnedFetch, OutboundBlockedError } from './outbound'
 import { outboundPolicy, validateOutboundUrl } from './url-safety'
+import { jsonColumn } from './rows'
 
 export type AlertChannelKind = 'webhook' | 'slack' | 'email'
 export type AlertEventKind = 'detection' | 'kev_exposure' | 'incident' | 'stale_host' | 'test'
@@ -125,15 +126,7 @@ const FORBIDDEN_METADATA_KEYS = new Set([
 ])
 
 function readJsonSetting<T>(key: string, fallback: T): T {
-  const raw = getSettingRaw(key)
-  if (!raw)
-    return fallback
-  try {
-    return JSON.parse(raw) as T
-  }
-  catch {
-    return fallback
-  }
+  return jsonColumn(getSettingRaw(key), fallback)
 }
 
 function writeJsonSetting(key: string, value: unknown, actor: string): void {

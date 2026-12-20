@@ -25,6 +25,7 @@ import {
   sqlDateTime,
   sqliteWriteOptions,
 } from '@stacksjs/database'
+import { jsonObject } from './rows'
 
 export interface AuditEntryInput {
   actor: string
@@ -246,23 +247,9 @@ export function listAuditLogs(options: { action?: string, targetType?: string, l
     targetType: String(row.target_type),
     targetId: String(row.target_id),
     reason: row.reason ? String(row.reason) : null,
-    metadata: parseJsonObject(row.metadata),
+    metadata: jsonObject(row.metadata),
     createdAt: row.created_at ? String(row.created_at) : null,
   }))
-}
-
-function parseJsonObject(raw: unknown): Record<string, unknown> | null {
-  if (!raw)
-    return null
-  if (typeof raw === 'object')
-    return raw as Record<string, unknown>
-  try {
-    const parsed = JSON.parse(String(raw))
-    return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
-  }
-  catch {
-    return null
-  }
 }
 
 /** Every audit entry, oldest first, a page at a time, so reading the log holds one page. */

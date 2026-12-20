@@ -13,6 +13,7 @@ import {
 import { listAuditLogs } from './audit'
 import { getOverviewData, getWafOverview, listCveExposures, listHosts, listQuarantineItems, policyFromRequest } from './operator-api'
 import { isFindingOpen, parseUtcMs } from './risk-score'
+import { jsonColumn } from './rows'
 
 export interface CompliancePostureReport {
   generatedAt: string
@@ -350,27 +351,15 @@ function loadSavedPolicyById(policyId: number): GuardianPolicy {
   const row = db.selectFrom('policies').selectAll().where('id', '=', policyId).first() as Record<string, unknown> | undefined
   if (!row)
     throw new HttpError(404, 'Policy not found')
-  const parseField = <T>(raw: unknown, fallback: T): T => {
-    if (!raw)
-      return fallback
-    if (typeof raw === 'object')
-      return raw as T
-    try {
-      return JSON.parse(String(raw)) as T
-    }
-    catch {
-      return fallback
-    }
-  }
   try {
     return parsePolicy({
       name: String(row.name),
       description: row.description ? String(row.description) : undefined,
       failClosed: row.fail_closed === true || row.fail_closed === 1,
-      exclusions: parseField(row.exclusions, []),
-      limits: parseField(row.limits, {}),
-      surfaces: parseField(row.surfaces, {}),
-      suppressions: parseField(row.suppressions, []),
+      exclusions: jsonColumn(row.exclusions, []),
+      limits: jsonColumn(row.limits, {}),
+      surfaces: jsonColumn(row.surfaces, {}),
+      suppressions: jsonColumn(row.suppressions, []),
     })
   }
   catch (error) {

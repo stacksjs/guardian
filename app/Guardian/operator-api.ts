@@ -30,20 +30,8 @@ import {
   updateSiteGraduationChecks,
 } from './waf-enforcement'
 import { listFederatedNodes } from './waf-federation'
+import { jsonColumn, jsonObject } from './rows'
 import type { WafExclusionSample } from '../../resources/functions/waf-exclusion'
-
-function parseJsonSafe<T>(raw: unknown, fallback: T): T {
-  if (raw === null || raw === undefined || raw === '')
-    return fallback
-  if (typeof raw === 'object')
-    return raw as T
-  try {
-    return JSON.parse(String(raw)) as T
-  }
-  catch {
-    return fallback
-  }
-}
 
 /** Fleet-wide overview metrics for the dashboard home screen (P10.06). */
 export function getOverviewData(nowMs = Date.now()) {
@@ -463,14 +451,7 @@ function openQuarantineCommands(): Map<number, string> {
     .get() as Array<{ kind: string, payload: unknown }>
   const open = new Map<number, string>()
   for (const row of rows) {
-    let payload: { quarantineItemId?: unknown } | null = null
-    try {
-      payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload as typeof payload
-    }
-    catch {
-      continue
-    }
-    const itemId = Number(payload?.quarantineItemId)
+    const itemId = Number(jsonObject(row.payload)?.quarantineItemId)
     if (Number.isInteger(itemId) && itemId > 0)
       open.set(itemId, String(row.kind))
   }
@@ -628,7 +609,7 @@ export function listHosts(nowMs = Date.now()) {
       nowMs,
     })
 
-    const protection = parseJsonSafe<Record<string, unknown>>(h.protection, {})
+    const protection = jsonColumn<Record<string, unknown>>(h.protection, {})
     return {
       id,
       name: String(h.name),
@@ -678,7 +659,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       severity: String(f.severity),
       title: String(f.title),
       remediation: f.remediation ? String(f.remediation) : null,
-      details: parseJsonSafe(f.details, null),
+      details: jsonColumn(f.details, null),
       firstSeenAt: String(f.first_seen_at ?? ''),
       lastSeenAt: String(f.last_seen_at ?? ''),
       // Suppressed means in force now; an expired suppression leaves the finding open again.
@@ -728,7 +709,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       lastSeenAt: host.last_seen_at ? String(host.last_seen_at) : null,
       stale,
       staleMinutes: minutesAgo,
-      protection: parseJsonSafe<Record<string, unknown>>(host.protection, {}),
+      protection: jsonColumn<Record<string, unknown>>(host.protection, {}),
     },
     risk,
     findingsByCategory,
@@ -976,8 +957,8 @@ export function listHostCommands(hostId: number, limit = 30) {
     hostId: Number(r.host_id),
     kind: String(r.kind),
     status: String(r.status),
-    payload: parseJsonSafe<Record<string, unknown> | null>(r.payload, null),
-    result: parseJsonSafe<Record<string, unknown> | null>(r.result, null),
+    payload: jsonColumn<Record<string, unknown> | null>(r.payload, null),
+    result: jsonColumn<Record<string, unknown> | null>(r.result, null),
     issuedBy: r.issued_by ? String(r.issued_by) : null,
     reason: r.reason ? String(r.reason) : null,
     deliveredAt: r.delivered_at ? String(r.delivered_at) : null,
@@ -1135,7 +1116,7 @@ export function getWafOverview(filter: { site?: string } = {}) {
       const rid = ev.rule_id === null || ev.rule_id === undefined ? null : Number(ev.rule_id)
       if (rid !== null) {
         const cur = ruleCounts.get(rid)
-        const msgs = parseJsonSafe<string[]>(ev.messages, [])
+        const msgs = jsonColumn<string[]>(ev.messages, [])
         if (cur) {
           cur.avgScore = ((cur.avgScore * cur.count) + score) / (cur.count + 1)
           cur.count++
@@ -1218,7 +1199,7 @@ export function getWafOverview(filter: { site?: string } = {}) {
     clientIp: e.client_ip ? String(e.client_ip) : null,
     method: String(e.method),
     path: String(e.path),
-    messages: parseJsonSafe<string[]>(e.messages, []),
+    messages: jsonColumn<string[]>(e.messages, []),
   }))
 
   return { sites, recentEvents }
@@ -1246,7 +1227,7 @@ export function listSignatureFeeds(nowMs = Date.now()) {
       ageHours,
       sha256: f.sha256 ? String(f.sha256) : null,
       size: f.size === null || f.size === undefined ? null : Number(f.size),
-      coverage: parseJsonSafe<Record<string, unknown> | null>(f.coverage, null),
+      coverage: jsonColumn<Record<string, unknown> | null>(f.coverage, null),
     }
   })
 
@@ -1316,12 +1297,12 @@ export function listPoliciesWithAssignments() {
       id,
       name: String(p.name),
       description: p.description ? String(p.description) : null,
-      surfaces: parseJsonSafe<string[]>(p.surfaces, []),
-      exclusions: parseJsonSafe<string[]>(p.exclusions, []),
+      surfaces: jsonColumn<string[]>(p.surfaces, []),
+      exclusions: jsonColumn<string[]>(p.exclusions, []),
       failClosed: p.fail_closed === true || p.fail_closed === 1,
-      limits: parseJsonSafe<Record<string, unknown>>(p.limits, {}),
+      limits: jsonColumn<Record<string, unknown>>(p.limits, {}),
       schedule: p.schedule ? String(p.schedule) : null,
-      suppressions: parseJsonSafe<unknown[]>(p.suppressions, []),
+      suppressions: jsonColumn<unknown[]>(p.suppressions, []),
       assignments: assignments
         .filter(a => Number(a.policy_id) === id)
         .map(a => ({

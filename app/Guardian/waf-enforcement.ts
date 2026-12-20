@@ -10,6 +10,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { isWafSite } from './ingest'
 import { parseUtcMs } from './risk-score'
+import { jsonArray } from './rows'
 import type { WafRuleExclusion } from '../../resources/functions/waf-exclusion'
 import { isSafePattern } from '../../resources/functions/waf-exclusion'
 
@@ -242,17 +243,7 @@ export interface WafGraduationRecord {
 }
 
 function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
-  let exclusions: WafRuleExclusion[] = []
-  if (row.exclusions) {
-    try {
-      const parsed = typeof row.exclusions === 'string' ? JSON.parse(row.exclusions) : row.exclusions
-      if (Array.isArray(parsed))
-        exclusions = parsed as WafRuleExclusion[]
-    }
-    catch {
-      exclusions = []
-    }
-  }
+  const exclusions = jsonArray(row.exclusions) as WafRuleExclusion[]
   return {
     id: Number(row.id),
     site: String(row.site),

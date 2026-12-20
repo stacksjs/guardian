@@ -9,6 +9,7 @@
 import { type AlertDeliveryRecord, type DispatchOptions, dispatchAlertEvent } from './alerts'
 import { type CorrelatedIncident, buildCorrelatedIncidents } from './correlation'
 import { listHosts } from './operator-api'
+import { jsonObject } from './rows'
 import { getSettingRaw, setSetting } from './settings'
 import { severityRank } from './severity'
 
@@ -37,20 +38,12 @@ interface SweepState {
 }
 
 function readSweepState(): SweepState {
-  const raw = getSettingRaw(SWEEP_STATE_KEY)
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<SweepState>
-      return {
-        staleHosts: parsed.staleHosts && typeof parsed.staleHosts === 'object' ? parsed.staleHosts : {},
-        incidents: Array.isArray(parsed.incidents) ? parsed.incidents : [],
-      }
-    }
-    catch {
-      // A damaged record costs one repeat of each alert, never a missed one.
-    }
+  // A damaged record reads as an empty one: that costs one repeat of each alert, never a missed one.
+  const parsed = jsonObject(getSettingRaw(SWEEP_STATE_KEY)) as Partial<SweepState> | null
+  return {
+    staleHosts: parsed?.staleHosts && typeof parsed.staleHosts === 'object' ? parsed.staleHosts : {},
+    incidents: Array.isArray(parsed?.incidents) ? parsed.incidents : [],
   }
-  return { staleHosts: {}, incidents: [] }
 }
 
 function incidentSignature(inc: CorrelatedIncident): string {

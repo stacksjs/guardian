@@ -21,6 +21,7 @@ import { recordAudit } from './audit'
 import { isSuppressionActive, parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
+import { jsonArray, jsonObject } from './rows'
 
 export const ENROLMENT_PREFIX = 'gde_'
 export const CREDENTIAL_PREFIX = 'gdh_'
@@ -341,20 +342,6 @@ export interface HostCommandDto {
   createdAt: string | null
 }
 
-function parseJson(raw: unknown): Record<string, unknown> | null {
-  if (!raw)
-    return null
-  if (typeof raw === 'object')
-    return raw as Record<string, unknown>
-  try {
-    const parsed = JSON.parse(String(raw))
-    return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
-  }
-  catch {
-    return null
-  }
-}
-
 /** Return queued commands for a host without marking them delivered yet. */
 export function listPendingCommandsForHost(hostId: number): HostCommandDto[] {
   expireHostCommands(Date.now(), hostId)
@@ -367,7 +354,7 @@ export function listPendingCommandsForHost(hostId: number): HostCommandDto[] {
   return rows.map(r => ({
     id: Number(r.id),
     kind: String(r.kind) as HostCommandDto['kind'],
-    payload: parseJson(r.payload),
+    payload: jsonObject(r.payload),
     status: String(r.status) as HostCommandDto['status'],
     overrideSignature: r.override_signature === true || r.override_signature === 1,
     reason: r.reason ? String(r.reason) : null,
@@ -433,7 +420,7 @@ export function ackHostCommand(
       .execute()
 
     if (status === 'completed') {
-      const payload = parseJson(row.payload)
+      const payload = jsonObject(row.payload)
       const quarantineItemId = payload?.quarantineItemId ? Number(payload.quarantineItemId) : null
       if (quarantineItemId && row.kind === 'quarantine_restore') {
         db.updateTable('quarantine_items')
@@ -488,12 +475,12 @@ export function resolveHostPolicy(host: HostRow): {
         id: Number(row.id),
         name: String(row.name),
         description: row.description ? String(row.description) : null,
-        surfaces: parseJsonArray(row.surfaces),
-        exclusions: parseJsonArray(row.exclusions),
+        surfaces: jsonArray(row.surfaces),
+        exclusions: jsonArray(row.exclusions),
         failClosed: row.fail_closed === true || row.fail_closed === 1,
-        limits: parseJson(row.limits) ?? {},
+        limits: jsonObject(row.limits) ?? {},
         schedule: row.schedule ? String(row.schedule) : null,
-        suppressions: parseJsonArray(row.suppressions),
+        suppressions: jsonArray(row.suppressions),
       }
     }
   }
@@ -513,20 +500,6 @@ export function resolveHostPolicy(host: HostRow): {
     }))
 
   return { policy, suppressions }
-}
-
-function parseJsonArray(raw: unknown): unknown[] {
-  if (!raw)
-    return []
-  if (Array.isArray(raw))
-    return raw
-  try {
-    const parsed = JSON.parse(String(raw))
-    return Array.isArray(parsed) ? parsed : []
-  }
-  catch {
-    return []
-  }
 }
 
 /** Scans with their detections. Returns how many were stored and how many were replays. */
