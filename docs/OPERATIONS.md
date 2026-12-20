@@ -89,6 +89,14 @@ at enrolment, unless `--cve-index` and `--cve-key` name another. zav is `GUARDIA
 A check that does not run is an error (exit 4) and nothing is reported to the server: zav missing
 or failing, a timeout, output that is not a zav host report, or an audit with no CVE index.
 
+`guardian host --report` also sends which checks ran to the end. A stored finding whose check ran
+fully and no longer reports it is resolved, and a resolved finding reported again is open again.
+A check that failed part-way, ran with reduced coverage or did not run resolves nothing, and a
+finding that zav's own suppressions held back on the host stays as it is. A finding is open while
+it is unresolved and no suppression is in force; a suppression past its expiry no longer counts.
+The risk score, the overview, the host list, incidents and the compliance report all count open
+findings this way.
+
 ### Scanning engine and fail-closed policy
 
 The CLI, the daemon and the desktop agent scan in process with the zav engine and a compiled

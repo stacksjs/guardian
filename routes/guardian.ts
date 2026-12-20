@@ -101,8 +101,8 @@ route.post('/ingest/scans', async (request: any) => {
 }).parseBody(false).middleware('host').rateLimit(600, 'minute')
 
 route.post('/ingest/findings', async (request: any) => {
-  const body = await readJsonBody(request, BATCH) as { findings?: unknown }
-  return response.json(ingestFindings(request.guardianHost, body.findings))
+  const body = await readJsonBody(request, BATCH) as { findings?: unknown, completedChecks?: unknown, suppressedKeys?: unknown }
+  return response.json(ingestFindings(request.guardianHost, body.findings, { completedChecks: body.completedChecks, suppressedKeys: body.suppressedKeys }))
 }).parseBody(false).middleware('host').rateLimit(120, 'minute')
 
 route.post('/ingest/cve', async (request: any) => {

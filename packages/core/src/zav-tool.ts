@@ -134,6 +134,8 @@ interface ZavHostReport {
   findings: ZavFinding[]
   skipped: Array<{ check: string, reason: string }>
   checks: string[]
+  /** Findings zav's local suppressions held back, as the keys Guardian stores them under. */
+  suppressedKeys: string[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -218,6 +220,10 @@ export function readZavReport(run: ZavRunResult, what: string): ZavHostReport {
     findings: parsed.findings.map(readFinding),
     skipped,
     checks: Array.isArray(parsed.checks) ? parsed.checks.map(String) : [],
+    suppressedKeys: (Array.isArray(parsed.suppressed) ? parsed.suppressed : [])
+      .filter(isRecord)
+      .filter(s => typeof s.check === 'string' && typeof s.title === 'string')
+      .map(s => zavFindingKey({ check: String(s.check), title: String(s.title), subject: typeof s.subject === 'string' && s.subject.length > 0 ? s.subject : undefined })),
   }
 }
 
@@ -259,6 +265,12 @@ export function hostCheckReportFromZav(report: ZavHostReport, scannedAt = new Da
     scannedAt,
     skippedChecks: report.skipped,
     findings: report.findings.map(findingReport),
+    coverage: {
+      // A check that ran with reduced coverage (it failed, or could not see everything) proves
+      // nothing about the findings it did not report, so only checks with none count.
+      completedChecks: report.checks.filter(check => !report.skipped.some(s => s.check === check)),
+      suppressedKeys: report.suppressedKeys,
+    },
   }
 }
 

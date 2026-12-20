@@ -10,11 +10,11 @@ import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { GuardianApiClient } from './api-client'
-import type { CveExposureReport, FindingReport, ScanReport, WafEventReport } from './report'
+import type { CveExposureReport, FindingCoverage, FindingReport, ScanReport, WafEventReport } from './report'
 
 export type SpoolPayload =
   | { kind: 'scans', scans: ScanReport[] }
-  | { kind: 'findings', findings: FindingReport[] }
+  | { kind: 'findings', findings: FindingReport[], coverage?: FindingCoverage }
   | { kind: 'cve', inventoryRun: string, exposures: CveExposureReport[] }
   | { kind: 'waf', events: WafEventReport[] }
 
@@ -182,7 +182,7 @@ export class ReportSpool {
         if (entry.payload.kind === 'scans')
           await api.ingestScans(entry.payload.scans)
         else if (entry.payload.kind === 'findings')
-          await api.ingestFindings(entry.payload.findings)
+          await api.ingestFindings(entry.payload.findings, entry.payload.coverage)
         else if (entry.payload.kind === 'cve')
           await api.ingestCve(entry.payload.inventoryRun, entry.payload.exposures)
         else if (entry.payload.kind === 'waf')

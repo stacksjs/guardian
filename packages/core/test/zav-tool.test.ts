@@ -78,6 +78,23 @@ describe('reading zav reports', () => {
     ])
   })
 
+  it('names the checks that ran to the end and the findings held back on the host', async () => {
+    const engine = new EngineClient({
+      zavBinary: fakeZav('zav-coverage', JSON.stringify(hostReport({
+        checks: ['persistence.cron', 'process.tmp_exec', 'ssh.config'],
+        coverage: [{ check: 'process.tmp_exec', reason: 'check failed: AccessDenied' }],
+        suppressed: [
+          { check: 'ssh.config', severity: 'medium', title: 'Password login allowed', subject: '/etc/ssh/sshd_config', reason: 'accepted risk' },
+          { check: 'ssh.config', severity: 'low', title: 'Banner missing', reason: 'cosmetic' },
+        ],
+      })), 14),
+    })
+    const report = await engine.runHostChecks()
+    // A check that failed part-way proves nothing about what it did not report.
+    expect(report.coverage.completedChecks).toEqual(['persistence.cron', 'ssh.config'])
+    expect(report.coverage.suppressedKeys).toEqual(['ssh.config:/etc/ssh/sshd_config', 'ssh.config:Banner missing'])
+  })
+
   it('reports a host check that did not run as a failure, not a clean host', async () => {
     const engine = new EngineClient({ zavBinary: fakeZav('zav-broken', '', 2, 'zav: host scan failed: OutOfMemory') })
     await expect(engine.runHostChecks()).rejects.toThrow('zav host failed: zav: host scan failed: OutOfMemory')

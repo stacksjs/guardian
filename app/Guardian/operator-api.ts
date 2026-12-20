@@ -605,6 +605,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       suppressionReason: f.suppression_reason ? String(f.suppression_reason) : null,
       suppressionExpiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
       suppressedBy: f.suppressed_by ? String(f.suppressed_by) : null,
+      resolvedAt: f.resolved_at ? String(f.resolved_at) : null,
     })
   }
   // Only the categories this host has findings in, in zav's order.

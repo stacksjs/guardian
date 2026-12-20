@@ -7,6 +7,7 @@ import * as path from 'node:path'
 import type { GuardianPolicy } from './policy'
 import type {
   CveExposureReport,
+  FindingCoverage,
   FindingReport,
   HeartbeatReport,
   HostCommand,
@@ -151,8 +152,12 @@ export class GuardianApiClient {
     return this.request('POST', '/api/ingest/scans', { scans })
   }
 
-  ingestFindings(findings: FindingReport[]): Promise<{ created: number, updated: number }> {
-    return this.request('POST', '/api/ingest/findings', { findings })
+  /**
+   * Send a host-check run's findings. With the run's coverage, the server also resolves the
+   * findings that its completed checks no longer report.
+   */
+  ingestFindings(findings: FindingReport[], coverage?: FindingCoverage): Promise<{ created: number, updated: number, resolved: number }> {
+    return this.request('POST', '/api/ingest/findings', coverage ? { findings, ...coverage } : { findings })
   }
 
   ingestCve(inventoryRun: string, exposures: CveExposureReport[]): Promise<{ stored: number }> {

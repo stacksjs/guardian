@@ -440,11 +440,11 @@ export async function runHostCommand(
       fetchImpl: ctx.fetchImpl,
     })
     try {
-      await api.ingestFindings(report.findings)
+      await api.ingestFindings(report.findings, report.coverage)
     }
     catch {
       const spool = new ReportSpool(paths.spoolDir)
-      spool.enqueue({ kind: 'findings', findings: report.findings })
+      spool.enqueue({ kind: 'findings', findings: report.findings, coverage: report.coverage })
     }
   }
 

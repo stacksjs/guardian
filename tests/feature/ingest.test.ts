@@ -87,8 +87,8 @@ describe('ingest is idempotent', () => {
   it('updates a repeated finding instead of duplicating it', () => {
     const host = authenticateHost(enrol('finding-host').credential)!
     const finding = { findingKey: 'process.tmp_executable:/tmp/x', check: 'process.tmp_executable', category: 'malware', severity: 'high', title: 'Executable running from /tmp', seenAt: '2026-11-17T10:00:00Z' }
-    expect(ingestFindings(host, [finding])).toEqual({ created: 1, updated: 0 })
-    expect(ingestFindings(host, [{ ...finding, seenAt: '2026-11-17T11:00:00Z' }])).toEqual({ created: 0, updated: 1 })
+    expect(ingestFindings(host, [finding])).toEqual({ created: 1, updated: 0, resolved: 0 })
+    expect(ingestFindings(host, [{ ...finding, seenAt: '2026-11-17T11:00:00Z' }])).toEqual({ created: 0, updated: 1, resolved: 0 })
     const rows = Finding.where('host_id', host.id).get()
     expect(rows.length).toBe(1)
     expect(utc(rows[0]!.lastSeenAt)).toBe(Date.parse('2026-11-17T11:00:00Z'))
@@ -97,10 +97,37 @@ describe('ingest is idempotent', () => {
     expect(String(rows[0]!.lastSeenAt).length).toBe(String(rows[0]!.firstSeenAt).length)
   })
 
+  it('resolves a finding only when a check that ran to the end stops reporting it', () => {
+    const host = authenticateHost(enrol('resolving-host').credential)!
+    const cron = { findingKey: 'persistence.cron:/etc/cron.d/a', check: 'persistence.cron', category: 'persistence', severity: 'high', title: 'cron downloads a script' }
+    const cronHeld = { ...cron, findingKey: 'persistence.cron:/etc/cron.d/b' }
+    const ssh = { findingKey: 'ssh.password_auth:sshd', check: 'ssh.password_auth', category: 'hardening', severity: 'medium', title: 'SSH allows passwords' }
+    ingestFindings(host, [cron, cronHeld, ssh])
+    const state = () => Object.fromEntries(Finding.where('host_id', host.id).get().map(f => [f.findingKey, f.resolvedAt ? 'resolved' : 'open']))
+
+    // Without coverage the report cannot say which checks ran, so nothing resolves.
+    expect(ingestFindings(host, [])).toEqual({ created: 0, updated: 0, resolved: 0 })
+    expect(Object.values(state()).every(s => s === 'open')).toBe(true)
+
+    // The cron check ran fully and no longer reports either cron finding, but the host's own
+    // suppressions held one back; the SSH check did not run, so its finding stands.
+    expect(ingestFindings(host, [], { completedChecks: ['persistence.cron'], suppressedKeys: [cronHeld.findingKey] }))
+      .toEqual({ created: 0, updated: 0, resolved: 1 })
+    expect(state()).toEqual({ [cron.findingKey]: 'resolved', [cronHeld.findingKey]: 'open', [ssh.findingKey]: 'open' })
+
+    // Reported again, it is open again.
+    expect(ingestFindings(host, [cron], { completedChecks: ['persistence.cron'], suppressedKeys: [cronHeld.findingKey] }))
+      .toEqual({ created: 0, updated: 1, resolved: 0 })
+    expect(state()[cron.findingKey]).toBe('open')
+
+    expect(() => ingestFindings(host, [], { completedChecks: 'persistence.cron' })).toThrow('completedChecks must be an array')
+    expect(() => ingestFindings(host, [], { completedChecks: [7] })).toThrow('completedChecks[0] must be a string')
+  })
+
   it('stores every category and ecosystem zav reports', () => {
     const host = authenticateHost(enrol('zav-vocabulary-host').credential)!
     const findings = FINDING_CATEGORIES.map(category => ({ findingKey: `t.${category}:x`, check: `t.${category}`, category, severity: 'low', title: `A ${category} finding` }))
-    expect(ingestFindings(host, findings)).toEqual({ created: FINDING_CATEGORIES.length, updated: 0 })
+    expect(ingestFindings(host, findings)).toEqual({ created: FINDING_CATEGORIES.length, updated: 0, resolved: 0 })
     const exposures = PACKAGE_ECOSYSTEMS.map(ecosystem => ({ package: `p-${ecosystem}`, ecosystem, installedVersion: '1.0', cveId: 'CVE-2026-0100', severity: 'medium', kev: false }))
     expect(ingestCveExposure(host, { inventoryRun: 'vocab', exposures })).toEqual({ stored: PACKAGE_ECOSYSTEMS.length, duplicates: 0 })
   })

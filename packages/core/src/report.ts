@@ -101,6 +101,17 @@ export interface FindingReport {
   seenAt?: string | null
 }
 
+/**
+ * What a host-check run covered, sent with its findings so the server can resolve the findings a
+ * check no longer reports, and only those.
+ */
+export interface FindingCoverage {
+  /** Checks that ran to the end with full coverage: a finding of theirs not reported is gone. */
+  completedChecks: string[]
+  /** Keys of findings the host still has but zav's local suppressions kept out of the report. */
+  suppressedKeys: string[]
+}
+
 export interface HostCheckReport {
   platform: HostPlatform
   score: number
@@ -108,6 +119,7 @@ export interface HostCheckReport {
   scannedAt: string
   skippedChecks: Array<{ check: string, reason: string }>
   findings: FindingReport[]
+  coverage: FindingCoverage
 }
 
 export interface CveExposureReport {

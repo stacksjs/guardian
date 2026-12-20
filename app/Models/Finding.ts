@@ -29,6 +29,8 @@ export default defineModel({
     suppressionReason: { required: false, fillable: true, validation: { rule: schema.string().max(1000) }, factory: () => null },
     suppressionExpiresAt: { required: false, fillable: true, validation: { rule: schema.timestamp() }, factory: () => null },
     suppressedBy: { required: false, fillable: true, validation: { rule: schema.string().max(255) }, factory: () => null },
+    /** When a run of this finding's check no longer found it; null while it is still present. */
+    resolvedAt: { required: false, fillable: true, validation: { rule: schema.timestamp() }, factory: () => null },
   },
   dashboard: { columns: ['host', 'check', 'severity', 'title', 'lastSeenAt'] },
 } as const)

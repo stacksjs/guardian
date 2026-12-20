@@ -22,10 +22,11 @@ describe('which findings are open', () => {
     const host = authenticateHost(enrolled.credential)!
     const nowMs = Date.now()
     const critical = (key: string) => ({ findingKey: key, check: `check.${key}`, category: 'malware', severity: 'critical', title: `finding ${key}` })
-    ingestFindings(host, [critical('open'), critical('suppressed'), critical('lapsed')])
+    ingestFindings(host, [critical('open'), critical('resolved'), critical('suppressed'), critical('lapsed')])
 
-    // One is suppressed for another day, and one's suppression ran out an hour ago (stored as
-    // the zone-less UTC text the database keeps).
+    // One stopped being reported, one is suppressed for another day, and one's suppression ran
+    // out an hour ago (stored as the zone-less UTC text the database keeps).
+    ingestFindings(host, [critical('open'), critical('suppressed'), critical('lapsed')], { completedChecks: ['check.resolved'] })
     const suppress = (key: string, expiresMs: number) => db.updateTable('findings')
       .set({ suppressed: true, suppression_reason: 'accepted', suppression_expires_at: storedUtc(expiresMs) })
       .where('host_id', '=', enrolled.hostId)
@@ -41,8 +42,13 @@ describe('which findings are open', () => {
     expect(generateCompliancePostureReport(nowMs).findings.openCritical).toBe(open.length)
 
     const detail = getHostDetail(enrolled.hostId, nowMs)!
-    const shown = Object.fromEntries(Object.values(detail.findingsByCategory).flat().map(f => [f.findingKey, f.suppressed]))
-    expect(shown).toEqual({ open: false, suppressed: true, lapsed: false })
+    const shown = Object.fromEntries(Object.values(detail.findingsByCategory).flat().map(f => [f.findingKey, { suppressed: f.suppressed, resolved: f.resolvedAt !== null }]))
+    expect(shown).toEqual({
+      open: { suppressed: false, resolved: false },
+      resolved: { suppressed: false, resolved: true },
+      suppressed: { suppressed: true, resolved: false },
+      lapsed: { suppressed: false, resolved: false },
+    })
 
     const correlated = buildCorrelatedIncidents().flatMap(i => i.timeline).filter(e => e.engine === 'host').map(e => e.title)
     expect(correlated.sort()).toEqual(['Host finding (malware): finding lapsed', 'Host finding (malware): finding open'])

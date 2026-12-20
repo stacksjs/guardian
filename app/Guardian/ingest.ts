@@ -549,10 +549,33 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
 }
 
 /** Upsert host findings by their stable key. */
-export function ingestFindings(host: HostRow, findings: unknown): { created: number, updated: number } {
+/** Checks and keys in a findings report's coverage: as many as a report can name, no more. */
+const MAX_COVERAGE_ENTRIES = 2000
+
+function names(value: unknown, field: string, max: number): string[] {
+  if (value === undefined || value === null)
+    return []
+  if (!Array.isArray(value))
+    fail(422, `${field} must be an array`)
+  if (value.length > MAX_COVERAGE_ENTRIES)
+    fail(413, `${field} has more than ${MAX_COVERAGE_ENTRIES} entries`)
+  return value.map((v, i) => text(v, `${field}[${i}]`, max)!)
+}
+
+/**
+ * Store a host-check run's findings. With the run's coverage, a stored finding whose check ran to
+ * completion and did not report it (and that the host's own suppressions did not hold back) is
+ * resolved; a resolved finding that is reported again is open again. Without coverage nothing is
+ * resolved, since the report cannot say which checks ran.
+ */
+export function ingestFindings(host: HostRow, findings: unknown, coverage: { completedChecks?: unknown, suppressedKeys?: unknown } = {}): { created: number, updated: number, resolved: number } {
   const items = list(findings, 'findings')
+  const completedChecks = new Set(names(coverage.completedChecks, 'completedChecks', 120))
+  const stillPresent = new Set(names(coverage.suppressedKeys, 'suppressedKeys', 255))
   let created = 0
   let updated = 0
+  let resolved = 0
+  const timestamp = now()
   db.transaction(() => {
     for (const raw of items as Record<string, unknown>[]) {
       const findingKey = text(raw.findingKey, 'findingKey', 255)!
@@ -565,19 +588,35 @@ export function ingestFindings(host: HostRow, findings: unknown): { created: num
         details: raw.details === undefined ? null : JSON.stringify(raw.details),
         lastSeenAt: instant(raw.seenAt, 'seenAt', false) ?? now(),
       }
+      stillPresent.add(findingKey)
       const existing = Finding.where('host_id', host.id).where('finding_key', findingKey).first()
       if (existing) {
-        existing.update(fields)
+        existing.update({ ...fields, resolvedAt: null })
         updated++
       }
       else {
-        Finding.create({ hostId: host.id, findingKey, firstSeenAt: fields.lastSeenAt, suppressed: false, ...fields })
+        Finding.create({ hostId: host.id, findingKey, firstSeenAt: fields.lastSeenAt, suppressed: false, resolvedAt: null, ...fields })
         created++
       }
     }
+    if (completedChecks.size === 0)
+      return
+    const open = db.selectFrom('findings')
+      .selectAll()
+      .where('host_id', '=', host.id as number)
+      .whereNull('resolved_at')
+      .get() as Array<{ id: number, finding_key: string, check: string }>
+    const gone = open.filter(f => completedChecks.has(String(f.check)) && !stillPresent.has(String(f.finding_key))).map(f => Number(f.id))
+    for (let i = 0; i < gone.length; i += 500) {
+      db.updateTable('findings')
+        .set({ resolved_at: timestamp, updated_at: timestamp })
+        .where('id', 'in', gone.slice(i, i + 500))
+        .execute()
+    }
+    resolved = gone.length
   })
-  host.update({ lastSeenAt: now() })
-  return { created, updated }
+  host.update({ lastSeenAt: timestamp })
+  return { created, updated, resolved }
 }
 
 /** The identity of one exposure: a CVE in one installed package version from one ecosystem. */

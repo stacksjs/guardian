@@ -278,14 +278,16 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                 <div class="p-2 text-xs rounded gd-surface">
                   <div class="flex gap-2 items-center justify-between">
                     <span class="font-medium">{{ f.title }}</span>
-                    <span class="gd-badge {{ f.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn' }}">{{ f.suppressed ? 'Suppressed' : f.severity }}</span>
+                    <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn' }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>
                   </div>
-                  @if(f.remediation)
+                  @if(f.resolvedAt)
+                    <p class="mt-1 gd-muted">No longer reported since {{ f.resolvedAt }}.</p>
+                  @elseif(f.remediation)
                     <p class="mt-1 gd-muted">{{ f.remediation }}</p>
                   @endif
-                  @if(!f.suppressed)
+                  @if(!f.suppressed && !f.resolvedAt)
                     <button type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})">Suppress finding</button>
-                  @else
+                  @elseif(f.suppressed)
                     <button type="button" class="mt-1 text-xs gd-link" @click="unsuppressFindingById({{ f.id }})">Unsuppress</button>
                   @endif
                 </div>

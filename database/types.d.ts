@@ -852,6 +852,7 @@ declare module '@stacksjs/database' {
       suppression_reason: string
       suppression_expires_at: string
       suppressed_by: string
+      resolved_at: string
       host_id: number
     }
     form_fields: {

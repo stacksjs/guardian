@@ -152,7 +152,7 @@ export function buildGuardianOpenApiSpec() {
         post: op('Idempotently ingest scan summaries and detections', 'Host Ingest', HOST_AUTH),
       },
       '/api/ingest/findings': {
-        post: op('Upsert host posture findings by stable findingKey', 'Host Ingest', HOST_AUTH),
+        post: op('Upsert host posture findings by stable findingKey; with completedChecks, resolve the ones those checks no longer report', 'Host Ingest', HOST_AUTH),
       },
       '/api/ingest/cve': {
         post: op('Replace host CVE exposure inventory for an inventory run', 'Host Ingest', HOST_AUTH),

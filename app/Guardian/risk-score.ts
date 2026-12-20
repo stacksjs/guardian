@@ -67,11 +67,11 @@ export function isSuppressionActive(row: Record<string, unknown>, nowMs: number)
 }
 
 /**
- * Whether a finding row is open: no suppression is in force. Every count, score and list of open
- * findings goes through this, so they agree.
+ * Whether a finding row is open: its check still reports it and no suppression is in force. Every
+ * count, score and list of open findings goes through this, so they agree.
  */
 export function isFindingOpen(row: Record<string, unknown>, nowMs: number): boolean {
-  return !isSuppressionActive(row, nowMs)
+  return !row.resolved_at && !isSuppressionActive(row, nowMs)
 }
 
 /**
