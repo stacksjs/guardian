@@ -233,11 +233,18 @@ function toggleTheme(): void {
   .gd-btn-primary:hover { opacity: 0.88; }
   .gd-btn-secondary { background: var(--surface-raised); color: var(--text); border: 1px solid var(--border); }
   .gd-btn-secondary:hover { background: var(--surface); }
-  .gd-btn-danger { background: var(--danger); color: #ffffff; border: 1px solid var(--danger); }
+  /* Canvas, not white, on the danger fill: white on the lighter dark-theme red is 2.8:1, canvas
+     is 6.4:1 in both themes, as on the critical badge. */
+  .gd-btn-danger { background: var(--danger); color: var(--canvas); border: 1px solid var(--danger); }
   .gd-btn-danger:hover { opacity: 0.9; }
   .gd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .gd-input { width: 100%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--canvas); color: var(--text); font-size: 0.875rem; }
   .gd-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* One visible ring for every control reached from the keyboard, in the accent colour that
+     stands out from each button fill and from both themes' backgrounds. */
+  .gd-btn:focus-visible, .gd-icon-btn:focus-visible, .gd-nav-item:focus-visible, .gd-link:focus-visible,
+  .gd-body a:focus-visible, .gd-body summary:focus-visible, .gd-body input[type='checkbox']:focus-visible,
+  .gd-body select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .gd-badge { display: inline-flex; align-items: center; flex-shrink: 0; white-space: nowrap; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
   .gd-badge-danger { background: var(--danger-soft); color: var(--danger); }
   .gd-badge-warn, .gd-badge-stale { background: var(--warn-soft); color: var(--warn); }

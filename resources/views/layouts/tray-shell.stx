@@ -73,6 +73,7 @@
   .tray-btn { width: 100%; padding: 9px 12px; border-radius: 8px; font-size: 0.875rem; font-weight: 600; cursor: pointer; border: 1px solid transparent; }
   .tray-btn-primary { background: var(--button); color: var(--button-text); }
   .tray-btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
+  .tray-btn:focus-visible, .tray-body a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .tray-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; }
   .tray-pill-ok { background: var(--ok-soft); color: var(--ok); }
   .tray-pill-warn { background: var(--warn-soft); color: var(--warn); }
