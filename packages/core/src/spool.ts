@@ -80,6 +80,11 @@ interface EvictionLedger {
   lastAt: string | null
 }
 
+/** The part of an entry's id, and so its file name, that comes from its idempotency key. */
+function keyTag(key: string): string {
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)
+}
+
 export class ReportSpool {
   readonly spoolDir: string
   readonly rejectedDir: string
@@ -163,25 +168,24 @@ export class ReportSpool {
 
   /**
    * Queue a report. A report already queued under the same idempotency key is not queued
-   * twice. Throws
+   * twice: the key is part of the file name, so finding it reads no file. Throws
    * `SpoolEntryTooLargeError` for a report bigger than the spool's byte limit.
    */
   enqueue(payload: SpoolPayload, idempotencyKey?: string, nowMs = Date.now()): SpoolEntry {
     this.ensureDir()
     const key = idempotencyKey
       ?? crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 32)
+    const tag = keyTag(key)
 
-    // Deduplicate already-spooled identical batch before creating a new entry.
-    for (const existing of this.list()) {
-      if (existing.idempotencyKey === key)
-        return existing
-    }
+    const existing = this.findQueued(key, tag)
+    if (existing)
+      return existing
 
     this.seq++
     const stamp = String(nowMs).padStart(15, '0')
     const seqStr = String(this.seq).padStart(4, '0')
     const entry: SpoolEntry = {
-      id: `${stamp}-${seqStr}-${crypto.randomUUID().slice(0, 8)}`,
+      id: `${stamp}-${seqStr}-${tag}`,
       idempotencyKey: key,
       createdAt: new Date(nowMs).toISOString(),
       attempts: 0,
@@ -196,6 +200,21 @@ export class ReportSpool {
     this.writeEntry(entry)
     this.enforceBounds(nowMs)
     return entry
+  }
+
+  private findQueued(key: string, tag: string): SpoolEntry | null {
+    for (const file of this.listFiles()) {
+      const id = file.slice(0, -'.json'.length)
+      const fileTag = id.split('-')[2] ?? ''
+      // Entries queued before keys were part of names carry an 8-character random suffix;
+      // only those are read to compare keys.
+      if (fileTag === tag || fileTag.length !== tag.length) {
+        const entry = this.readEntry(path.join(this.spoolDir, file))
+        if (entry?.idempotencyKey === key)
+          return entry
+      }
+    }
+    return null
   }
 
   private entryPath(id: string): string {

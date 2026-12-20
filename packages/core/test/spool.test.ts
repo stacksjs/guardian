@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -91,6 +91,36 @@ describe('report spool', () => {
         bySize.enqueue(payload(label.repeat(7 * 1024)), label, 1_000 + i)
       expect(bySize.list().map(e => e.idempotencyKey)).toEqual(['q', 'r'])
       expect(bySize.stats().evicted).toBe(1)
+    }
+    finally {
+      cleanup()
+    }
+  })
+
+  it('finds a queued duplicate by file name, reading only the entry it names', () => {
+    const { dir, cleanup } = workspace()
+    try {
+      const spool = new ReportSpool(dir)
+      for (let i = 0; i < 50; i++)
+        spool.enqueue(payload(`r${i}`), `key-${i}`, 1_000 + i)
+      // An entry queued before keys were part of names is still found.
+      const legacy = { id: '000000000000500-0001-abcdef12', idempotencyKey: 'legacy', createdAt: new Date(500).toISOString(), attempts: 0, nextAttemptAtMs: 500, payload: payload('old') }
+      fs.writeFileSync(path.join(dir, `${legacy.id}.json`), JSON.stringify(legacy))
+
+      const reads = spyOn(fs, 'readFileSync')
+      try {
+        spool.enqueue(payload('new'), 'key-new', 9_000)
+        // Only the one entry whose name cannot carry a key is read.
+        expect(reads).toHaveBeenCalledTimes(1)
+        reads.mockClear()
+        expect(spool.enqueue(payload('r7'), 'key-7', 9_001).id).toBe(spool.list().find(e => e.idempotencyKey === 'key-7')!.id)
+        reads.mockClear()
+        expect(spool.enqueue(payload('old'), 'legacy', 9_002).id).toBe(legacy.id)
+      }
+      finally {
+        reads.mockRestore()
+      }
+      expect(spool.stats().pending).toBe(52)
     }
     finally {
       cleanup()
