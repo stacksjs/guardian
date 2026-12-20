@@ -313,7 +313,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
               @foreach(detail?.recentCommands ?? [] as cmd)
                 <tr>
                   <td class="font-mono text-xs">{{ cmd.kind }}</td>
-                  <td><span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span></td>
+                  <td><span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' || cmd.status === 'expired' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span></td>
                   <td class="text-xs gd-muted">{{ cmd.issuedBy || 'system' }}</td>
                   <td class="font-mono text-xs gd-muted">{{ cmd.completedAt || cmd.createdAt || 'pending' }}</td>
                 </tr>

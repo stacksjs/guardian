@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto'
 import { HttpError } from '@stacksjs/error-handling'
 import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { notifyAlertSafely } from './alerts'
+import { parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
 
@@ -211,7 +212,63 @@ export function rotateCredential(hostId: number): string {
 
 export function revokeHost(hostId: number): void {
   const host = Host.find(hostId) ?? fail(404, 'Host not found')
-  host.update({ revokedAt: now(), enrolmentState: 'revoked' })
+  db.transaction(() => {
+    host.update({ revokedAt: now(), enrolmentState: 'revoked' })
+    // A revoked host can no longer collect its commands, so none of them is still waiting.
+    closeOpenCommands(hostId, 'cancelled', 'The host was revoked before it carried this out.')
+  })
+}
+
+/** How long a command may wait for its host to collect it. */
+export const HOST_COMMAND_DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000
+/** How long a host has to report on a command it collected. */
+export const HOST_COMMAND_ACK_TTL_MS = 24 * 60 * 60_000
+
+const OPEN_COMMAND_STATUSES = ['pending', 'delivered'] as const
+
+function closeOpenCommands(hostId: number, status: 'expired' | 'cancelled', reason: string, ids?: number[]): void {
+  if (ids && ids.length === 0)
+    return
+  const timestamp = now()
+  let query = db.updateTable('host_commands')
+    .set({ status, result: JSON.stringify({ error: reason }), completed_at: timestamp, updated_at: timestamp })
+    .where('host_id', '=', hostId)
+    .where('status', 'in', [...OPEN_COMMAND_STATUSES])
+  if (ids)
+    query = query.where('id', 'in', ids)
+  query.execute()
+}
+
+/**
+ * Expire commands that waited too long: one no host collected within a week, or one a host
+ * collected and never reported on within a day. Without this a stale command stays open for
+ * ever, and a host that crashes while running one is handed it again on every poll.
+ */
+export function expireHostCommands(nowMs = Date.now(), hostId?: number): number {
+  let query = db.selectFrom('host_commands')
+    .select(['id', 'host_id', 'status', 'created_at', 'delivered_at'])
+    .where('status', 'in', [...OPEN_COMMAND_STATUSES])
+  if (hostId !== undefined)
+    query = query.where('host_id', '=', hostId)
+  const rows = query.get() as Array<{ id: number, host_id: number, status: string, created_at: unknown, delivered_at: unknown }>
+  const byHost = new Map<number, number[]>()
+  for (const row of rows) {
+    const deliveredMs = parseUtcMs(row.delivered_at ? String(row.delivered_at) : null)
+    const createdMs = parseUtcMs(row.created_at ? String(row.created_at) : null)
+    const stale = row.status === 'delivered' && Number.isFinite(deliveredMs)
+      ? nowMs - deliveredMs > HOST_COMMAND_ACK_TTL_MS
+      : Number.isFinite(createdMs) && nowMs - createdMs > HOST_COMMAND_DELIVERY_TTL_MS
+    if (stale)
+      byHost.set(Number(row.host_id), [...(byHost.get(Number(row.host_id)) ?? []), Number(row.id)])
+  }
+  let expired = 0
+  db.transaction(() => {
+    for (const [host, ids] of byHost) {
+      closeOpenCommands(host, 'expired', 'The host did not carry this out in time.', ids)
+      expired += ids.length
+    }
+  })
+  return expired
 }
 
 type HostRow = NonNullable<ReturnType<typeof authenticateHost>>
@@ -230,7 +287,7 @@ export interface HostCommandDto {
   id: number
   kind: 'quarantine_restore' | 'quarantine_delete' | 'policy_sync' | 'scan_now' | 'feed_update'
   payload: Record<string, unknown> | null
-  status: 'pending' | 'delivered' | 'completed' | 'failed'
+  status: 'pending' | 'delivered' | 'completed' | 'failed' | 'expired' | 'cancelled'
   overrideSignature: boolean
   reason: string | null
   issuedBy: string | null
@@ -253,6 +310,7 @@ function parseJson(raw: unknown): Record<string, unknown> | null {
 
 /** Return queued commands for a host without marking them delivered yet. */
 export function listPendingCommandsForHost(hostId: number): HostCommandDto[] {
+  expireHostCommands(Date.now(), hostId)
   const rows = db.selectFrom('host_commands')
     .selectAll()
     .where('host_id', '=', hostId)
@@ -306,6 +364,14 @@ export function ackHostCommand(
     .first() as Record<string, unknown> | undefined
   if (!row)
     fail(404, 'Host command not found')
+
+  const current = String(row.status)
+  if (!(OPEN_COMMAND_STATUSES as readonly string[]).includes(current)) {
+    // The same report again is a retry of an ack whose answer was lost: it changes nothing.
+    if (current === status)
+      return { id: commandId, status }
+    fail(409, `Host command ${commandId} is already ${current}.`)
+  }
 
   const timestamp = now()
   db.transaction(() => {

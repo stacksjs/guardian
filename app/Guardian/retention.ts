@@ -8,6 +8,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
+import { expireHostCommands } from './ingest'
 import { parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 
@@ -60,6 +61,8 @@ function deleteIdsInBatches(table: string, ids: number[], batchSize: number): { 
   return { deleted, batches }
 }
 
+const FINISHED_COMMAND_STATUSES = new Set(['completed', 'failed', 'expired', 'cancelled'])
+
 function isOlderThan(iso: unknown, cutoffMs: number): boolean {
   const ts = parseUtcMs(iso ? String(iso) : null)
   return Number.isFinite(ts) && ts < cutoffMs
@@ -67,12 +70,13 @@ function isOlderThan(iso: unknown, cutoffMs: number): boolean {
 
 /**
  * Prune expired high-volume telemetry rows in bounded batches across `waf_events`,
- * `detections`, `scans`, and completed/failed `host_commands`.
+ * `detections`, `scans`, and finished (completed, failed, expired or cancelled) `host_commands`.
  *
  * Safety guarantees:
  * - Never deletes `audit_logs`.
  * - Never deletes detections (or their parent scans) linked to a `held` quarantine item.
- * - Never deletes `pending` or `dispatched` host commands.
+ * - Never deletes a host command still open (`pending` or `delivered`); one open past its
+ *   deadline is first expired, and pruned once it is older than the retention window.
  */
 export function pruneExpiredTelemetry(options: {
   nowMs?: number
@@ -167,10 +171,11 @@ export function pruneExpiredTelemetry(options: {
   const scanPrune = deleteIdsInBatches('scans', expiredScanIds, policy.batchSize)
   totalBatches += scanPrune.batches
 
-  // 5. Prune completed or failed host_commands older than retention window
+  // 5. Expire commands left open too long, then prune finished host_commands older than retention
+  expireHostCommands(nowMs)
   const cmdRows = db.selectFrom('host_commands').select(['id', 'status', 'completed_at', 'updated_at', 'created_at']).get() as Array<Record<string, unknown>>
   const expiredCmdIds = cmdRows
-    .filter(c => (c.status === 'completed' || c.status === 'failed') && isOlderThan(c.completed_at ?? c.updated_at ?? c.created_at, cmdCutoff))
+    .filter(c => FINISHED_COMMAND_STATUSES.has(String(c.status)) && isOlderThan(c.completed_at ?? c.updated_at ?? c.created_at, cmdCutoff))
     .map(c => Number(c.id))
   const cmdPrune = deleteIdsInBatches('host_commands', expiredCmdIds, policy.batchSize)
   totalBatches += cmdPrune.batches

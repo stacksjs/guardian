@@ -157,7 +157,8 @@ describe.skipIf(onPostgres)('automated retention pruning and audit log archival 
       updated_at: oldIso,
     }).execute()
 
-    // Insert 1 expired completed command (prunable) and 1 expired pending command (must be preserved).
+    // An old completed command (prunable), a pending one no host collected in 200 days (expired,
+    // and kept until it is itself past the window) and a fresh pending one (left alone).
     db.insertInto('host_commands').values({
       host_id: hostId,
       kind: 'policy_sync',
@@ -180,6 +181,17 @@ describe.skipIf(onPostgres)('automated retention pruning and audit log archival 
       uuid: crypto.randomUUID(),
       created_at: oldIso,
       updated_at: oldIso,
+    }).execute()
+    db.insertInto('host_commands').values({
+      host_id: hostId,
+      kind: 'scan_now',
+      payload: '{}',
+      status: 'pending',
+      issued_by: 'op@example.test',
+      override_signature: false,
+      uuid: crypto.randomUUID(),
+      created_at: freshIso,
+      updated_at: freshIso,
     }).execute()
 
     // Ensure at least one historical audit log exists.
@@ -219,9 +231,11 @@ describe.skipIf(onPostgres)('automated retention pruning and audit log archival 
     const remainingDets = db.selectFrom('detections').select(['id']).where('scan_id', '=', heldScan.id).get() as unknown[]
     expect(remainingDets.length).toBe(1)
 
-    const remainingCmds = db.selectFrom('host_commands').select(['id', 'status']).where('host_id', '=', hostId).get() as Array<{ id: number, status: string }>
-    expect(remainingCmds.length).toBe(1)
-    expect(remainingCmds[0]?.status).toBe('pending')
+    const remainingCmds = db.selectFrom('host_commands').select(['kind', 'status']).where('host_id', '=', hostId).orderBy('id', 'asc').get() as Array<{ kind: string, status: string }>
+    expect(remainingCmds).toEqual([
+      { kind: 'quarantine_restore', status: 'expired' },
+      { kind: 'scan_now', status: 'pending' },
+    ])
 
     // Audit logs grew by 1 (the telemetry.pruned audit entry) and none were deleted.
     const auditAfter = (db.selectFrom('audit_logs').select(['id']).get() as Array<{ id: number }>).length

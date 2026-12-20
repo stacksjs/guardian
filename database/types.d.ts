@@ -951,7 +951,7 @@ declare module '@stacksjs/database' {
       updated_at: string | null
       kind: "quarantine_restore" | "quarantine_delete" | "policy_sync" | "scan_now" | "feed_update"
       payload: unknown
-      status: "pending" | "delivered" | "completed" | "failed"
+      status: "pending" | "delivered" | "completed" | "failed" | "expired" | "cancelled"
       result: unknown
       issued_by: string
       reason: string

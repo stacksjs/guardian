@@ -24,7 +24,7 @@ export default defineModel({
       required: true,
       fillable: true,
       default: 'pending',
-      validation: { rule: schema.enum(['pending', 'delivered', 'completed', 'failed']) },
+      validation: { rule: schema.enum(['pending', 'delivered', 'completed', 'failed', 'expired', 'cancelled']) },
     },
     result: { required: false, fillable: true, validation: { rule: schema.json() } },
     issuedBy: { required: false, fillable: true, validation: { rule: schema.string().max(255) } },
