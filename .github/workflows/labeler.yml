@@ -1,7 +1,14 @@
 name: Pull Request Labeler
 
+# pull_request_target runs with a token that can write to this repository,
+# which is safe here only because nothing from the pull request runs: the
+# labeler reads .github/labeler.yml from the base branch and the list of
+# changed files from the API, and checks out no code. Never add a checkout
+# of the pull request's head to this workflow.
 on:
   - pull_request_target
+
+permissions: {}
 
 jobs:
   triage:
