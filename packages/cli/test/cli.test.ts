@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import { EICAR_SIGNATURE, EICAR_TEST_STRING, validateScanReportForIngest } from '@guardian/core'
+import { EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, validateScanReportForIngest } from '@guardian/core'
 import {
   installDaemonService,
   runAuditCommand,
@@ -253,7 +253,10 @@ describe('@guardian/cli commands', () => {
     expect(qScan.exitCode).toBe(2)
 
     const docOk = await runDoctorCommand({ json: true }, { dataDir: docDir })
-    expect(docOk.data.checks.find(c => c.name === 'engine')?.status).toBe('pass')
+    // No signature database is configured, so the engine detects only the EICAR test file.
+    const engineCheck = docOk.data.checks.find(c => c.name === 'engine')
+    expect(engineCheck?.status).toBe('warn')
+    expect(engineCheck?.detail).toContain('EICAR test signature only')
     expect(docOk.data.checks.find(c => c.name === 'quarantine')?.status).toBe('pass')
 
     // Corrupt the quarantined blob on disk and verify doctor fails quarantine check (exit code 4)
@@ -266,5 +269,60 @@ describe('@guardian/cli commands', () => {
     expect(docFail.exitCode).toBe(4)
     expect(docFail.data.overall).toBe('fail')
     expect(docFail.data.checks.find(c => c.name === 'quarantine')?.status).toBe('fail')
+  })
+})
+
+describe('engine fail-closed behaviour in the CLI', () => {
+  const brokenEngine = {
+    dbPath: '/nonexistent.zavdb',
+    ffiLoader: async () => ({
+      version: () => 'test',
+      open: (): never => {
+        throw new Error('database signature rejected')
+      },
+    }),
+  }
+
+  it('refuses to scan with a configured engine that cannot open', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-cli-failclosed-'))
+    try {
+      const sample = path.join(dir, 'file.txt')
+      fs.writeFileSync(sample, 'hello')
+      const res = await runScanCommand([sample], { json: true }, { dataDir: path.join(dir, 'data'), engineOptions: brokenEngine })
+      expect(res.exitCode).toBe(4)
+      expect((res.data as unknown as { error: string }).error).toContain('database signature rejected')
+
+      const status = await runStatusCommand({ json: true }, { dataDir: path.join(dir, 'data'), engineOptions: brokenEngine })
+      expect(status.exitCode).toBe(4)
+      const doctor = await runDoctorCommand({ json: true }, { dataDir: path.join(dir, 'data'), engineOptions: brokenEngine })
+      expect(doctor.data.checks.find(c => c.name === 'engine')?.status).toBe('fail')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not let the EICAR-only baseline approve a restore', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-cli-restore-baseline-'))
+    const dataDir = path.join(dir, 'data')
+    try {
+      // A file a real engine flagged, which the EICAR-only baseline sees as clean.
+      const sample = path.join(dir, 'flagged.bin')
+      fs.writeFileSync(sample, 'flagged by a real engine')
+      const store = new QuarantineStore(path.join(dataDir, 'quarantine'))
+      const record = store.quarantineFile(sample, { signature: 'Real.Engine.Detection', source: 'guardian', severity: 'high' })
+
+      const refused = await runQuarantineCommand('restore', record.id, { json: true, yes: true }, { dataDir })
+      expect(refused.exitCode).toBe(4)
+      expect((refused.data as { error: string }).error).toContain('Cannot confirm the file is clean')
+      expect(fs.existsSync(sample)).toBe(false)
+
+      const overridden = await runQuarantineCommand('restore', record.id, { json: true, yes: true, override: true, reason: 'Operator accepts' }, { dataDir })
+      expect(overridden.exitCode).toBe(0)
+      expect(fs.readFileSync(sample, 'utf8')).toBe('flagged by a real engine')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

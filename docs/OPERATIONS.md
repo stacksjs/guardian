@@ -49,6 +49,7 @@ guardian quarantine ls
 guardian quarantine restore <id> --yes --reason "Confirmed false positive"
 guardian quarantine rm <id> --yes --reason "Confirmed malware"
 guardian quarantine prune --days 30
+guardian quarantine prune --include-orphans --yes   # also delete blobs no record names
 
 # Autonomous host daemon (heartbeats, offline spool flush, remote commands)
 guardian enrol https://guardian.example.com gde_...
@@ -59,6 +60,23 @@ guardian daemon start --once --json
 # Day-2 operational diagnostics
 guardian doctor --json
 ```
+
+### Scanning engine and fail-closed policy
+
+The CLI, the daemon and the desktop agent scan in process with the zav engine and a compiled
+signature database: `--db <path>` on `guardian scan`, or `GUARDIAN_ZAV_DB` for every command.
+Without a database they fall back to a baseline that knows only the EICAR test file and detects
+no real malware. `guardian status` and `guardian doctor` report that as degraded coverage, and the
+desktop tray shows it as needing attention.
+
+When a database is configured but cannot be used (the engine library is missing or the database
+fails its signature check), a fail-closed policy (`failClosed`, on by default) refuses to scan
+instead of falling back: `guardian scan` exits 4, the daemon reports the reason in its heartbeat
+and fails `scan_now` commands, and the desktop agent turns real-time protection off. With
+`failClosed: false` the engine falls back to the baseline and reports why.
+
+A restore rescans the held file first. Only a real engine can call a file clean, so on the baseline
+a restore needs the signature override (`--override`) even when nothing matches.
 
 ## Health, Metrics, and OpenAPI
 

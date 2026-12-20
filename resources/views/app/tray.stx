@@ -5,6 +5,8 @@ interface DesktopStatus {
   hostname: string
   trayState: 'protected' | 'attention' | 'scanning'
   protection: {
+    coverage: 'native' | 'socket' | 'baseline'
+    degradedReason: string | null
     realtimeEnabled: boolean
     fullDiskAccessGranted: boolean
     blockingMode: string
@@ -104,6 +106,8 @@ useEventListener('focus', () => {
   </header>
 
   <div role="status" :if="statusError()" class="text-xs tray-pill tray-pill-danger" x-text="statusError()"></div>
+
+  <div role="alert" :if="status()?.protection.coverage === 'baseline'" data-stat="coverage" class="text-xs tray-pill tray-pill-danger" x-text="'Malware detection is off: ' + (status()?.protection.degradedReason ?? 'no signature database')"></div>
 
   <div class="space-y-2 text-xs tray-card">
     <div class="flex items-center justify-between">

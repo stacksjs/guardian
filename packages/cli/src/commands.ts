@@ -12,6 +12,7 @@ import {
   type DetectionReport,
   EngineClient,
   type EngineClientOptions,
+  EngineUnavailableError,
   GuardianApiClient,
   type GuardianPolicy,
   type HostPlatform,
@@ -143,7 +144,17 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
     dbPath: options.db ?? ctx.engineOptions?.dbPath,
     policy,
   })
-  await engine.open()
+  try {
+    await engine.open()
+  }
+  catch (err) {
+    if (!(err instanceof EngineUnavailableError))
+      throw err
+    return { exitCode: 4, data: { error: err.message } as any, humanText: `Error: ${err.message}` }
+  }
+  const coverage = engine.coverage()
+  if (coverage.mode === 'baseline' && ctx.stderr)
+    ctx.stderr(`Warning: scanning with the EICAR test signature only, which detects no real malware: ${coverage.degradedReason}.`)
 
   try {
     const isStdin = targets.length === 1 && targets[0] === '-'
@@ -635,15 +646,20 @@ export async function runQuarantineCommand(
   }
 
   if (action === 'restore') {
-    const engine = new EngineClient(ctx.engineOptions)
+    const engine = new EngineClient({ ...ctx.engineOptions, policy: loadLocalPolicy(paths.policyFile) })
     try {
+      // An engine that cannot open leaves the baseline, whose clean verdict restoreVerdict refuses.
+      try {
+        await engine.open()
+      }
+      catch (err) {
+        if (!(err instanceof EngineUnavailableError))
+          throw err
+      }
       const record = await store.restore(id, {
         overrideSignature: Boolean(options.override),
         reason: options.reason,
-        rescan: async (bytes) => {
-          const verdict = await engine.scanBuffer(bytes)
-          return verdict.clean ? null : verdict.signature
-        },
+        rescan: bytes => engine.restoreVerdict(bytes),
       })
       return {
         exitCode: 0,
@@ -657,6 +673,9 @@ export async function runQuarantineCommand(
         data: { error: err instanceof Error ? err.message : String(err) },
         humanText: `Error: ${err instanceof Error ? err.message : String(err)}`,
       }
+    }
+    finally {
+      await engine.close()
     }
   }
 
@@ -821,9 +840,20 @@ export async function runStatusCommand(
   const policy = loadLocalPolicy(paths.policyFile)
   const store = new QuarantineStore(paths.quarantineDir)
   const heldCount = store.list('held').length
-  const engine = new EngineClient(ctx.engineOptions)
-  const healthy = await engine.ping()
+  const engine = new EngineClient({ ...ctx.engineOptions, policy })
+  let unavailable: string | null = null
+  try {
+    await engine.open()
+  }
+  catch (err) {
+    if (!(err instanceof EngineUnavailableError))
+      throw err
+    unavailable = err.message
+  }
+  const healthy = unavailable === null && await engine.ping()
   const version = await engine.version()
+  const coverage = engine.coverage()
+  await engine.close()
 
   const data = {
     platform: currentPlatform(),
@@ -831,6 +861,8 @@ export async function runStatusCommand(
       transport: engine.transport,
       version,
       healthy,
+      coverage: coverage.mode,
+      degradedReason: coverage.degradedReason,
     },
     enrolled: enrolled
       ? { serverUrl: enrolled.serverUrl, hostId: enrolled.hostId, hostName: enrolled.hostName, nodeId: enrolled.nodeId }
@@ -848,6 +880,7 @@ export async function runStatusCommand(
   const lines = [
     `Guardian status (${data.platform})`,
     `Engine:     ${version} (${engine.transport}, ${healthy ? 'healthy' : 'offline'})`,
+    ...(coverage.mode === 'baseline' ? [`Coverage:   EICAR test signature only, no real malware detection (${coverage.degradedReason})`] : []),
     `Enrolment:  ${enrolled ? `${enrolled.hostName} on ${enrolled.serverUrl} (host #${enrolled.hostId})` : 'Not enrolled'}`,
     `Policy:     ${policy.name} (fail-closed: ${policy.failClosed ? 'on' : 'off'})`,
     `Quarantine: ${heldCount} file(s) held`,
@@ -879,16 +912,30 @@ export async function runDoctorCommand(
   const paths = resolvePaths(ctx)
   const checks: DoctorCheckItem[] = []
 
-  // 1. Engine check
-  const engine = new EngineClient(ctx.engineOptions)
-  const engineHealthy = await engine.ping()
+  // 1. Engine check: a configured engine that cannot open fails; the EICAR-only baseline warns.
+  const engine = new EngineClient({ ...ctx.engineOptions, policy: loadLocalPolicy(paths.policyFile) })
+  let engineUnavailable: string | null = null
+  try {
+    await engine.open()
+  }
+  catch (err) {
+    if (!(err instanceof EngineUnavailableError))
+      throw err
+    engineUnavailable = err.message
+  }
+  const engineHealthy = engineUnavailable === null && await engine.ping()
   const engineVersion = await engine.version()
+  const engineCoverage = engine.coverage()
+  await engine.close()
   checks.push({
     name: 'engine',
-    status: engineHealthy ? 'pass' : 'fail',
-    detail: engineHealthy
-      ? `${engineVersion} reachable via ${engine.transport}`
-      : `Engine unreachable via ${engine.transport}`,
+    status: !engineHealthy ? 'fail' : engineCoverage.mode === 'baseline' ? 'warn' : 'pass',
+    detail: engineUnavailable
+      ?? (!engineHealthy
+        ? `Engine unreachable via ${engine.transport}`
+        : engineCoverage.mode === 'baseline'
+          ? `${engineVersion} scans with the EICAR test signature only, which detects no real malware: ${engineCoverage.degradedReason}`
+          : `${engineVersion} reachable via ${engine.transport}`),
   })
 
   // 2. Policy validity check

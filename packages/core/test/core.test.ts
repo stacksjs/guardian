@@ -22,6 +22,7 @@ import {
   startClamdMockServer,
   validatePolicy,
   validateScanReportForIngest,
+  tryLoadZavFfi,
 } from '../src/index'
 
 /** Build a valid minimal uncompressed or deflated ZIP archive containing one file. */
@@ -316,7 +317,8 @@ describe('@guardian/core policy, reports, and API client', () => {
         ? path.resolve(repoRoot, '../zig-anti-virus')
         : path.resolve(repoRoot, '../../Libraries/zig-anti-virus'))
     const zavBin = process.env.GUARDIAN_ZAV_BIN || path.join(zavCheckout, 'zig-out/bin/zav')
-    if (!fs.existsSync(zavBin))
+    // Needs both the zav CLI and the built shared library the FFI module loads.
+    if (!fs.existsSync(zavBin) || !await tryLoadZavFfi())
       return
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-ffi-core-'))
@@ -338,8 +340,7 @@ describe('@guardian/core policy, reports, and API client', () => {
       })
       await client.open()
       try {
-        if (!client.hasNativeFfi())
-          return
+        expect(client.hasNativeFfi()).toBe(true)
         expect(await client.version()).toMatch(/^zav-ffi\//)
 
         const eicar = await client.scanBuffer(new TextEncoder().encode(EICAR_TEST_STRING))

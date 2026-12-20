@@ -11,6 +11,7 @@ import * as path from 'node:path'
 import {
   EngineClient,
   type EngineClientOptions,
+  EngineUnavailableError,
   GuardianApiClient,
   type HostCommand,
   QuarantineStore,
@@ -18,6 +19,7 @@ import {
   type SpoolFlushResult,
   defaultPolicy,
   loadEnrolmentConfig,
+  loadPolicyFromFile,
   parsePolicy,
   type StoredEnrolmentConfig,
 } from '@guardian/core'
@@ -94,6 +96,8 @@ async function executeHostCommand(
   deps: {
     api: GuardianApiClient
     engine: EngineClient
+    /** Why the configured engine could not open this tick, if it could not. */
+    engineError: string | null
     store: QuarantineStore
     spool: ReportSpool
     policyFile: string
@@ -114,10 +118,7 @@ async function executeHostCommand(
         overrideSignature: cmd.overrideSignature === true || payload.overrideSignature === true,
         reason: cmd.reason ?? (typeof payload.reason === 'string' ? payload.reason : undefined),
         restoredBy: cmd.issuedBy ?? 'guardian-server',
-        rescan: async (bytes) => {
-          const verdict = await deps.engine.scanBuffer(bytes)
-          return !verdict.clean ? (verdict.signature ?? 'matched') : null
-        },
+        rescan: bytes => deps.engine.restoreVerdict(bytes),
       })
       const result = {
         quarantineId: restored.id,
@@ -169,6 +170,8 @@ async function executeHostCommand(
           : []
       if (targets.length === 0)
         throw new Error('scan_now command requires payload.path or payload.paths')
+      if (deps.engineError)
+        throw new Error(deps.engineError)
 
       const report = await deps.engine.scanPaths(targets)
       try {
@@ -243,7 +246,16 @@ export class GuardianDaemonAgent {
       baseBackoffMs: options.spoolBaseBackoffMs ?? 5_000,
     })
     this.store = new QuarantineStore(path.join(dir, 'quarantine'))
-    this.engine = new EngineClient(options.engineOptions)
+    this.engine = new EngineClient({ ...options.engineOptions, policy: this.loadPolicy() })
+  }
+
+  private loadPolicy() {
+    try {
+      return fs.existsSync(this.policyFile) ? loadPolicyFromFile(this.policyFile) : defaultPolicy()
+    }
+    catch {
+      return defaultPolicy()
+    }
   }
 
   getSpool(): ReportSpool {
@@ -285,7 +297,18 @@ export class GuardianDaemonAgent {
       fetchImpl: this.options.fetchImpl,
     })
 
-    await this.engine.open()
+    // A fail-closed engine that cannot open is reported, not thrown: the host stays reachable
+    // and the server sees why it is not protected. open() is a no-op once the engine is open.
+    let engineError: string | null = null
+    try {
+      await this.engine.open()
+    }
+    catch (err) {
+      if (!(err instanceof EngineUnavailableError))
+        throw err
+      engineError = err.message
+    }
+    const coverage = this.engine.coverage()
 
     let heartbeatOk = false
     let tickError: string | undefined
@@ -298,8 +321,10 @@ export class GuardianDaemonAgent {
         databaseVersion: engineVersion,
         protection: {
           realtime: true,
-          daemonHealthy: true,
+          daemonHealthy: engineError === null,
           engine: this.engine.transport,
+          coverage: coverage.mode,
+          degradedReason: engineError ?? coverage.degradedReason,
         },
       })
       heartbeatOk = true
@@ -318,6 +343,7 @@ export class GuardianDaemonAgent {
           const execRes = await executeHostCommand(cmd, {
             api,
             engine: this.engine,
+            engineError,
             store: this.store,
             spool: this.spool,
             policyFile: this.policyFile,

@@ -374,9 +374,10 @@ export class QuarantineStore {
     if (sha256Hex(bytes) !== snapshot.sha256)
       throw new Error(`Integrity failure: quarantined blob SHA-256 mismatch for ${id}`)
 
-    if (options.rescan) {
+    // The override accepts whatever a rescan would say, including that none can be made.
+    if (options.rescan && !options.overrideSignature) {
       const matched = await options.rescan(bytes)
-      if (matched && !options.overrideSignature)
+      if (matched)
         throw new Error(`File still matches signature "${matched}". Pass overrideSignature to restore anyway.`)
     }
 

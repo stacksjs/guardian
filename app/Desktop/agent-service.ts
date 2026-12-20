@@ -15,6 +15,7 @@ import {
   type DetectionSource,
   EngineClient,
   type EngineClientOptions,
+  EngineUnavailableError,
   GuardianApiClient,
   type GuardianPolicy,
   type HostCheckReport,
@@ -106,6 +107,8 @@ export class DesktopAgentService {
   private readonly settingsFile: string
   private readonly enrolmentFile: string
   private readonly engine: EngineClient
+  /** Why the configured engine could not open, when the policy is fail-closed. */
+  private engineError: string | null = null
   private readonly quarantine: QuarantineStore
   private readonly debounceMs: number
   private readonly onNotification: ((title: string, body: string) => void) | undefined
@@ -219,7 +222,16 @@ export class DesktopAgentService {
   }
 
   async start(): Promise<void> {
-    await this.engine.open()
+    try {
+      await this.engine.open()
+      this.engineError = null
+    }
+    catch (err) {
+      if (!(err instanceof EngineUnavailableError))
+        throw err
+      // Fail closed: no scans or real-time protection on an engine that is not the configured one.
+      this.engineError = err.message
+    }
     if (this.settings.realtimeEnabled)
       this.startWatching()
     this.startEndpointSecurityPolling()
@@ -347,6 +359,8 @@ export class DesktopAgentService {
   /** Start recursive debounced watching on all existing configured folders. */
   startWatching(): void {
     this.stopWatching()
+    if (this.engineError)
+      return
     const existingDirs = this.settings.watchedFolders.filter(dir => fs.existsSync(dir))
     if (existingDirs.length === 0)
       return
@@ -482,6 +496,8 @@ export class DesktopAgentService {
   }
 
   async runScan(targets: string[], options: { quarantine?: boolean } = {}): Promise<ScanReport> {
+    if (this.engineError)
+      throw new Error(this.engineError)
     const resolvedTargets = targets.length > 0 ? targets : this.settings.watchedFolders.filter(f => fs.existsSync(f))
     this.scanProgress = {
       state: 'scanning',
@@ -531,6 +547,7 @@ export class DesktopAgentService {
     const heldThreats = this.quarantine.list('held').length
     const lastScan = this.scanHistory[0] ?? null
     const engineVersion = await this.engine.version()
+    const coverage = this.engine.coverage()
     const signatureAgeMinutes = this.signaturesUpdatedAt
       ? Math.max(0, Math.floor((Date.now() - Date.parse(this.signaturesUpdatedAt)) / 60_000))
       : null
@@ -538,7 +555,7 @@ export class DesktopAgentService {
     let trayState: TrayIconState = 'protected'
     if (this.scanProgress.state === 'scanning')
       trayState = 'scanning'
-    else if (!this.settings.realtimeEnabled || !fda.granted || heldThreats > 0)
+    else if (!this.settings.realtimeEnabled || !fda.granted || heldThreats > 0 || coverage.mode === 'baseline')
       trayState = 'attention'
 
     const enrolled = loadEnrolmentConfig(this.enrolmentFile)
@@ -550,6 +567,8 @@ export class DesktopAgentService {
       engineVersion,
       trayState,
       protection: {
+        coverage: coverage.mode,
+        degradedReason: this.engineError ?? coverage.degradedReason,
         realtimeEnabled: this.settings.realtimeEnabled,
         watchingCount: this.watchers.length,
         fullDiskAccessGranted: fda.granted,
@@ -624,10 +643,7 @@ export class DesktopAgentService {
       overrideSignature: options.overrideSignature,
       reason: options.reason,
       restoredBy: 'desktop-user',
-      rescan: async (bytes) => {
-        const verdict = await this.engine.scanBuffer(bytes)
-        return verdict.clean ? null : verdict.signature
-      },
+      rescan: bytes => this.engine.restoreVerdict(bytes),
     })
   }
 

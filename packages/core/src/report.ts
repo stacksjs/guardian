@@ -143,6 +143,10 @@ export interface HeartbeatReport {
     realtime: boolean
     daemonHealthy: boolean
     engine: string
+    /** What scans: `native`, `socket`, or `baseline` (the EICAR test signature only). */
+    coverage?: 'native' | 'socket' | 'baseline'
+    /** Why the configured engine is not scanning, when it is not. */
+    degradedReason?: string | null
     fullDiskAccess?: boolean
     watchedPaths?: string[]
     signaturesUpdatedAt?: string | null

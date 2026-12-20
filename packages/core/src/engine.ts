@@ -33,9 +33,28 @@ export const EICAR_SIGNATURE = 'Eicar-Test-Signature'
 
 export type EngineTransport = 'in-process' | 'socket' | 'cli'
 
+/**
+ * What actually scans:
+ * - `native`: the zav engine over FFI with a signature database;
+ * - `socket`: a clamd-compatible daemon;
+ * - `baseline`: only the built-in EICAR test signature, which detects no real malware.
+ */
+export type EngineCoverage = 'native' | 'socket' | 'baseline'
+
+/** Raised by `open()` when a configured scanner cannot be used and the policy is fail-closed. */
+export class EngineUnavailableError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'EngineUnavailableError'
+  }
+}
+
 export interface EngineClientOptions {
   transport?: EngineTransport
-  /** Path to compiled `.zavdb` database for in-process FFI or `zav` CLI. */
+  /**
+   * Path to compiled `.zavdb` database for in-process FFI or `zav` CLI. Defaults to
+   * `GUARDIAN_ZAV_DB`. Without one, in-process scanning has only the EICAR test signature.
+   */
   dbPath?: string
   /** Allow unsigned locally compiled `.zavdb` files (development/testing only). */
   allowUnsignedDb?: boolean
@@ -549,26 +568,66 @@ export class EngineClient {
   private readonly options: EngineClientOptions
   private ffiEngine: ZavFfiEngine | null = null
   private engineVersionLabel = 'guardian-core/0.1.0'
+  private unavailableReason: string | null = null
 
   constructor(options: EngineClientOptions = {}) {
-    this.options = options
+    const envDb = process.env.GUARDIAN_ZAV_DB?.trim()
+    this.options = { ...options, dbPath: options.dbPath ?? (envDb || undefined) }
     this.transport = options.transport
       ?? (options.socketPath || options.tcpPort ? 'socket' : 'in-process')
   }
 
-  /** Initialize the in-process FFI handle if configured and available. */
+  /**
+   * Open the in-process zav engine on the configured database.
+   *
+   * A configured database the engine cannot use is never quietly replaced by the EICAR-only
+   * baseline. With a fail-closed policy (the default) this throws `EngineUnavailableError`.
+   * Otherwise the client scans with the baseline and `coverage()` reports why.
+   */
   async open(): Promise<void> {
-    if (this.transport !== 'in-process')
+    if (this.transport !== 'in-process' || this.ffiEngine)
       return
+    this.unavailableReason = null
+    const dbPath = this.options.dbPath
+    if (!dbPath)
+      return
+
     const loader = this.options.ffiLoader ?? tryLoadZavFfi
     const mod = await loader()
-    if (mod && this.options.dbPath) {
-      this.ffiEngine = await mod.open(this.options.dbPath, {
-        allowUnsigned: this.options.allowUnsignedDb ?? false,
-        detectPua: this.options.detectPua ?? false,
-        maxFileSize: this.options.policy?.limits.maxFileSize,
-      })
-      this.engineVersionLabel = typeof mod.version === 'function' ? `zav-ffi/${mod.version()}` : 'zav-ffi'
+    if (!mod) {
+      this.unavailableReason = 'the native zav engine (@zig-utils/anti-virus) could not be loaded'
+    }
+    else {
+      try {
+        this.ffiEngine = await mod.open(dbPath, {
+          allowUnsigned: this.options.allowUnsignedDb ?? false,
+          detectPua: this.options.detectPua ?? false,
+          maxFileSize: this.options.policy?.limits.maxFileSize,
+        })
+        this.engineVersionLabel = typeof mod.version === 'function' ? `zav-ffi/${mod.version()}` : 'zav-ffi'
+      }
+      catch (err) {
+        this.unavailableReason = `the signature database ${dbPath} could not be opened: ${err instanceof Error ? err.message : String(err)}`
+      }
+    }
+
+    if (this.unavailableReason && (this.options.policy?.failClosed ?? true))
+      throw new EngineUnavailableError(`Scanner unavailable: ${this.unavailableReason}. The policy is fail-closed, so nothing was scanned.`)
+  }
+
+  /**
+   * What is actually scanning, and, when a configured database could not be used, why. Callers
+   * that report health must not call `baseline` healthy: it detects no real malware.
+   */
+  coverage(): { mode: EngineCoverage, degradedReason: string | null } {
+    if (this.transport === 'socket')
+      return { mode: 'socket', degradedReason: null }
+    if (this.ffiEngine)
+      return { mode: 'native', degradedReason: null }
+    return {
+      mode: 'baseline',
+      degradedReason: this.unavailableReason
+        ?? (this.options.dbPath ? 'the engine has not been opened' : 'no signature database is configured (pass --db or set GUARDIAN_ZAV_DB)'),
     }
   }
 
@@ -621,6 +680,21 @@ export class EngineClient {
       return 'RELOADING'
     }
     return 'RELOADED'
+  }
+
+  /**
+   * The rescan a restore needs: the matching signature, or null when the file is clean. Only a
+   * real engine can call a file clean, so a clean verdict from the EICAR-only baseline throws
+   * `EngineUnavailableError` instead of approving the restore.
+   */
+  async restoreVerdict(bytes: Uint8Array): Promise<string | null> {
+    const verdict = await this.scanBuffer(bytes)
+    if (!verdict.clean)
+      return verdict.signature ?? 'Unknown.Signature'
+    const { mode, degradedReason } = this.coverage()
+    if (mode === 'baseline')
+      throw new EngineUnavailableError(`Cannot confirm the file is clean: ${degradedReason}. Restore with the signature override to accept the risk.`)
+    return null
   }
 
   /** Scan an in-memory buffer via FFI, socket INSTREAM, or built-in baseline scanner. */
