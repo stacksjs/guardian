@@ -34,9 +34,6 @@ const RAW_OUTPUT_ALLOWED: Record<string, { expression: string, reason: string }[
     { expression: 'page.sharedConsole.tokensCss', reason: 'zig-waf console CSS, vendored and digest-checked' },
     { expression: 'page.sharedConsole.fleetOverviewHtml', reason: 'HTML rendered by the escaping FleetOverview template' },
   ],
-  'resources/emails/order-confirmation.stx': [
-    { expression: 'itemRows', reason: 'rows the sending code renders from the order, the scaffold email\'s contract' },
-  ],
 }
 
 function walk(dir: string, out: string[] = []): string[] {
