@@ -27,6 +27,7 @@ import {
   type ScanReport,
   type Severity,
   createScanReport,
+  currentPlatform,
   cveExposuresToCycloneDxVex,
   detectionsToSarif,
   enrolmentServerUrl,
@@ -215,14 +216,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024)
     return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`
-}
-
-function currentPlatform(): HostPlatform {
-  if (process.platform === 'darwin')
-    return 'macos'
-  if (process.platform === 'win32')
-    return 'windows'
-  return 'linux'
 }
 
 export interface ScanCommandOptions {

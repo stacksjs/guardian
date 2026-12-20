@@ -20,7 +20,6 @@ import {
   type DetectionReport,
   type DetectionSource,
   type HostCheckReport,
-  type HostPlatform,
   type ScanReport,
   type ScanTrigger,
   type Severity,
@@ -653,14 +652,6 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
   }
   results.sort()
   return { files: results, unreadable }
-}
-
-function currentPlatform(): HostPlatform {
-  if (process.platform === 'darwin')
-    return 'macos'
-  if (process.platform === 'win32')
-    return 'windows'
-  return 'linux'
 }
 
 export class EngineClient {

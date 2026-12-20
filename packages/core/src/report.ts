@@ -11,6 +11,15 @@ export type DetectionAction = 'reported' | 'blocked' | 'quarantined' | 'deleted'
 export type ScanTrigger = 'manual' | 'scheduled' | 'upload' | 'realtime' | 'mail'
 export const HOST_PLATFORMS = ['linux', 'macos', 'windows'] as const
 export type HostPlatform = typeof HOST_PLATFORMS[number]
+
+/** The platform this process runs on, as a report names it. */
+export function currentPlatform(): HostPlatform {
+  if (process.platform === 'darwin')
+    return 'macos'
+  if (process.platform === 'win32')
+    return 'windows'
+  return 'linux'
+}
 export const HOST_ROLES = ['server', 'desktop'] as const
 export type HostRole = typeof HOST_ROLES[number]
 
