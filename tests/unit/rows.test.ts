@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { jsonArray, jsonColumn, jsonObject } from '../../app/Guardian/rows'
+import { flag, jsonArray, jsonColumn, jsonObject } from '../../app/Guardian/rows'
 
 describe('JSON column readers', () => {
   it('read text the way SQLite returns it, and values a driver already parsed', () => {
@@ -27,5 +27,14 @@ describe('JSON column readers', () => {
     expect(jsonObject([1, 2])).toBeNull()
     expect(jsonObject('3')).toBeNull()
     expect(jsonObject('null')).toBeNull()
+  })
+})
+
+describe('flag', () => {
+  it('reads a boolean column from any driver', () => {
+    expect(flag(1)).toBe(true)
+    expect(flag(true)).toBe(true)
+    for (const raw of [0, false, null, undefined, '1', 2])
+      expect(flag(raw)).toBe(false)
   })
 })

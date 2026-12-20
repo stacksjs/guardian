@@ -13,6 +13,7 @@ import { getOverviewData } from './operator-api'
 import { isHostStale, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 import { createFederatedWafClient } from './waf-federation'
+import { flag } from './rows'
 
 export interface HealthCheckOptions {
   nowMs?: number
@@ -127,7 +128,7 @@ function fleetHealthCounts(nowMs: number): { totalHosts: number, staleHosts: num
     totalHosts: hosts.length,
     staleHosts,
     staleThresholdMinutes,
-    feedRecordsEnabled: feeds.some(f => f.enabled === true || f.enabled === 1),
+    feedRecordsEnabled: feeds.some(f => flag(f.enabled)),
   }
 }
 
@@ -273,7 +274,7 @@ export function renderPrometheusMetrics(nowMs = Date.now()): string {
   let kevTrue = 0
   let kevFalse = 0
   for (const e of exposures) {
-    if (e.kev === true || e.kev === 1)
+    if (flag(e.kev))
       kevTrue += Number(e.n)
     else
       kevFalse += Number(e.n)

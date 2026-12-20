@@ -11,6 +11,7 @@ import { recordAudit } from './audit'
 import { escapeSecLang } from './waf-enforcement'
 import type { ZigWafFleetClient } from './waf-client.generated'
 import { type ControllerOverride, createFederatedWafClient } from './waf-federation'
+import { flag } from './rows'
 
 export interface VirtualPatchTemplate {
   packages: string[]
@@ -160,7 +161,7 @@ export function proposeVirtualPatchesForHost(hostId: number): VirtualPatchDto[] 
   const now = new Date().toISOString()
 
   for (const exp of exposures) {
-    const kev = exp.kev === true || exp.kev === 1
+    const kev = flag(exp.kev)
     const severity = String(exp.severity ?? 'medium')
     const ecosystem = String(exp.ecosystem ?? '')
     const pkg = String(exp.package ?? '')

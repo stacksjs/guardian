@@ -30,7 +30,7 @@ import {
   updateSiteGraduationChecks,
 } from './waf-enforcement'
 import { listFederatedNodes } from './waf-federation'
-import { jsonColumn, jsonObject } from './rows'
+import { flag, jsonColumn, jsonObject } from './rows'
 import type { WafExclusionSample } from '../../resources/functions/waf-exclusion'
 
 /** Fleet-wide overview metrics for the dashboard home screen (P10.06). */
@@ -88,7 +88,7 @@ export function getOverviewData(nowMs = Date.now()) {
   let totalExposures = 0
   for (const records of loaded.values()) {
     openCriticalFindings += records.findings.filter(f => isFindingOpen(f, nowMs) && String(f.severity) === 'critical').length
-    kevExposureCount += records.exposures.filter(e => e.kev === true || e.kev === 1).length
+    kevExposureCount += records.exposures.filter(e => flag(e.kev)).length
     totalExposures += records.exposures.length
   }
   const heldQuarantineCount = Number(db.selectFrom('quarantine_items').where('state', '=', 'held').count())
@@ -108,7 +108,7 @@ export function getOverviewData(nowMs = Date.now()) {
       name: String(f.name),
       source: String(f.source),
       version: f.version ? String(f.version) : null,
-      enabled: f.enabled === true || f.enabled === 1,
+      enabled: flag(f.enabled),
       lastUpdatedAt: updatedAt,
       ageHours,
     }
@@ -426,7 +426,7 @@ export function listQuarantineItems(filter: { state?: string, hostId?: number, i
       state: String(q.state ?? 'held'),
       restoredAt: q.restored_at ? String(q.restored_at) : null,
       restoredBy: q.restored_by ? String(q.restored_by) : null,
-      restoreOverride: q.restore_override === true || q.restore_override === 1,
+      restoreOverride: flag(q.restore_override),
       restoreReason: q.restore_reason ? String(q.restore_reason) : null,
       deletedAt: q.deleted_at ? String(q.deleted_at) : null,
       deletedBy: q.deleted_by ? String(q.deleted_by) : null,
@@ -689,7 +689,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
   }))
 
   const exposures = (db.selectFrom('cve_exposures').selectAll().where('host_id', '=', hostId).get() as Array<Record<string, unknown>>)
-    .sort((a, b) => Number(b.kev === true || b.kev === 1) - Number(a.kev === true || a.kev === 1) || Number(b.cvss ?? 0) - Number(a.cvss ?? 0))
+    .sort((a, b) => Number(flag(b.kev)) - Number(flag(a.kev)) || Number(b.cvss ?? 0) - Number(a.cvss ?? 0))
 
   const wafEvents = db.selectFrom('waf_events').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(100).get() as Array<Record<string, unknown>>
   const sites = [...new Set(wafEvents.map(w => String(w.site)))]
@@ -716,7 +716,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
     scans,
     cveSummary: {
       total: exposures.length,
-      kev: exposures.filter(e => e.kev === true || e.kev === 1).length,
+      kev: exposures.filter(e => flag(e.kev)).length,
       critical: exposures.filter(e => String(e.severity) === 'critical').length,
       topExposures: exposures.slice(0, 10),
     },
@@ -1001,7 +1001,7 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
   }>()
 
   for (const r of rows) {
-    const kev = r.kev === true || r.kev === 1
+    const kev = flag(r.kev)
     const cveId = String(r.cve_id)
     const pkg = String(r.package)
     const ecosystem = String(r.ecosystem)
@@ -1222,7 +1222,7 @@ export function listSignatureFeeds(nowMs = Date.now()) {
       source: String(f.source),
       kind: f.kind ? String(f.kind) : null,
       version: f.version ? String(f.version) : null,
-      enabled: f.source === 'malwarebazaar' ? settings.malwareBazaarEnabled : (f.enabled === true || f.enabled === 1),
+      enabled: f.source === 'malwarebazaar' ? settings.malwareBazaarEnabled : flag(f.enabled),
       lastUpdatedAt: updatedAt,
       ageHours,
       sha256: f.sha256 ? String(f.sha256) : null,
@@ -1299,7 +1299,7 @@ export function listPoliciesWithAssignments() {
       description: p.description ? String(p.description) : null,
       surfaces: jsonColumn<string[]>(p.surfaces, []),
       exclusions: jsonColumn<string[]>(p.exclusions, []),
-      failClosed: p.fail_closed === true || p.fail_closed === 1,
+      failClosed: flag(p.fail_closed),
       limits: jsonColumn<Record<string, unknown>>(p.limits, {}),
       schedule: p.schedule ? String(p.schedule) : null,
       suppressions: jsonColumn<unknown[]>(p.suppressions, []),

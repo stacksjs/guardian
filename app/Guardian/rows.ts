@@ -1,6 +1,8 @@
 /**
  * Reading Guardian's own columns back out of a database row.
  *
+ * A boolean column comes back as 0 or 1 from SQLite and MySQL, and as true or false from Postgres.
+ *
  * A JSON column comes back as text from SQLite and MySQL, and already parsed from Postgres's json
  * types, so every reader takes either. None of them throws: a value that does not parse reads as
  * the fallback, which is what every caller wanted from its own copy of this code.
@@ -30,4 +32,9 @@ export function jsonObject(raw: unknown): Record<string, unknown> | null {
 export function jsonArray(raw: unknown): unknown[] {
   const value = jsonColumn<unknown>(raw, [])
   return Array.isArray(value) ? value : []
+}
+
+/** A boolean column, from any driver. */
+export function flag(raw: unknown): boolean {
+  return raw === true || raw === 1
 }

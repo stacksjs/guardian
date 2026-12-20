@@ -10,7 +10,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { isWafSite } from './ingest'
 import { parseUtcMs } from './risk-score'
-import { jsonArray } from './rows'
+import { flag, jsonArray } from './rows'
 import type { WafRuleExclusion } from '../../resources/functions/waf-exclusion'
 import { isSafePattern } from '../../resources/functions/waf-exclusion'
 
@@ -253,12 +253,12 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
     inboundThreshold: Number(row.inbound_threshold ?? 5),
     outboundThreshold: Number(row.outbound_threshold ?? 4),
     detectionStartedAt: row.detection_started_at ? String(row.detection_started_at) : null,
-    crsGatesPassed: row.crs_gates_passed === true || row.crs_gates_passed === 1,
+    crsGatesPassed: flag(row.crs_gates_passed),
     fpRate: Number(row.fp_rate ?? 0),
     maxFpRate: Number(row.max_fp_rate ?? 0.01),
     minDetectionDays: Number(row.min_detection_days ?? 7),
     exclusions,
-    exclusionsReviewed: row.exclusions_reviewed === true || row.exclusions_reviewed === 1,
+    exclusionsReviewed: flag(row.exclusions_reviewed),
     graduatedBy: row.graduated_by ? String(row.graduated_by) : null,
     graduatedAt: row.graduated_at ? String(row.graduated_at) : null,
     rollbackReason: row.rollback_reason ? String(row.rollback_reason) : null,

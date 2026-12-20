@@ -7,6 +7,7 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { raw } from '@stacksjs/query-builder'
 import { containsPattern } from './sql-text'
+import { flag } from './rows'
 
 export interface FleetSearchResults {
   query: string
@@ -82,7 +83,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
         package: String(r.package),
         ecosystem: String(r.ecosystem),
         severity: String(r.severity ?? 'medium'),
-        kev: r.kev === true || r.kev === 1,
+        kev: flag(r.kev),
         href: `/dashboard/vulnerabilities?cve=${encodeURIComponent(String(r.cve_id))}`,
       })
     }

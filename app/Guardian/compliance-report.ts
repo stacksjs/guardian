@@ -13,7 +13,7 @@ import {
 import { listAuditLogs } from './audit'
 import { getOverviewData, getWafOverview, listCveExposures, listHosts, listQuarantineItems, policyFromRequest } from './operator-api'
 import { isFindingOpen, parseUtcMs } from './risk-score'
-import { jsonColumn } from './rows'
+import { flag, jsonColumn } from './rows'
 
 export interface CompliancePostureReport {
   generatedAt: string
@@ -107,7 +107,7 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
   const suppressionAudit: CompliancePostureReport['findings']['suppressionAudit'] = []
 
   for (const f of rawFindings) {
-    const isSup = f.suppressed === true || f.suppressed === 1
+    const isSup = flag(f.suppressed)
     const expStr = f.suppression_expires_at ? String(f.suppression_expires_at) : null
     const expMs = parseUtcMs(expStr)
     const isExpired = isSup && Number.isFinite(expMs) && expMs <= nowMs
@@ -355,7 +355,7 @@ function loadSavedPolicyById(policyId: number): GuardianPolicy {
     return parsePolicy({
       name: String(row.name),
       description: row.description ? String(row.description) : undefined,
-      failClosed: row.fail_closed === true || row.fail_closed === 1,
+      failClosed: flag(row.fail_closed),
       exclusions: jsonColumn(row.exclusions, []),
       limits: jsonColumn(row.limits, {}),
       surfaces: jsonColumn(row.surfaces, {}),

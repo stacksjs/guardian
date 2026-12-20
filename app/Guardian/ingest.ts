@@ -21,7 +21,7 @@ import { recordAudit } from './audit'
 import { isSuppressionActive, parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
-import { jsonArray, jsonObject } from './rows'
+import { flag, jsonArray, jsonObject } from './rows'
 
 export const ENROLMENT_PREFIX = 'gde_'
 export const CREDENTIAL_PREFIX = 'gdh_'
@@ -356,7 +356,7 @@ export function listPendingCommandsForHost(hostId: number): HostCommandDto[] {
     kind: String(r.kind) as HostCommandDto['kind'],
     payload: jsonObject(r.payload),
     status: String(r.status) as HostCommandDto['status'],
-    overrideSignature: r.override_signature === true || r.override_signature === 1,
+    overrideSignature: flag(r.override_signature),
     reason: r.reason ? String(r.reason) : null,
     issuedBy: r.issued_by ? String(r.issued_by) : null,
     createdAt: r.created_at ? String(r.created_at) : null,
@@ -477,7 +477,7 @@ export function resolveHostPolicy(host: HostRow): {
         description: row.description ? String(row.description) : null,
         surfaces: jsonArray(row.surfaces),
         exclusions: jsonArray(row.exclusions),
-        failClosed: row.fail_closed === true || row.fail_closed === 1,
+        failClosed: flag(row.fail_closed),
         limits: jsonObject(row.limits) ?? {},
         schedule: row.schedule ? String(row.schedule) : null,
         suppressions: jsonArray(row.suppressions),

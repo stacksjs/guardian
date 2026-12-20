@@ -14,6 +14,7 @@
 import { parseUtcMs } from '../../packages/core/src/time'
 import { getSetting } from './settings'
 import type { Severity } from './severity'
+import { flag } from './rows'
 
 /** Stored timestamps are read as UTC, with the same function the host agent uses. */
 export { parseUtcMs }
@@ -64,7 +65,7 @@ const DETECTION_WEIGHT: Record<Severity, number> = {
 
 /** Whether a finding row's suppression is in force: set, and not past its expiry. */
 export function isSuppressionActive(row: Record<string, unknown>, nowMs: number): boolean {
-  if (!(row.suppressed === true || row.suppressed === 1))
+  if (!flag(row.suppressed))
     return false
   const expiresMs = parseUtcMs(row.suppression_expires_at ? String(row.suppression_expires_at) : null)
   return !(Number.isFinite(expiresMs) && expiresMs <= nowMs)
@@ -130,7 +131,7 @@ export function computeHostRiskFromRecords(input: {
   let cvePenalty = 0
   let kevExposures = 0
   for (const c of input.exposures) {
-    const isKev = c.kev === true || c.kev === 1
+    const isKev = flag(c.kev)
     const sev = String(c.severity ?? 'medium') as Severity
     if (isKev) {
       kevExposures++
