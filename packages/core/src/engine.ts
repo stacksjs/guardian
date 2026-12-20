@@ -78,6 +78,7 @@ export interface EngineClientOptions {
 
 export interface ZavFfiWatchEvent {
   path: string | null
+  outcome?: ScanOutcome
   clean: boolean
   signature: string | null
   containerPath: string | null
@@ -109,15 +110,39 @@ export interface ZavFfiModule {
   open(dbPath: string, options?: ZavFfiOpenOptions): Promise<ZavFfiEngine> | ZavFfiEngine
 }
 
+/** A verdict from an engine module, which may predate `outcome`. */
+export type ZavFfiVerdict = Omit<BufferScanVerdict, 'outcome'> & { outcome?: ScanOutcome }
+
 export interface ZavFfiEngine {
-  scanBuffer(bytes: Uint8Array): Promise<BufferScanVerdict> | BufferScanVerdict
-  scanPath?(filePath: string): Promise<BufferScanVerdict> | BufferScanVerdict
+  scanBuffer(bytes: Uint8Array): Promise<ZavFfiVerdict> | ZavFfiVerdict
+  scanPath?(filePath: string): Promise<ZavFfiVerdict> | ZavFfiVerdict
   reload?(dbPath: string): Promise<void> | void
   watch?(options: ZavFfiWatchOptions): ZavFfiWatcherHandle | null
   close?(): Promise<void> | void
 }
 
+/**
+ * What a scan concluded. `limited` means a size, depth or time limit stopped it and `error` that
+ * it failed: neither is clean, and neither found anything.
+ */
+export type ScanOutcome = 'clean' | 'infected' | 'limited' | 'error'
+
+/**
+ * The outcome of a verdict that may not say: clean, a signature (infected), or neither, which a
+ * scan cannot count as clean.
+ */
+export function verdictOutcome(verdict: { outcome?: ScanOutcome, clean: boolean, signature: string | null }): ScanOutcome {
+  return verdict.outcome ?? (verdict.clean ? 'clean' : verdict.signature ? 'infected' : 'error')
+}
+
+function withOutcome(verdict: ZavFfiVerdict): BufferScanVerdict {
+  const outcome = verdictOutcome(verdict)
+  return { ...verdict, outcome, clean: outcome === 'clean' }
+}
+
 export interface BufferScanVerdict {
+  outcome: ScanOutcome
+  /** `outcome === 'clean'`. */
   clean: boolean
   signature: string | null
   source: DetectionSource
@@ -223,6 +248,7 @@ export function scanBufferBaseline(bytes: Uint8Array): BufferScanVerdict {
   const digest = sha256Hex(bytes)
   if (bytesContainAscii(bytes, EICAR_TEST_STRING)) {
     return {
+      outcome: 'infected',
       clean: false,
       signature: EICAR_SIGNATURE,
       source: 'clamav',
@@ -239,6 +265,7 @@ export function scanBufferBaseline(bytes: Uint8Array): BufferScanVerdict {
       const gunzipped = zlib.gunzipSync(bytes, { maxOutputLength: 8 * 1024 * 1024 })
       if (bytesContainAscii(new Uint8Array(gunzipped.buffer, gunzipped.byteOffset, gunzipped.byteLength), EICAR_TEST_STRING)) {
         return {
+          outcome: 'infected',
           clean: false,
           signature: EICAR_SIGNATURE,
           source: 'clamav',
@@ -259,6 +286,7 @@ export function scanBufferBaseline(bytes: Uint8Array): BufferScanVerdict {
     for (const entry of inspectZipEntries(bytes)) {
       if (bytesContainAscii(entry.data, EICAR_TEST_STRING)) {
         return {
+          outcome: 'infected',
           clean: false,
           signature: EICAR_SIGNATURE,
           source: 'clamav',
@@ -272,6 +300,7 @@ export function scanBufferBaseline(bytes: Uint8Array): BufferScanVerdict {
   }
 
   return {
+    outcome: 'clean',
     clean: true,
     signature: null,
     source: 'clamav',
@@ -415,12 +444,12 @@ function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null 
         return {
           scanBuffer(bytes: Uint8Array): BufferScanVerdict {
             const res = native.scanBuffer(bytes, opts?.detectPua ? { detectPua: true } : undefined)
-            const clean = res.verdict === 'clean'
             return {
-              clean,
+              outcome: res.verdict,
+              clean: res.verdict === 'clean',
               signature: res.signature,
               source: 'clamav',
-              severity: clean ? 'info' : 'high',
+              severity: res.verdict === 'infected' ? 'high' : 'info',
               containerPath: res.containerPath,
               sha256: sha256Hex(bytes),
               bytes: bytes.byteLength,
@@ -428,19 +457,22 @@ function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null 
           },
           scanPath(filePath: string): BufferScanVerdict {
             const res = native.scanPath(filePath, opts?.detectPua ? { detectPua: true } : undefined)
-            const clean = res.verdict === 'clean'
+            // Only a detection needs the digest, so a clean file is not read a second time.
             let digest = ''
-            try {
-              digest = sha256Hex(new Uint8Array(fs.readFileSync(filePath)))
-            }
-            catch {
-              digest = ''
+            if (res.verdict === 'infected') {
+              try {
+                digest = sha256Hex(new Uint8Array(fs.readFileSync(filePath)))
+              }
+              catch {
+                digest = ''
+              }
             }
             return {
-              clean,
+              outcome: res.verdict,
+              clean: res.verdict === 'clean',
               signature: res.signature,
               source: 'clamav',
-              severity: clean ? 'info' : 'high',
+              severity: res.verdict === 'infected' ? 'high' : 'info',
               containerPath: res.containerPath,
               sha256: digest,
               bytes: res.bytesScanned,
@@ -463,6 +495,7 @@ function adaptNativeModule(loaded: NativeAntiVirusPackage): ZavFfiModule | null 
               onResult(res) {
                 watchOpts.onResult({
                   path: res.path,
+                  outcome: res.verdict,
                   clean: res.verdict === 'clean',
                   signature: res.signature,
                   containerPath: res.containerPath,
@@ -724,8 +757,10 @@ export class EngineClient {
    */
   async restoreVerdict(bytes: Uint8Array): Promise<string | null> {
     const verdict = await this.scanBuffer(bytes)
-    if (!verdict.clean)
+    if (verdict.outcome === 'infected')
       return verdict.signature ?? 'Unknown.Signature'
+    if (verdict.outcome !== 'clean')
+      throw new Error(`Cannot confirm the file is clean: the scan ${verdict.outcome === 'limited' ? 'stopped at a limit' : 'failed'}. Restore with the signature override to accept the risk.`)
     const { mode, degradedReason } = this.coverage()
     if (mode === 'baseline')
       throw new EngineUnavailableError(`Cannot confirm the file is clean: ${degradedReason}. Restore with the signature override to accept the risk.`)
@@ -742,6 +777,7 @@ export class EngineClient {
       if (parsed.error)
         throw new Error(parsed.error)
       return {
+        outcome: parsed.clean ? 'clean' : 'infected',
         clean: parsed.clean,
         signature: parsed.signature,
         source: 'clamav',
@@ -753,7 +789,7 @@ export class EngineClient {
     }
 
     if (this.ffiEngine)
-      return await this.ffiEngine.scanBuffer(bytes)
+      return withOutcome(await this.ffiEngine.scanBuffer(bytes))
 
     return scanBufferBaseline(bytes)
   }
@@ -762,7 +798,7 @@ export class EngineClient {
   async scanFile(filePath: string): Promise<BufferScanVerdict> {
     const resolved = path.resolve(filePath)
     if (this.transport === 'in-process' && this.ffiEngine?.scanPath)
-      return await this.ffiEngine.scanPath(resolved)
+      return withOutcome(await this.ffiEngine.scanPath(resolved))
     const bytes = new Uint8Array(fs.readFileSync(resolved))
     return this.scanBuffer(bytes)
   }
@@ -804,14 +840,22 @@ export class EngineClient {
 
       try {
         const verdict = await this.scanFile(filePath)
+        if (verdict.outcome === 'limited') {
+          limited++
+          continue
+        }
+        if (verdict.outcome === 'error') {
+          errors++
+          continue
+        }
         files++
         totalBytes += verdict.bytes
         opts.onProgress?.({ filesScanned: files, bytesScanned: totalBytes, currentPath: filePath })
-        if (!verdict.clean && verdict.signature) {
+        if (verdict.outcome === 'infected') {
           detections.push({
             path: filePath,
             containerPath: verdict.containerPath ?? null,
-            signature: verdict.signature,
+            signature: verdict.signature ?? 'Unknown.Signature',
             source: verdict.source,
             severity: verdict.severity,
             sha256: verdict.sha256,

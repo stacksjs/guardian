@@ -116,6 +116,41 @@ describe('desktop agent real-time watcher and quarantine (P11.02 & P11.03)', () 
   })
 })
 
+describe('desktop watcher verdicts', () => {
+  it('records a file the engine could not finish scanning as unscanned, not as a threat', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-limited-'))
+    const downloads = path.join(tmpDir, 'Downloads')
+    fs.mkdirSync(downloads, { recursive: true })
+    const notifications: string[] = []
+    const limited = { outcome: 'limited' as const, clean: false, signature: null, source: 'clamav' as const, severity: 'info' as const, sha256: '', bytes: 0, containerPath: null }
+    const agent = new DesktopAgentService({
+      dataDir: path.join(tmpDir, 'data'),
+      watchedFolders: [downloads],
+      debounceMs: 40,
+      onNotification: title => notifications.push(title),
+      engineOptions: {
+        dbPath: '/fake.zavdb',
+        ffiLoader: async () => ({ version: () => 'test', open: () => ({ scanBuffer: () => limited, scanPath: () => limited }) }),
+      },
+    })
+    try {
+      await agent.start()
+      fs.writeFileSync(path.join(downloads, 'huge.iso'), 'too big to finish')
+      const started = Date.now()
+      while (agent.getWatchState().events.length === 0 && Date.now() - started < 2000)
+        await Bun.sleep(40)
+      expect(agent.getWatchState().events[0]).toMatchObject({ action: 'unscanned', clean: false })
+      expect((await agent.getStatus()).threats.recentDetections).toBe(0)
+      expect(agent.listQuarantine()).toEqual([])
+      expect(notifications).toEqual([])
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('desktop agent settings (P0 #3)', () => {
   it('never returns the enrolment credential to the window', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-settings-'))

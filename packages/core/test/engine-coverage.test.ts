@@ -13,7 +13,7 @@ function policy(failClosed: boolean) {
   return { ...defaultPolicy(), failClosed }
 }
 
-const cleanVerdict: BufferScanVerdict = { clean: true, signature: null, source: 'guardian', severity: 'info', sha256: '', bytes: 0, containerPath: null }
+const cleanVerdict: BufferScanVerdict = { outcome: 'clean', clean: true, signature: null, source: 'guardian', severity: 'info', sha256: '', bytes: 0, containerPath: null }
 
 function fakeModule(open: (dbPath: string) => ZavFfiEngine): () => Promise<ZavFfiModule> {
   return async () => ({ version: () => 'test', open })
@@ -163,5 +163,38 @@ describe('what a scan counts', () => {
     finally {
       fs.chmodSync(path.join(locked, 'inner'), 0o700)
     }
+  })
+
+  it('counts limited and failed engine verdicts as such, never as scanned or clean', async () => {
+    const tree = path.join(dir, 'verdicts')
+    fs.mkdirSync(tree)
+    for (const name of ['big.bin', 'broken.bin', 'old-module.bin', 'ok.txt'])
+      fs.writeFileSync(path.join(tree, name), name)
+    const verdicts: Record<string, Partial<BufferScanVerdict>> = {
+      'big.bin': { outcome: 'limited', clean: false, signature: null },
+      'broken.bin': { outcome: 'error', clean: false, signature: null },
+      // An engine module from before outcomes: not clean and no signature is a failure.
+      'old-module.bin': { outcome: undefined, clean: false, signature: null },
+      'ok.txt': { outcome: 'clean', clean: true, signature: null },
+    }
+    const engine = new EngineClient({
+      dbPath: '/db.zavdb',
+      ffiLoader: fakeModule(() => ({
+        scanBuffer: () => cleanVerdict,
+        scanPath: filePath => ({ ...cleanVerdict, ...verdicts[path.basename(filePath)] }),
+      })),
+    })
+    await engine.open()
+    const report = await engine.scanPaths([tree])
+    expect({ files: report.files, limited: report.limited, errors: report.errors, infected: report.infected }).toEqual({ files: 1, limited: 1, errors: 2, infected: 0 })
+  })
+
+  it('does not approve a restore the engine could not finish scanning', async () => {
+    const engine = new EngineClient({
+      dbPath: '/db.zavdb',
+      ffiLoader: fakeModule(() => ({ scanBuffer: () => ({ ...cleanVerdict, outcome: 'limited', clean: false }) })),
+    })
+    await engine.open()
+    await expect(engine.restoreVerdict(clean)).rejects.toThrow('the scan stopped at a limit')
   })
 })

@@ -20,6 +20,7 @@ import {
   type GuardianPolicy,
   type HostCheckReport,
   QuarantineStore,
+  type ScanOutcome,
   type ScanReport,
   type Severity,
   type ZavFfiWatcherHandle,
@@ -28,6 +29,7 @@ import {
   loadPolicyFromFile,
   saveEnrolmentConfig,
   savePolicyToFile,
+  verdictOutcome,
 } from '../../packages/core/src/index'
 import { FULL_DISK_ACCESS_SETTINGS_URL } from './bundle'
 import {
@@ -55,8 +57,11 @@ export interface WatchEventEntry {
   path: string
   clean: boolean
   signature: string | null
-  action: 'clean' | 'quarantined' | 'reported' | 'blocked'
+  /** `unscanned`: a limit stopped the scan or it failed, so the file is neither clean nor a threat. */
+  action: 'clean' | 'quarantined' | 'reported' | 'blocked' | 'unscanned'
 }
+
+const DETECTION_ACTIONS: ReadonlySet<WatchEventEntry['action']> = new Set(['quarantined', 'reported', 'blocked'])
 
 export interface DesktopSettings {
   realtimeEnabled: boolean
@@ -282,7 +287,7 @@ export class DesktopAgentService {
       }
       else if (ev.verdict === 'notify_infected' && ev.signature && fs.existsSync(ev.path)) {
         // FSEvents may already have quarantined it; only act on a file that is still there.
-        this.handleWatchVerdict(ev.path, { clean: false, signature: ev.signature, source: 'clamav', severity: 'high' })
+        this.handleWatchVerdict(ev.path, { outcome: 'infected', signature: ev.signature, source: 'clamav', severity: 'high' })
       }
     }
     return events
@@ -382,11 +387,12 @@ export class DesktopAgentService {
               return
             if (TEMP_DOWNLOAD_SUFFIXES.some(suffix => event.path!.toLowerCase().endsWith(suffix)))
               return
+            const outcome = verdictOutcome(event)
             this.handleWatchVerdict(event.path, {
-              clean: event.clean,
+              outcome,
               signature: event.signature,
               source: 'clamav',
-              severity: event.clean ? 'info' : 'high',
+              severity: outcome === 'infected' ? 'high' : 'info',
             })
           },
         })
@@ -442,11 +448,11 @@ export class DesktopAgentService {
 
   private handleWatchVerdict(
     filePath: string,
-    verdict: { clean: boolean, signature: string | null, source: DetectionSource, severity: Severity },
+    verdict: { outcome: ScanOutcome, signature: string | null, source: DetectionSource, severity: Severity },
   ): void {
-    let action: WatchEventEntry['action'] = 'clean'
+    let action: WatchEventEntry['action'] = verdict.outcome === 'clean' ? 'clean' : 'unscanned'
 
-    if (!verdict.clean && verdict.signature) {
+    if (verdict.outcome === 'infected' && verdict.signature) {
       if (this.settings.quarantineOnDetect && fs.existsSync(filePath)) {
         try {
           this.quarantine.quarantineFile(filePath, {
@@ -469,7 +475,7 @@ export class DesktopAgentService {
       )
     }
 
-    this.recordWatchEvent({ path: filePath, clean: verdict.clean, signature: verdict.signature, action })
+    this.recordWatchEvent({ path: filePath, clean: verdict.outcome === 'clean', signature: verdict.signature, action })
   }
 
   private recordWatchEvent(entry: Omit<WatchEventEntry, 'id' | 'occurredAt'>): void {
@@ -601,7 +607,7 @@ export class DesktopAgentService {
       scanProgress: this.scanProgress,
       threats: {
         quarantinedHeld: heldThreats,
-        recentDetections: this.watchEvents.filter(e => !e.clean).length,
+        recentDetections: this.watchEvents.filter(e => DETECTION_ACTIONS.has(e.action)).length,
       },
       enrolled: enrolled ? { serverUrl: enrolled.serverUrl, hostName: enrolled.hostName } : null,
     }
