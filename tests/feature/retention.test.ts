@@ -261,4 +261,78 @@ describe.skipIf(onPostgres)('automated retention pruning and audit log archival 
     expect(archRes.status).toBe(200)
     expect(archRes.headers.get('content-type')).toContain('application/x-ndjson')
   })
+
+  it('prunes page by page, whatever mix of old and fresh rows and timestamp forms a page holds', () => {
+    const nowMs = Date.parse('2026-12-06T12:00:00Z')
+    const day = 86_400_000
+    const iso = (ms: number) => new Date(ms).toISOString()
+    // The form SQLite's CURRENT_TIMESTAMP and the ORM write: no zone, read as UTC.
+    const plain = (ms: number) => iso(ms).replace('T', ' ').slice(0, 19)
+
+    // Old and fresh events interleaved, so pages of 3 hold every mix, including a page with
+    // nothing to delete between two that have.
+    const pattern = ['old', 'fresh', 'fresh', 'old', 'old', 'old', 'fresh', 'fresh', 'fresh', 'old', 'fresh']
+    pattern.forEach((age, i) => {
+      const at = iso(nowMs - (age === 'old' ? 40 : 1) * day)
+      db.insertInto('waf_events').values({
+        host_id: hostId,
+        event_id: `page-${age}-${i}`,
+        occurred_at: at,
+        site: 'paging.example',
+        rule_id: 942100,
+        anomaly_score: 5,
+        action: 'logged',
+        client_ip: '198.51.100.9',
+        method: 'GET',
+        path: '/',
+        messages: '[]',
+        uuid: crypto.randomUUID(),
+        created_at: at,
+      }).execute()
+    })
+
+    db.insertInto('scans').values({
+      host_id: hostId,
+      scan_key: 'paging-scan',
+      target: '/srv',
+      trigger: 'manual',
+      started_at: iso(nowMs - day),
+      finished_at: iso(nowMs - day),
+      files: 2,
+      bytes: 20,
+      infected: 2,
+      errors: 0,
+      uuid: crypto.randomUUID(),
+      created_at: iso(nowMs - day),
+    }).execute()
+    const scan = db.selectFrom('scans').select(['id']).where('scan_key', '=', 'paging-scan').first() as { id: number }
+    for (const [signature, createdAt] of [['Paging.Old', plain(nowMs - 200 * day)], ['Paging.Fresh', plain(nowMs - 3 * 3_600_000)]] as const) {
+      db.insertInto('detections').values({
+        scan_id: scan.id,
+        path: `/srv/${signature}`,
+        signature,
+        source: 'clamav',
+        severity: 'low',
+        action: 'reported',
+        uuid: crypto.randomUUID(),
+        created_at: createdAt,
+      }).execute()
+    }
+
+    const result = pruneExpiredTelemetry({
+      nowMs,
+      policy: { wafEventsDays: 30, scansDays: 90, detectionsDays: 180, hostCommandsDays: 30, batchSize: 3 },
+      actor: 'test:retention',
+    })
+
+    const oldEvents = pattern.filter(a => a === 'old').length
+    expect(result.deleted.wafEvents).toBe(oldEvents)
+    const left = (db.selectFrom('waf_events').select(['event_id']).where('site', '=', 'paging.example').get() as Array<{ event_id: string }>)
+      .map(e => e.event_id)
+      .sort()
+    expect(left).toEqual(pattern.map((a, i) => `page-${a}-${i}`).filter(id => id.startsWith('page-fresh-')).sort())
+
+    const detections = (db.selectFrom('detections').select(['signature']).where('scan_id', '=', scan.id).get() as Array<{ signature: string }>).map(d => d.signature)
+    expect(detections).toEqual(['Paging.Fresh'])
+  })
 })

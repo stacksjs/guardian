@@ -30,8 +30,11 @@ export interface PruneResult {
     hostCommands: number
   }
   preserved: {
+    /** Detections past retention, kept because a held quarantine item still needs them. */
     heldQuarantineDetections: number
+    /** Scans past retention, kept because a detection still points at them. */
     activeScans: number
+    /** Every audit log row, none of which is ever pruned. */
     auditLogsCount: number
   }
   batchesExecuted: number
@@ -47,16 +50,40 @@ export function getRetentionPolicy(): RetentionPolicy {
   }
 }
 
-function deleteIdsInBatches(table: string, ids: number[], batchSize: number): { deleted: number, batches: number } {
+type Row = Record<string, unknown>
+
+/**
+ * Walk a table in id order, one page of `pageSize` rows at a time, so a prune holds one page in
+ * memory however large the table has grown. `visit` returns the ids on the page to delete, which
+ * are deleted before the next page is read.
+ */
+function pruneInPages(
+  table: string,
+  columns: string[],
+  pageSize: number,
+  visit: (rows: Row[]) => number[],
+): { deleted: number, batches: number } {
   let deleted = 0
   let batches = 0
-  for (let i = 0; i < ids.length; i += batchSize) {
-    const chunk = ids.slice(i, i + batchSize)
-    if (chunk.length === 0)
-      continue
-    db.deleteFrom(table as any).where('id', 'in', chunk).execute()
-    deleted += chunk.length
-    batches++
+  let after = 0
+  for (;;) {
+    const rows = db.selectFrom(table as any)
+      .select(['id', ...columns] as any)
+      .where('id', '>', after)
+      .orderBy('id', 'asc')
+      .limit(pageSize)
+      .get() as Row[]
+    if (rows.length === 0)
+      break
+    after = Number(rows[rows.length - 1]!.id)
+    const ids = visit(rows)
+    if (ids.length > 0) {
+      db.deleteFrom(table as any).where('id', 'in', ids).execute()
+      deleted += ids.length
+      batches++
+    }
+    if (rows.length < pageSize)
+      break
   }
   return { deleted, batches }
 }
@@ -101,87 +128,64 @@ export function pruneExpiredTelemetry(options: {
 
   let totalBatches = 0
 
-  // 1. Prune expired waf_events
-  const wafRows = db.selectFrom('waf_events').select(['id', 'occurred_at', 'created_at']).get() as Array<Record<string, unknown>>
-  const expiredWafIds = wafRows
-    .filter(r => isOlderThan(r.occurred_at ?? r.created_at, wafCutoff))
-    .map(r => Number(r.id))
-  const wafPrune = deleteIdsInBatches('waf_events', expiredWafIds, policy.batchSize)
+  // 1. Expired WAF events.
+  const wafPrune = pruneInPages('waf_events', ['occurred_at', 'created_at'], policy.batchSize, rows =>
+    rows.filter(r => isOlderThan(r.occurred_at ?? r.created_at, wafCutoff)).map(r => Number(r.id)))
   totalBatches += wafPrune.batches
 
-  // 2. Identify detections pinned by active held quarantine items
-  const heldQuarantine = db.selectFrom('quarantine_items').select(['detection_id', 'state']).get() as Array<Record<string, unknown>>
-  const protectedDetectionIds = new Set<number>()
-  for (const q of heldQuarantine) {
-    if (String(q.state) === 'held' && q.detection_id)
-      protectedDetectionIds.add(Number(q.detection_id))
-  }
-
-  // 3. Prune expired detections not pinned by held quarantine items
-  const detRows = db.selectFrom('detections').select(['id', 'scan_id', 'created_at']).get() as Array<Record<string, unknown>>
-  const expiredDetIds: number[] = []
-  const survivingScanIds = new Set<number>()
+  // 2. Expired detections, except those a held quarantine item still needs. Only held items are
+  // loaded, and there are few of them.
+  const protectedDetectionIds = new Set<number>(
+    (db.selectFrom('quarantine_items').select(['detection_id']).where('state', '=', 'held').get() as Row[])
+      .filter(q => q.detection_id !== null && q.detection_id !== undefined)
+      .map(q => Number(q.detection_id)),
+  )
   let heldProtectedCount = 0
-
-  for (const d of detRows) {
-    const id = Number(d.id)
-    const scanId = Number(d.scan_id)
-    if (protectedDetectionIds.has(id)) {
-      heldProtectedCount++
-      survivingScanIds.add(scanId)
-      continue
+  const detPrune = pruneInPages('detections', ['created_at'], policy.batchSize, (rows) => {
+    const expired: number[] = []
+    for (const d of rows) {
+      if (!isOlderThan(d.created_at, detCutoff))
+        continue
+      if (protectedDetectionIds.has(Number(d.id)))
+        heldProtectedCount++
+      else
+        expired.push(Number(d.id))
     }
-    if (isOlderThan(d.created_at, detCutoff)) {
-      expiredDetIds.push(id)
-    }
-    else {
-      survivingScanIds.add(scanId)
-    }
-  }
-
-  // Detach any non-held quarantine items referencing detections we are about to prune.
-  if (expiredDetIds.length > 0) {
-    for (let i = 0; i < expiredDetIds.length; i += policy.batchSize) {
-      const chunk = expiredDetIds.slice(i, i + policy.batchSize)
+    // A quarantine item that is not held goes with its detection.
+    if (expired.length > 0) {
       db.deleteFrom('quarantine_items')
-        .where('detection_id', 'in', chunk)
+        .where('detection_id', 'in', expired)
         .where('state', '!=', 'held')
         .execute()
     }
-  }
-
-  const detPrune = deleteIdsInBatches('detections', expiredDetIds, policy.batchSize)
+    return expired
+  })
   totalBatches += detPrune.batches
 
-  // 4. Prune expired scans that have no remaining child detections
-  const scanRows = db.selectFrom('scans').select(['id', 'finished_at', 'started_at', 'created_at']).get() as Array<Record<string, unknown>>
-  const expiredScanIds: number[] = []
+  // 3. Expired scans with no detection left.
   let activeScansPreserved = 0
-
-  for (const s of scanRows) {
-    const id = Number(s.id)
-    if (survivingScanIds.has(id)) {
-      activeScansPreserved++
-      continue
-    }
-    if (isOlderThan(s.finished_at ?? s.started_at ?? s.created_at, scanCutoff))
-      expiredScanIds.push(id)
-  }
-
-  const scanPrune = deleteIdsInBatches('scans', expiredScanIds, policy.batchSize)
+  const scanPrune = pruneInPages('scans', ['finished_at', 'started_at', 'created_at'], policy.batchSize, (rows) => {
+    const old = rows.filter(r => isOlderThan(r.finished_at ?? r.started_at ?? r.created_at, scanCutoff)).map(r => Number(r.id))
+    if (old.length === 0)
+      return []
+    const stillUsed = new Set<number>(
+      (db.selectFrom('detections').select(['scan_id']).where('scan_id', 'in', old).get() as Row[]).map(d => Number(d.scan_id)),
+    )
+    activeScansPreserved += stillUsed.size
+    return old.filter(id => !stillUsed.has(id))
+  })
   totalBatches += scanPrune.batches
 
-  // 5. Expire commands left open too long, then prune finished host_commands older than retention
+  // 4. Expire commands left open too long, then prune finished commands older than retention.
   expireHostCommands(nowMs)
-  const cmdRows = db.selectFrom('host_commands').select(['id', 'status', 'completed_at', 'updated_at', 'created_at']).get() as Array<Record<string, unknown>>
-  const expiredCmdIds = cmdRows
-    .filter(c => FINISHED_COMMAND_STATUSES.has(String(c.status)) && isOlderThan(c.completed_at ?? c.updated_at ?? c.created_at, cmdCutoff))
-    .map(c => Number(c.id))
-  const cmdPrune = deleteIdsInBatches('host_commands', expiredCmdIds, policy.batchSize)
+  const cmdPrune = pruneInPages('host_commands', ['status', 'completed_at', 'updated_at', 'created_at'], policy.batchSize, rows =>
+    rows
+      .filter(c => FINISHED_COMMAND_STATUSES.has(String(c.status)) && isOlderThan(c.completed_at ?? c.updated_at ?? c.created_at, cmdCutoff))
+      .map(c => Number(c.id)))
   totalBatches += cmdPrune.batches
 
-  // 6. Audit logs are NEVER pruned; count them for the summary
-  const auditRows = db.selectFrom('audit_logs').select(['id']).get() as Array<{ id: number }>
+  // 5. Audit logs are never pruned; count them for the summary.
+  const auditLogsCount = Number(db.selectFrom('audit_logs').count())
 
   const result: PruneResult = {
     executedAt: new Date(nowMs).toISOString(),
@@ -195,7 +199,7 @@ export function pruneExpiredTelemetry(options: {
     preserved: {
       heldQuarantineDetections: heldProtectedCount,
       activeScans: activeScansPreserved,
-      auditLogsCount: auditRows.length,
+      auditLogsCount,
     },
     batchesExecuted: totalBatches,
   }
