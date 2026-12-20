@@ -52,7 +52,7 @@ export interface DetectionGroup {
 }
 
 /** How many detections one list response holds, by default and at most. */
-export const DETECTION_PAGE = { default: 200, max: 1000 }
+const DETECTION_PAGE = { default: 200, max: 1000 }
 const DETECTION_SCAN_PAGE = 500
 
 /**

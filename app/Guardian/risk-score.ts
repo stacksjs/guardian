@@ -45,7 +45,7 @@ export interface HostRiskScore {
   }
 }
 
-export const RISK_FORMULA_DOC = '100 - min(45, findings) - min(40, KEV*25) - min(20, non-KEV CVEs) - min(35, 7d detections) - min(15, 24h WAF anomalies) - (stale ? 15 : 0)'
+const RISK_FORMULA_DOC = '100 - min(45, findings) - min(40, KEV*25) - min(20, non-KEV CVEs) - min(35, 7d detections) - min(15, 24h WAF anomalies) - (stale ? 15 : 0)'
 
 const FINDING_WEIGHT: Record<Severity, number> = {
   info: 0,
@@ -267,9 +267,9 @@ export function computeHostRiskFromRecords(input: {
 }
 
 /** How far back a detection counts against a host's score. */
-export const DETECTION_WINDOW_MS = 7 * 86_400_000
+const DETECTION_WINDOW_MS = 7 * 86_400_000
 /** How far back a WAF anomaly counts against a host's score. */
-export const WAF_WINDOW_MS = 86_400_000
+const WAF_WINDOW_MS = 86_400_000
 /** The anomaly score from which a WAF event counts against a host's score. */
 export const WAF_ANOMALY_THRESHOLD = 5
 

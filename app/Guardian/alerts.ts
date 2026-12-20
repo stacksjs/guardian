@@ -182,7 +182,7 @@ export function verifyAlertSignature(secret: string, timestamp: string, body: st
   return crypto.timingSafeEqual(a, b)
 }
 
-export function listRawAlertChannels(): AlertChannelRecord[] {
+function listRawAlertChannels(): AlertChannelRecord[] {
   return readJsonSetting<AlertChannelRecord[]>(CHANNELS_KEY, [])
 }
 
@@ -203,7 +203,7 @@ function destinationHost(url: string | undefined): string | undefined {
   }
 }
 
-export function toPublicChannel(ch: AlertChannelRecord): PublicAlertChannel {
+function toPublicChannel(ch: AlertChannelRecord): PublicAlertChannel {
   const urlHost = destinationHost(ch.url)
   return {
     id: ch.id,
@@ -306,7 +306,7 @@ function isSingleEmailAddress(value: string): boolean {
  * and `&` as the start of an entity: escaped as Slack asks, so a signature, path or host name
  * sent by a host shows as written and cannot notify a channel or disguise a link.
  */
-export function slackEscape(text: string): string {
+function slackEscape(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 

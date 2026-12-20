@@ -374,7 +374,7 @@ function publishedRow(kind: unknown) {
 }
 
 /** The signed manifest of a kind as served. */
-export function signedManifestFor(kind: unknown): SignedManifest {
+function signedManifestFor(kind: unknown): SignedManifest {
   const { kind: k, row } = publishedRow(kind)
   const manifest = parseManifest(JSON.parse(String(row.manifest)))
   if (manifest.kind !== k)

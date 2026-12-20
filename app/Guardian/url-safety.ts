@@ -30,7 +30,7 @@ const BLOCKED_METADATA_HOSTS = new Set([
 ])
 
 /** The deployment-wide default for webhook destinations on private networks. */
-export function privateWebhooksAllowed(): boolean {
+function privateWebhooksAllowed(): boolean {
   return process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS === 'true'
 }
 

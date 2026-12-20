@@ -276,7 +276,7 @@ export interface PolicySimulationInput {
 }
 
 /** How much one simulation may ask about. */
-export const SIMULATION_LIMITS = { paths: 500, findingKeys: 500 } as const
+const SIMULATION_LIMITS = { paths: 500, findingKeys: 500 } as const
 
 /**
  * A simulation request read from a body, or 422 naming what is wrong. Only the fields below are

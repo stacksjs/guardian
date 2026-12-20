@@ -3,7 +3,7 @@
  */
 import { type AuditChainVerification, verifyAuditLogChain, walkAuditLogs } from './audit'
 
-export const GUARDIAN_SECURITY_HEADERS: Record<string, string> = {
+const GUARDIAN_SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',

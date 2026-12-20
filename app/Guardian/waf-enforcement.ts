@@ -270,8 +270,8 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
  * false-positive rate no higher than this. An operator may hold a site to a stricter bar, never
  * a looser one, so the four gates cannot be talked down to nothing.
  */
-export const GRADUATION_MIN_DETECTION_DAYS = 7
-export const GRADUATION_MAX_FP_RATE = 0.01
+const GRADUATION_MIN_DETECTION_DAYS = 7
+const GRADUATION_MAX_FP_RATE = 0.01
 
 /** Evaluate all 4 mandatory graduation gates for a site. */
 export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs = Date.now()): GraduationEvaluation {

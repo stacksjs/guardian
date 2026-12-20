@@ -10,8 +10,6 @@ export interface RoleAccess {
   canMutate: boolean
 }
 
-export const READ_ONLY_ROLES = ['viewer', 'auditor'] as const
-
 export async function resolveRoleAccess(user: unknown): Promise<RoleAccess> {
   if (!user)
     return { role: 'none', isOperator: false, isViewer: false, canMutate: false }

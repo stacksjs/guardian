@@ -23,17 +23,17 @@ import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
 import { flag, jsonArray, jsonObject } from './rows'
 
-export const ENROLMENT_PREFIX = 'gde_'
-export const CREDENTIAL_PREFIX = 'gdh_'
+const ENROLMENT_PREFIX = 'gde_'
+const CREDENTIAL_PREFIX = 'gdh_'
 /** Largest batch any ingest endpoint accepts. */
-export const MAX_BATCH = 10_000
+const MAX_BATCH = 10_000
 
 function randomSecret(prefix: string): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
   return prefix + Buffer.from(bytes).toString('base64url')
 }
 
-export function hashSecret(secret: string): string {
+function hashSecret(secret: string): string {
   return new Bun.CryptoHasher('sha256').update(secret).digest('hex')
 }
 
@@ -125,7 +125,7 @@ function list(value: unknown, field: string): unknown[] {
 }
 
 /** How long an enrolment token may live: an hour at least, thirty days at most. */
-export const ENROLMENT_TOKEN_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
+const ENROLMENT_TOKEN_TTL_HOURS = { min: 1, max: 720, default: 24 } as const
 
 /** An operator's request for an enrolment token, checked: an optional label and a lifetime in hours. */
 export function parseEnrolmentTokenRequest(body: unknown): { label: string | null, ttlHours: number } {

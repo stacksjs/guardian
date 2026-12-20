@@ -8,7 +8,7 @@
 const NOT_KEYS = new Set(['base64:1234567890', '1234567890', 'base64:', 'changeme', 'secret', 'your-app-key', 'your_app_key', 'placeholder', 'replace-me', 'replace_me', 'app_key', 'default', 'test', 'password'])
 
 /** `buddy key:generate` writes 32 random bytes, base64-encoded; a raw key needs as many characters. */
-export const MIN_APP_KEY_BYTES = 32
+const MIN_APP_KEY_BYTES = 32
 
 /** What is wrong with the key for production, or null when nothing is. */
 export function appKeyProblem(key: string | null | undefined): string | null {

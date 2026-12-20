@@ -43,7 +43,7 @@ export class OutboundBlockedError extends Error {
 type Ipv4 = [number, number, number, number]
 
 /** Dotted-quad IPv4 only; shorthand forms such as `127.1` are not addresses here. */
-export function parseIpv4(address: string): Ipv4 | null {
+function parseIpv4(address: string): Ipv4 | null {
   const parts = address.split('.')
   if (parts.length !== 4)
     return null
@@ -132,7 +132,7 @@ const IPV4_PRIVATE: Array<[Ipv4, number]> = [
   [[203, 0, 113, 0], 24], // documentation
 ]
 
-export function classifyIpv4(ip: Ipv4): AddressClass {
+function classifyIpv4(ip: Ipv4): AddressClass {
   if (IPV4_BLOCKED.some(([base, prefix]) => inIpv4(ip, base, prefix)))
     return 'blocked'
   if (IPV4_PRIVATE.some(([base, prefix]) => inIpv4(ip, base, prefix)))
@@ -144,7 +144,7 @@ function embeddedIpv4(h: number[], from: number): Ipv4 {
   return [h[from]! >> 8, h[from]! & 0xFF, h[from + 1]! >> 8, h[from + 1]! & 0xFF]
 }
 
-export function classifyIpv6(h: number[]): AddressClass {
+function classifyIpv6(h: number[]): AddressClass {
   const zeroUntil = (n: number) => h.slice(0, n).every(x => x === 0)
   if (h.every(x => x === 0))
     return 'blocked' // unspecified

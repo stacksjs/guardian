@@ -9,7 +9,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { decrypt, encrypt, needsReencryption } from '@stacksjs/security'
 import { isLoopbackHost, validateOutboundUrl } from './url-safety'
 
-export const SETTING_DEFAULTS = {
+const SETTING_DEFAULTS = {
   stale_host_minutes: 30,
   correlation_window_minutes: 60,
   waf_controller_url: '',
@@ -27,7 +27,7 @@ export const SETTING_DEFAULTS = {
 export type SettingKey = keyof typeof SETTING_DEFAULTS
 
 /** Settings that hold a secret: stored encrypted, never returned, read with `getSecretSetting`. */
-export const SECRET_SETTINGS = ['waf_controller_token', 'malwarebazaar_api_key'] as const
+const SECRET_SETTINGS = ['waf_controller_token', 'malwarebazaar_api_key'] as const
 export type SecretSettingKey = typeof SECRET_SETTINGS[number]
 export type PlainSettingKey = Exclude<SettingKey, SecretSettingKey>
 
@@ -97,7 +97,7 @@ export function setSetting(key: string, value: string | number | boolean, update
 }
 
 /** Whether a secret setting holds a value, without decrypting it. */
-export function isSecretConfigured(key: SecretSettingKey): boolean {
+function isSecretConfigured(key: SecretSettingKey): boolean {
   return (getSettingRaw(key) ?? '').length > 0
 }
 

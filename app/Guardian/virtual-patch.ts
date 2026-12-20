@@ -25,11 +25,11 @@ export interface VirtualPatchTemplate {
  * Guardian's virtual-patch rules take ids from this band, the lowest one free on the site, so
  * every rule in a site's bundle has its own id and the stored id is the one in the rule.
  */
-export const VPATCH_RULE_ID_FIRST = 108_100
-export const VPATCH_RULE_ID_LAST = 108_999
+const VPATCH_RULE_ID_FIRST = 108_100
+const VPATCH_RULE_ID_LAST = 108_999
 
 /** Starter set of web-facing virtual patch rules for common KEV and critical web stacks. */
-export const VIRTUAL_PATCH_TEMPLATES: readonly VirtualPatchTemplate[] = [
+const VIRTUAL_PATCH_TEMPLATES: readonly VirtualPatchTemplate[] = [
   {
     packages: ['nginx', 'openresty', 'caddy', 'apache2', 'httpd'],
     ruleKind: 'custom_secrule',
@@ -74,9 +74,9 @@ export const VIRTUAL_PATCH_TEMPLATES: readonly VirtualPatchTemplate[] = [
   },
 ]
 
-export const WEB_FACING_ECOSYSTEMS = new Set(['npm', 'pypi', 'go', 'cargo', 'dpkg', 'rpm', 'apk'])
+const WEB_FACING_ECOSYSTEMS = new Set(['npm', 'pypi', 'go', 'cargo', 'dpkg', 'rpm', 'apk'])
 
-export function matchVirtualPatchTemplate(packageName: string): VirtualPatchTemplate | null {
+function matchVirtualPatchTemplate(packageName: string): VirtualPatchTemplate | null {
   const lower = packageName.toLowerCase()
   return VIRTUAL_PATCH_TEMPLATES.find(t => t.packages.some(p => lower === p || lower.startsWith(`${p}-`) || lower.endsWith(`/${p}`))) ?? null
 }

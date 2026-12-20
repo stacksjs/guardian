@@ -29,11 +29,11 @@ import { acquireLock, removeQuietly } from '../../packages/core/src/feeds/files'
 import { runZav, ZavToolError } from '../../packages/core/src/zav-tool'
 
 export const ZAV_BIN_ENV = 'GUARDIAN_ZAV_BIN'
-export const RULES_SOURCE_ENV = 'GUARDIAN_RULES_SOURCE_DIR'
+const RULES_SOURCE_ENV = 'GUARDIAN_RULES_SOURCE_DIR'
 /** Comma-separated OSV ecosystems; unset means `DEFAULT_OSV_ECOSYSTEMS`. */
-export const OSV_ECOSYSTEMS_ENV = 'GUARDIAN_CVE_OSV_ECOSYSTEMS'
+const OSV_ECOSYSTEMS_ENV = 'GUARDIAN_CVE_OSV_ECOSYSTEMS'
 /** Set to `false` to leave NVD out of the index. */
-export const NVD_ENV = 'GUARDIAN_CVE_NVD'
+const NVD_ENV = 'GUARDIAN_CVE_NVD'
 /** zav's own default ecosystems (`zav cve fetch --help`), named explicitly so pruning can match. */
 export const DEFAULT_OSV_ECOSYSTEMS = ['npm', 'PyPI', 'Go', 'crates.io'] as const
 
@@ -47,7 +47,7 @@ export interface CommandResult {
 export type CommandRunner = (argv: string[], options?: { timeoutMs?: number }) => Promise<CommandResult>
 
 /** NVD's API key. Passed to zav only when set; zav uses it for NVD requests and nothing else. */
-export const NVD_API_KEY_ENV = 'NVD_API_KEY'
+const NVD_API_KEY_ENV = 'NVD_API_KEY'
 
 /** What zav needs from the environment: a path, a home and temp dir, locale, proxy and CA settings. */
 const ZAV_ENV_ALLOWLIST = [
@@ -95,7 +95,7 @@ export const runCommand: CommandRunner = (argv, options = {}) => runZav(argv, { 
  * The zav binary: `GUARDIAN_ZAV_BIN`, else `zav` on PATH, else null. A configured path that is
  * not an executable file is null too, never silently replaced by whatever PATH holds.
  */
-export function resolveZav(): string | null {
+function resolveZav(): string | null {
   const configured = process.env[ZAV_BIN_ENV]
   if (configured) {
     try {
@@ -183,7 +183,7 @@ export type RebuildResult = PublishResult & { sources: string[] }
  * Removing `nvd/` removes zav's NVD progress (`nvd/state.json`) with it, so turning NVD back on
  * starts a clean mirror.
  */
-export function pruneFeeds(feedsDir: string, nvd: boolean, osv: readonly string[]): string[] {
+function pruneFeeds(feedsDir: string, nvd: boolean, osv: readonly string[]): string[] {
   if (!nvd)
     rmSync(join(feedsDir, 'nvd'), { recursive: true, force: true })
   const osvDir = join(feedsDir, 'osv')

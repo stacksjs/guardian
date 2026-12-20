@@ -23,7 +23,7 @@ export type SharedWafComponentName =
 
 const COMPONENT_DIR = path.resolve(process.cwd(), 'resources', 'components', 'waf-console')
 
-export function getWafConsoleComponentPath(name: SharedWafComponentName): string {
+function getWafConsoleComponentPath(name: SharedWafComponentName): string {
   return path.join(COMPONENT_DIR, `${name}.stx`)
 }
 
