@@ -9,6 +9,22 @@ const navKey = 'waf'
 const wafData = getWafOverview()
 const fleet = await listFederatedNodes()
 const sharedConsole = await renderWafConsoleSections(wafData, fleet)
+
+// Site names and request paths come from traffic hitting the protected sites,
+// so they never go into an event-handler attribute: the browser decodes the
+// attribute before the handler runs, which would turn a quote in a path into
+// code. Handlers receive positions; the values travel in the serialized
+// client payload, which stx escapes for a script context.
+const sites = wafData.sites.map((site, siteIndex) => ({
+  ...site,
+  siteIndex,
+  topRules: site.topRules.map((rule, ruleIndex) => ({ ...rule, ruleIndex })),
+}))
+const wafTargets = wafData.sites.map(site => ({
+  site: site.site,
+  rules: site.topRules.map(rule => ({ ruleId: rule.ruleId, samplePath: rule.samplePaths[0] ?? '' })),
+}))
+defineClientPayload({ wafTargets })
 </script>
 <script client>
 const activeTab = state<'sites' | 'events' | 'rulesets' | 'wizard' | 'fleet'>('sites')
@@ -21,10 +37,14 @@ const gradReason = state('')
 const message = state('')
 const errorMsg = state('')
 
-function prefillWizard(site: string, ruleId: number, pathPattern: string): void {
-  wizardSite.set(site)
-  wizardRuleId.set(String(ruleId))
-  wizardPath.set(pathPattern)
+function prefillWizard(siteIndex: number, ruleIndex: number): void {
+  const target = wafTargets[siteIndex]
+  const rule = target?.rules[ruleIndex]
+  if (!target || !rule)
+    return
+  wizardSite.set(target.site)
+  wizardRuleId.set(String(rule.ruleId))
+  wizardPath.set(rule.samplePath)
   wizardReason.set('')
   activeTab.set('wizard')
 }
@@ -56,9 +76,12 @@ async function submitExclusion(): Promise<void> {
   }
 }
 
-async function graduateSite(site: string): Promise<void> {
+async function graduateSite(siteIndex: number): Promise<void> {
   errorMsg.set('')
   message.set('')
+  const site = wafTargets[siteIndex]?.site
+  if (!site)
+    return
   try {
     const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/graduate`, {
       method: 'POST',
@@ -75,9 +98,12 @@ async function graduateSite(site: string): Promise<void> {
   }
 }
 
-async function rollbackSite(site: string): Promise<void> {
+async function rollbackSite(siteIndex: number): Promise<void> {
   errorMsg.set('')
   message.set('')
+  const site = wafTargets[siteIndex]?.site
+  if (!site)
+    return
   try {
     const res = await fetch(`/api/operator/waf/sites/${encodeURIComponent(site)}/rollback`, {
       method: 'POST',
@@ -115,14 +141,14 @@ async function rollbackSite(site: string): Promise<void> {
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
 <div :if="activeTab() === 'sites'">
-  @if(wafData.sites.length === 0)
+  @if(sites.length === 0)
     <section class="p-8 text-center gd-panel">
       <h2 class="font-semibold text-base">No WAF events ingested yet</h2>
       <p class="mt-1 text-sm gd-muted">Configure zig-waf OCSF forwarding in ts-cloud to ship site events to Guardian.</p>
     </section>
   @else
     <div class="space-y-6">
-      @foreach(wafData.sites as site)
+      @foreach(sites as site)
         <section class="p-5 gd-panel">
           <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
             <div>
@@ -132,9 +158,9 @@ async function rollbackSite(site: string): Promise<void> {
             <div class="flex gap-2 items-center">
               <span class="gd-badge {{ site.mode === 'blocking' ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ site.mode }}</span>
               @if(site.mode === 'detection')
-                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="graduateSite('{{ site.site }}')" :disabled="{{ !site.checklist.eligible }}">Graduate to blocking</button>
+                <button type="button" class="text-xs gd-btn gd-btn-primary" @click="graduateSite({{ site.siteIndex }})" :disabled="{{ !site.checklist.eligible }}">Graduate to blocking</button>
               @else
-                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackSite('{{ site.site }}')">Roll back to detection</button>
+                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rollbackSite({{ site.siteIndex }})">Roll back to detection</button>
               @endif
             </div>
           </div>
@@ -165,7 +191,7 @@ async function rollbackSite(site: string): Promise<void> {
                   @foreach(site.topRules as rule)
                     <div class="flex items-center justify-between text-xs">
                       <span class="font-mono">Rule {{ rule.ruleId }} ({{ rule.count }} hits, avg {{ rule.avgScore }})</span>
-                      <button type="button" class="text-xs gd-link" @click="prefillWizard('{{ site.site }}', {{ rule.ruleId }}, '{{ rule.samplePaths[0] || '' }}')">Exclude</button>
+                      <button type="button" class="text-xs gd-link" @click="prefillWizard({{ site.siteIndex }}, {{ rule.ruleIndex }})">Exclude</button>
                     </div>
                   @endforeach
                 </div>

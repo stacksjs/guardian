@@ -10,6 +10,12 @@ const navKey = 'settings'
 const settings = getSettingsSnapshot()
 const alertConfig = listAlertConfig()
 const auditLogs = listAuditLogs({ limit: 40 })
+
+// Channel ids are caller-chosen strings, so handlers receive a position and
+// read the id from the escaped client payload instead of an attribute.
+const channels = alertConfig.channels.map((ch, channelIndex) => ({ ...ch, channelIndex }))
+const channelIds = alertConfig.channels.map(ch => ch.id)
+defineClientPayload({ channelIds })
 </script>
 <script client>
 const staleHostMinutes = state(30)
@@ -134,7 +140,10 @@ async function addAlertChannel(): Promise<void> {
   }
 }
 
-async function toggleAlertChannel(id: string, nextEnabled: boolean): Promise<void> {
+async function toggleAlertChannel(channelIndex: number, nextEnabled: boolean): Promise<void> {
+  const id = channelIds[channelIndex]
+  if (!id)
+    return
   channelBusy.set(true)
   errorMsg.set('')
   message.set('')
@@ -156,7 +165,10 @@ async function toggleAlertChannel(id: string, nextEnabled: boolean): Promise<voi
   }
 }
 
-async function testAlertChannel(id: string): Promise<void> {
+async function testAlertChannel(channelIndex: number): Promise<void> {
+  const id = channelIds[channelIndex]
+  if (!id)
+    return
   channelBusy.set(true)
   errorMsg.set('')
   message.set('')
@@ -275,9 +287,9 @@ async function saveSettings(): Promise<void> {
     <button type="button" class="gd-btn gd-btn-secondary" @click="runAlertSweep()" :disabled="channelBusy()">Sweep stale and incidents now</button>
   </div>
 
-  @if(alertConfig.channels.length > 0)
+  @if(channels.length > 0)
     <div class="mt-5 pt-4 space-y-2 border-t gd-border">
-      @foreach(alertConfig.channels as ch)
+      @foreach(channels as ch)
         <div class="flex flex-wrap gap-3 items-center justify-between text-xs">
           <div>
             <span class="font-medium">{{ ch.name }}</span>
@@ -285,8 +297,8 @@ async function saveSettings(): Promise<void> {
             <span class="ml-1 gd-badge {{ ch.enabled ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ ch.enabled ? 'Enabled' : 'Disabled' }}</span>
           </div>
           <div class="flex gap-2">
-            <button type="button" class="gd-btn gd-btn-secondary" @click="testAlertChannel('{{ ch.id }}')" :disabled="channelBusy()">Send test</button>
-            <button type="button" class="gd-btn gd-btn-secondary" @click="toggleAlertChannel('{{ ch.id }}', {{ ch.enabled ? 'false' : 'true' }})" :disabled="channelBusy()">{{ ch.enabled ? 'Disable' : 'Enable' }}</button>
+            <button type="button" class="gd-btn gd-btn-secondary" @click="testAlertChannel({{ ch.channelIndex }})" :disabled="channelBusy()">Send test</button>
+            <button type="button" class="gd-btn gd-btn-secondary" @click="toggleAlertChannel({{ ch.channelIndex }}, {{ ch.enabled ? 'false' : 'true' }})" :disabled="channelBusy()">{{ ch.enabled ? 'Disable' : 'Enable' }}</button>
           </div>
         </div>
       @endforeach
