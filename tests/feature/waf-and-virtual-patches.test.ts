@@ -20,12 +20,7 @@ import {
   updateSiteGraduationChecks,
   validateExclusion,
 } from '../../app/Guardian/waf-enforcement'
-import {
-  listControllerCertificatesRotationDue,
-  listControllerDrift,
-  listControllerPolicies,
-  listFederatedNodes,
-} from '../../app/Guardian/waf-federation'
+import { createFederatedWafClient, listFederatedNodes } from '../../app/Guardian/waf-federation'
 import { type OpenApiSpec, generateClientSource, validateContract } from '../../scripts/generate-waf-client'
 import { freshDatabase } from '../support/database'
 
@@ -123,14 +118,11 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
     expect(linked.guardianHost?.name).toBe('waf-fed-edge-1')
     expect(res.nodes.find(n => n.nodeId === 'node-unlinked-99')?.guardianHost).toBeNull()
 
-    const policies = await listControllerPolicies({ baseUrl: controllerUrl, token: 'ops-token' })
-    expect(policies.policies?.[0]?.name).toBe('site-shop-example')
-
-    const drift = await listControllerDrift('site-shop-example', { baseUrl: controllerUrl, token: 'ops-token' })
-    expect(drift.count).toBe(0)
-
-    const rotation = await listControllerCertificatesRotationDue({ baseUrl: controllerUrl, token: 'ops-token' })
-    expect(rotation.node_ids).toContain(hostNodeId)
+    // The generated client reaches the controller's other endpoints through the same settings.
+    const client = (await createFederatedWafClient({ baseUrl: controllerUrl, token: 'ops-token' }))!
+    expect((await client.listPolicies()).policies?.[0]?.name).toBe('site-shop-example')
+    expect((await client.listRolloutDrift('site-shop-example')).count).toBe(0)
+    expect((await client.listCertificatesRotationDue()).node_ids).toContain(hostNodeId)
   })
 
   it('proposes, rolls out, and rolls back a CVE virtual patch against the local zig-waf controller (P10.09)', async () => {
