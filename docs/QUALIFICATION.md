@@ -14,6 +14,7 @@ All engine figures come from committed result files in `zig-utils/zig-anti-virus
 | Idle private-dirty memory (16 workers, macOS arm64, `ReleaseFast`) | <= 24 MiB | **5.22 MiB** (5.95 MiB RSS) | 1,200 to 4,000 MiB | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
 | Nominal mixed-load private-dirty (8 clients, 8,892 scans, 0 errors) | <= 64 MiB | **22.11 MiB** (23.08 MiB RSS) | 1,500 to 4,500 MiB | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
 | Peak 16-worker pressure (16 clients x 2 MiB streams, 445 scans, 0 errors) | bounded | **30.88 MiB** (49.53 MiB RSS) | > 2 GiB | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
+| Per-worker memory under load, full ClamAV database (1 to 16 workers) | bounded | **+3.19 MiB** (macOS) / **+3.23 MiB** (aarch64 Linux) private-dirty per added worker; idle workers now trim after 1 s with nothing queued: **2.46 MiB** / **2.42 MiB** per worker 15 s after a load (from 2.91 / 2.94 MiB) | N/A | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` (sections "Per-worker memory" and "After the idle trim") |
 | 100 consecutive live `RELOAD`s under sustained load (delta) | <= 2 MiB | **+1.45 MiB** (30.86 -> 32.31 MiB, 100/100 ok, 0 scan errors) | 2x spike (2.5 to 8 GiB) | **PASS** | `zig-anti-virus/docs/experiments/E5-memory.md` |
 | 1,000 concurrent 1 MiB `INSTREAM`s (1 GiB total in flight) | 0 failures | **1000/1000 OK**, **31.41 MiB** private-dirty (32.38 MiB RSS) | > 1 GiB / drops | **PASS** | `zig-anti-virus/docs/experiments/E14-concurrency.md` |
 | `INSTREAM` single-stream latency (p50 / p99, mixed corpus) | bounded | **0.95 ms** p50 / **9.06 ms** p99 | 20 to 150 ms | **PASS** | `zig-anti-virus/docs/experiments/E14-concurrency.md` |
@@ -57,13 +58,15 @@ A single unprivileged `guardian-zavd.service` (`v0.5.3`, `User=zav`, `Group=zav`
 | `P11.05` | `craft-native/craft#567` | Atomic `.part` downloads, scan hook, and `com.apple.quarantine` Gatekeeper verification | Closed |
 | `P11.08` | `stacksjs/guardian#42` | Signed Developer ID `Guardian.app` (hardened runtime), live plain/zipped EICAR FSEvents quarantine, 16/16 Light/Dark UI verification | Closed |
 | `P12.07`, `P12.08`, `P12.11`, `P12.13`, `P12.15` | `mail-os/mail#24`, `pantry-pm/pantry#364`, `stacksjs/attic#5`, `bughq/bughq#32`, `stacksjs/guardian#44` | Live mail and registry cutovers, Attic and bughq integrations, live EICAR rollout gate | All Closed |
-| `P7.17`, `P11.09` | `zig-utils/zig-anti-virus#98`, `stacksjs/guardian#43` | macOS Endpoint Security (`ES_EVENT_TYPE_AUTH_OPEN`) blocking + System Extension signing | Open (`needs-human`: awaits Apple approval of `com.apple.developer.endpoint-security.client` entitlement on team `3JJRNQW6B7`) |
+| `P7.17`, `P11.09` | `zig-utils/zig-anti-virus#98`, `stacksjs/guardian#43` | macOS Endpoint Security blocking (`AUTH_EXEC`, `AUTH_OPEN`, modified `NOTIFY_CLOSE`) in a separately signed system extension | Open (`needs-human`). Code complete: live ES client and `zav-es-helper` (zav `30001d8` to `8cf0691`), extension embedding, separate signing, activation request and blocking-mode UI (Guardian `3fabb40`, `0e4c63a`, `dafdf43`). Unsigned, `es_new_client` and `sysextd` refuse as expected. Live acceptance (EICAR executable denied, 1-hour soak with no missed deadlines) waits for Apple to grant `com.apple.developer.endpoint-security.client` and `com.apple.developer.system-extension.install` on team `3JJRNQW6B7` |
 
 ## 4. Release Candidates Ready for Maintainer Review
 
-1. **`zig-utils/zig-anti-virus` `v0.5.3`:**
-   - GitHub Release published with 13 assets covering all 6 targets (`linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`, `freebsd-x64`) for both `zav`/`zavd` binaries and `libzav` C ABI + `zav.h`, plus `checksums.txt`.
-   - Includes `v0.5.3` stack-overflow fix (`#129`), 20x SIMD static TLS reduction, Zig 0.17.1 Linux `aarch64` `AT.HWCAP` compatibility, unverified `.cld` compilation fix, and `-Dbench` guard (`#128`).
+1. **`zig-utils/zig-anti-virus` `v0.5.5`** (latest; `v0.5.3` was the candidate first reviewed here):
+   - GitHub Release with 18 assets plus `checksums.txt`: full `zav`/`zavd` builds, slim stripped `zav-scanner` multi-call builds and `libzav` C ABI + `zav.h` for each of `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64` and `freebsd-x64`.
+   - `v0.5.4` added the slim scanner binaries, OS-gated host checks and pinned macOS 13.0 deployment targets; `v0.5.5` matched libclamav's PCRE match-limit semantics in `zavd` (coverage limits stay fail-closed), scaled the PCRE step budget with input size, and stopped embedding the literal EICAR string in binaries.
+   - Since `v0.5.5` on `main`: idle worker trim (`02522b4`) and the Endpoint Security helper (`30001d8` to `8cf0691`), for the next candidate.
+   - Earlier fixes carried forward: stack-overflow fix (`#129`), 20x SIMD static TLS reduction, Zig 0.17.1 Linux `aarch64` `AT.HWCAP` compatibility, unverified `.cld` compilation fix, and `-Dbench` guard (`#128`).
 2. **`zig-utils/zig-mime` `v0.1.2`:**
    - Released and pinned cleanly in both `zig-anti-virus` and `mail-os/mail` with zero `zig-bench` fetch in consumer builds.
 3. **Guardian Web Dashboard, CLI (`guardian`), and Native macOS App (`Guardian.app`):**
