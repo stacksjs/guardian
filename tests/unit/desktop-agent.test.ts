@@ -244,7 +244,9 @@ describe('desktop enrolment', () => {
       return new Response(JSON.stringify({ hostId: 3, nodeId: 'n-3', credential: 'gdh_desktop', feedKey: null }), { status: 201, headers: { 'Content-Type': 'application/json' } })
     }) as unknown as typeof fetch
     try {
-      const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [], fetchImpl })
+      const agent = new DesktopAgentService({ dataDir: path.join(tmpDir, 'Guardian'), watchedFolders: [], fetchImpl })
+      // Private to the user: it holds the credential enrolment writes.
+      expect(fs.statSync(path.join(tmpDir, 'Guardian')).mode & 0o777).toBe(0o700)
       await expect(agent.enrolWithServer('http://guardian.example.test', 'gde_tok')).rejects.toThrow('plaintext')
       expect(sent).toEqual([])
       expect((await agent.enrolWithServer('http://127.0.0.1:3008', 'gde_tok', 'mac-3')).serverUrl).toBe('http://127.0.0.1:3008')

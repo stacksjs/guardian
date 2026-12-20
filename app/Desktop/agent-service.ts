@@ -161,7 +161,8 @@ export class DesktopAgentService {
 
   constructor(options: DesktopAgentOptions = {}) {
     this.dataDir = path.resolve(options.dataDir ?? path.join(os.homedir(), 'Library', 'Application Support', 'Guardian'))
-    fs.mkdirSync(this.dataDir, { recursive: true })
+    // Private to the user: it holds the enrolment credential and quarantined files.
+    fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 })
     this.quarantineDir = path.join(this.dataDir, 'quarantine')
     this.policyFile = path.join(this.dataDir, 'policy.json')
     this.settingsFile = path.join(this.dataDir, 'desktop-settings.json')

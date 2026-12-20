@@ -145,7 +145,7 @@ if (import.meta.main) {
   const platform: DesktopPlatform = process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'linux'
   const layout = bundleLayout(process.execPath, platform)
   const appDataDir = dataDir(platform, APP_NAME, os.homedir(), process.env)
-  fs.mkdirSync(appDataDir, { recursive: true })
+  fs.mkdirSync(appDataDir, { recursive: true, mode: 0o700 })
   const portFile = path.join(appDataDir, 'agent-port')
   const rememberedPort = fs.existsSync(portFile) ? Number(fs.readFileSync(portFile, 'utf8').trim()) : 0
 

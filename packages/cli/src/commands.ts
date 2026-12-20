@@ -810,7 +810,7 @@ export async function runDaemonCommand(
   ctx: CliContext = {},
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
-  fs.mkdirSync(paths.dir, { recursive: true })
+  fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
 
   if (action === 'install') {
     let res: ReturnType<typeof installDaemonService>
@@ -1194,7 +1194,15 @@ export async function runDoctorCommand(
     }
   }
 
-  // 6. Daemon liveness: the recorded process, not merely some process with its pid.
+  // 6. The data directory holds the host's credential, quarantined files and queued reports.
+  if (process.platform !== 'win32' && fs.existsSync(paths.dir)) {
+    const mode = fs.statSync(paths.dir).mode & 0o777
+    checks.push(mode & 0o077
+      ? { name: 'data directory', status: 'warn', detail: `${paths.dir} is open to other users (mode ${mode.toString(8)}); run: chmod 700 '${paths.dir}'` }
+      : { name: 'data directory', status: 'pass', detail: `${paths.dir} is private to its owner` })
+  }
+
+  // 7. Daemon liveness: the recorded process, not merely some process with its pid.
   const daemon = runningDaemon(paths.pidFile, ctx.processStartedAt)
   checks.push({
     name: 'daemon',

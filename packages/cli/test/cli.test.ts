@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import { EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, validateScanReportForIngest } from '@guardian/core'
+import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
 import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
 import {
   activateDaemonService,
@@ -449,6 +449,32 @@ describe('engine fail-closed behaviour in the CLI', () => {
     }
     finally {
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the data directory', () => {
+  it('is created private to its owner, and doctor warns when it is not', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-data-mode-'))
+    try {
+      const dir = path.join(root, 'fresh', 'data')
+      await runDaemonCommand('status', { json: true }, { dataDir: dir })
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o700)
+      expect(fs.statSync(path.dirname(dir)).mode & 0o777).toBe(0o700)
+
+      const policyDir = path.join(root, 'policy', 'nested')
+      savePolicyToFile(path.join(policyDir, 'policy.json'), defaultPolicy())
+      expect(fs.statSync(policyDir).mode & 0o777).toBe(0o700)
+
+      const check = async () => (await runDoctorCommand({ json: true }, { dataDir: dir })).data.checks.find(c => c.name === 'data directory')!
+      expect((await check()).status).toBe('pass')
+      fs.chmodSync(dir, 0o755)
+      const open = await check()
+      expect(open.status).toBe('warn')
+      expect(open.detail).toContain('chmod 700')
+    }
+    finally {
+      fs.rmSync(root, { recursive: true, force: true })
     }
   })
 })

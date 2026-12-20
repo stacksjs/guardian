@@ -213,7 +213,7 @@ export function savePolicyToFile(filePath: string, policy: GuardianPolicy): void
   const errors = validatePolicy(policy)
   if (errors.length > 0)
     throw new Error(`Invalid policy: ${errors.join('; ')}`)
-  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
   fs.writeFileSync(tmp, `${JSON.stringify(policy, null, 2)}\n`, { mode: 0o600 })
   fs.renameSync(tmp, filePath)
