@@ -1,6 +1,18 @@
 # Guardian
 
-A [Stacks](https://stacksjs.com) application.
+Guardian is the operator surface for three engines that each stay standalone:
+
+- [zig-anti-virus](https://github.com/zig-utils/zig-anti-virus) (`zav`): a low-memory malware scanner with a
+  clamd-compatible daemon, host posture checks and CVE automation.
+- [zig-waf](https://github.com/zig-utils/zig-waf): the web application firewall.
+- `@stacksjs/malware`: the scanning integration in the Stacks framework.
+
+Hosts run the `guardian` CLI and its daemon, which scan, quarantine and report to a Guardian
+server. Operators work from that server's web dashboard, or from the native macOS app, which also
+protects the Mac it runs on. Guardian is a [Stacks](https://stacksjs.com) application.
+
+The program's plan is [docs/PLAN.md](docs/PLAN.md), and running a Guardian server is covered in
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Getting started
 
@@ -45,4 +57,4 @@ Measured `zavd` vs `clamd` memory and throughput benchmarks, live production mai
 registry cutover verification, desktop Developer ID verification, and release candidate readiness:
 [docs/QUALIFICATION.md](docs/QUALIFICATION.md).
 
-Read more at [stacksjs.com/docs](https://stacksjs.com/docs).
+Read more about Stacks at [stacksjs.com/docs](https://stacksjs.com/docs).
