@@ -15,7 +15,7 @@ describe.skipIf(onPostgres)('a dashboard page whose data cannot be loaded', () =
     // Every table gone, inside a transaction that is rolled back afterwards: each page's queries
     // fail as they would against a database that is not there, and the next test file still
     // finds its schema.
-    const tables = db.unsafe('SELECT name FROM sqlite_master WHERE type = \'table\' AND name NOT LIKE \'sqlite_%\'').execute() as Array<{ name: string }>
+    const tables = await db.unsafe('SELECT name FROM sqlite_master WHERE type = \'table\' AND name NOT LIKE \'sqlite_%\'').execute() as Array<{ name: string }>
     db.unsafe('BEGIN').execute()
     try {
       for (const { name } of tables)
@@ -32,6 +32,7 @@ describe.skipIf(onPostgres)('a dashboard page whose data cannot be loaded', () =
     finally {
       db.unsafe('ROLLBACK').execute()
     }
-    expect((db.unsafe('SELECT COUNT(*) AS n FROM sqlite_master WHERE type = \'table\' AND name = \'hosts\'').execute() as Array<{ n: number }>)[0]!.n).toBe(1)
+    const remaining = await db.unsafe('SELECT COUNT(*) AS n FROM sqlite_master WHERE type = \'table\' AND name = \'hosts\'').execute() as Array<{ n: number }>
+    expect(remaining[0]!.n).toBe(1)
   }, 300_000)
 })

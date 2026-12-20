@@ -169,7 +169,7 @@ describe('helper status and event log (P11.09)', () => {
       expect(es.mode).toBe('endpoint-security')
       expect(es.blocked).toBe(1)
       expect(es.deadlineMisses.total).toBe(1)
-      expect(es.deadlineMisses.recent[0].path).toBe('/Users/x/huge.iso')
+      expect(es.deadlineMisses.recent[0]!.path).toBe('/Users/x/huge.iso')
 
       const status = await agent.getStatus()
       expect(status.protection.blockingMode).toBe('endpoint-security')

@@ -252,7 +252,10 @@ describe.skipIf(onPostgres)('automated retention pruning and audit log archival 
     expect(ndjson).toContain('telemetry.pruned')
 
     // Verify PruneTelemetry job executes cleanly and operator HTTP routes work.
-    const jobRes = await PruneTelemetry.handle!({} as any)
+    const handle = PruneTelemetry.handle
+    if (typeof handle !== 'function')
+      throw new TypeError('PruneTelemetry names no handler to run')
+    const jobRes = await handle({})
     expect(jobRes).toBeDefined()
 
     const retRes = await http.get('/api/operator/retention', { actingAs: operator })

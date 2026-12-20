@@ -35,16 +35,16 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
       expect(Array.isArray(sarif.runs)).toBe(true)
       expect(sarif.runs[0].tool.driver.name).toBe('Guardian')
       expect(sarif.runs[0].tool.driver.rules.length).toBeGreaterThanOrEqual(1)
-      expect(sarif.runs[0].results.length).toBe(1)
-      expect(sarif.runs[0].results[0].level).toBe('error')
-      expect(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri).toContain('eicar.com')
+      expect(sarif.runs[0]!.results.length).toBe(1)
+      expect(sarif.runs[0]!.results[0]!.level).toBe('error')
+      expect(sarif.runs[0]!.results[0]!.locations[0].physicalLocation.artifactLocation.uri).toContain('eicar.com')
 
       const zavBinary = writeFakeZav(tmpDir, 'zav', JSON.stringify(zavHostReport({ score: 90, highest: 'medium', exit_code: 12, findings: [CRON_FINDING] })), 12)
       const hostRes = await runHostCommand({ format: 'sarif' }, { dataDir: tmpDir, engineOptions: { zavBinary } })
       const hostSarif = JSON.parse(hostRes.humanText)
       expect(hostSarif.version).toBe('2.1.0')
       expect(hostSarif.runs[0].tool.driver.name).toBe('Guardian Host Audit')
-      expect(hostSarif.runs[0].results[0].ruleId).toBe('guardian/host/persistence.cron')
+      expect(hostSarif.runs[0]!.results[0]!.ruleId).toBe('guardian/host/persistence.cron')
 
       // Direct findingsToSarif validation
       const directFindingsSarif = findingsToSarif([{
@@ -56,9 +56,9 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
         remediation: 'Set PasswordAuthentication no',
         details: { file: '/etc/ssh/sshd_config' },
       }])
-      expect(directFindingsSarif.runs[0].results[0].ruleId).toBe('guardian/host/ssh.password_auth')
-      expect(directFindingsSarif.runs[0].results[0].level).toBe('error')
-      expect(directFindingsSarif.runs[0].results[0].message.text).toContain('PasswordAuthentication no')
+      expect(directFindingsSarif.runs[0]!.results[0]!.ruleId).toBe('guardian/host/ssh.password_auth')
+      expect(directFindingsSarif.runs[0]!.results[0]!.level).toBe('error')
+      expect(directFindingsSarif.runs[0]!.results[0]!.message.text).toContain('PasswordAuthentication no')
     }
     finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
@@ -93,11 +93,11 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
     expect(vex.specVersion).toBe('1.5')
     expect(vex.serialNumber).toMatch(/^urn:uuid:[0-9a-f-]{36}$/)
     expect(vex.components.length).toBe(2)
-    expect(vex.components[0].purl).toBe('pkg:deb/openssl@3.0.1')
-    expect(vex.components[1].purl).toBe('pkg:npm/lodash@4.17.20')
-    expect(vex.vulnerabilities[0].analysis.state).toBe('exploitable')
-    expect(vex.vulnerabilities[0].recommendation).toContain('3.0.14')
-    expect(vex.vulnerabilities[1].analysis.state).toBe('in_triage')
+    expect(vex.components[0]!.purl).toBe('pkg:deb/openssl@3.0.1')
+    expect(vex.components[1]!.purl).toBe('pkg:npm/lodash@4.17.20')
+    expect(vex.vulnerabilities[0]!.analysis.state).toBe('exploitable')
+    expect(vex.vulnerabilities[0]!.recommendation).toContain('3.0.14')
+    expect(vex.vulnerabilities[1]!.analysis.state).toBe('in_triage')
 
     const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-vex-'))
     try {
@@ -122,7 +122,6 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
       firstSeen: '2026-12-06T11:00:00Z',
       lastSeen: '2026-12-06T11:05:00Z',
       summary: 'Webshell upload linked to WAF SQLi probes.',
-      events: [],
     }])
     expect(stix.type).toBe('bundle')
     expect(stix.id).toMatch(/^bundle--[0-9a-f-]{36}$/)
@@ -211,8 +210,8 @@ describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializ
     expect(sarifRes.headers.get('content-type')).toContain('application/sarif+json')
     const sarif = await sarifRes.json() as ReturnType<typeof detectionsToSarif>
     expect(sarif.version).toBe('2.1.0')
-    expect(sarif.runs[0].results.length).toBe(1)
-    expect(sarif.runs[0].results[0].ruleId).toBe('guardian/guardian/Php.Webshell.Test')
+    expect(sarif.runs[0]!.results.length).toBe(1)
+    expect(sarif.runs[0]!.results[0]!.ruleId).toBe('guardian/guardian/Php.Webshell.Test')
 
     const vexRes = await http.get('/api/operator/cves?format=cyclonedx&cve=CVE-2026-4444', { actingAs: viewer })
     expect(vexRes.status).toBe(200)

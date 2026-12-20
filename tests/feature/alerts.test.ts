@@ -121,8 +121,8 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
     }, { nowMs: t0, fetchImpl: flakyFetch, maxRetries: 3, baseDelayMs: 1 })
 
     expect(first.length).toBe(1)
-    expect(first[0].status).toBe('delivered')
-    expect(first[0].attempts).toBe(3)
+    expect(first[0]!.status).toBe('delivered')
+    expect(first[0]!.attempts).toBe(3)
     expect(callCount).toBe(3)
     expect(verifyAlertSignature('whsec_retry_test', lastTs, lastBody, lastSig)).toBe(true)
     expect(lastBody).not.toContain('must-strip')
@@ -137,8 +137,8 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
       hostName: 'edge-1',
     }, { nowMs: t0 + 2 * 60_000, fetchImpl: flakyFetch, baseDelayMs: 1 })
 
-    expect(second[0].status).toBe('deduplicated')
-    expect(second[0].attempts).toBe(0)
+    expect(second[0]!.status).toBe('deduplicated')
+    expect(second[0]!.attempts).toBe(0)
     expect(callCount).toBe(3)
 
     // Event after the 10-minute cooldown expires fires again.
@@ -150,8 +150,8 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
       dedupKey: 'det:edge-1:webshell',
       hostName: 'edge-1',
     }, { nowMs: t0 + 11 * 60_000, fetchImpl: (async () => new Response('ok', { status: 200 })) as unknown as typeof fetch, baseDelayMs: 1 })
-    expect(third[0].status).toBe('delivered')
-    expect(third[0].attempts).toBe(1)
+    expect(third[0]!.status).toBe('delivered')
+    expect(third[0]!.attempts).toBe(1)
   })
 
   it('coalesces a concurrent burst into one alert, and keeps no cooldown for an alert nobody received', async () => {

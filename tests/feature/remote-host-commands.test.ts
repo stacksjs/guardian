@@ -43,7 +43,7 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
   const seed = randomBytes(32)
   const feedKey = signingKeyFromSeed(seed)
   const savedEnv = { key: process.env[SIGNING_KEY_ENV], dir: process.env[FEED_DIR_ENV] }
-  let publishedRules = Buffer.alloc(0)
+  let publishedRules: Buffer = Buffer.alloc(0)
 
   afterAll(() => {
     for (const [name, value] of [[SIGNING_KEY_ENV, savedEnv.key], [FEED_DIR_ENV, savedEnv.dir]] as const) {

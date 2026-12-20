@@ -2,6 +2,8 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
 import { listQuarantineItems, queueQuarantineAction } from '../../app/Guardian/operator-api'
+import type { Severity } from '../../app/Guardian/severity'
+import type { QuarantineState } from '../../packages/core/src/quarantine'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'
@@ -12,13 +14,13 @@ function scanFor(hostId: number, key: string): number {
   return Number((db.selectFrom('scans').select(['id']).where('scan_key', '=', key).first() as { id: number }).id)
 }
 
-function detectionFor(scanId: number, signature: string, severity: string): number {
+function detectionFor(scanId: number, signature: string, severity: Severity): number {
   const uuid = crypto.randomUUID()
   db.insertInto('detections').values({ scan_id: scanId, path: `/srv/${signature}`, signature, source: 'clamav', severity, action: 'quarantined', sha256: 'f'.repeat(64), uuid, created_at: now }).execute()
   return Number((db.selectFrom('detections').select(['id']).where('uuid', '=', uuid).first() as { id: number }).id)
 }
 
-function quarantine(values: { detectionId?: number, hostId?: number, state: string, path: string }): number {
+function quarantine(values: { detectionId?: number, hostId?: number, state: QuarantineState, path: string }): number {
   const uuid = crypto.randomUUID()
   db.insertInto('quarantine_items').values({
     detection_id: values.detectionId ?? null,

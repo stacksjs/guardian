@@ -1,0 +1,26 @@
+{
+  // Typechecks the test suites and the repository scripts against the application, which the root
+  // tsconfig leaves out: its include list belongs to the framework. Paths here are relative to this
+  // file; everything else, compiler options included, comes from tsconfig.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun"]
+  },
+  "include": [
+    "./storage/framework/types/**/*.d.ts",
+    "./database/types.d.ts",
+    "./app/**/*.ts",
+    "./config/**/*.ts",
+    "./resources/**/*.ts",
+    "./routes/**/*.ts",
+    "./tests/**/*.ts",
+    "./scripts/**/*.ts"
+  ],
+  "exclude": [
+    "./cloud/**",
+    "./dist/**",
+    "./node_modules/**",
+    "./pantry/**",
+    "./resources/assets/**"
+  ]
+}

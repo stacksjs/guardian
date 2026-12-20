@@ -5,6 +5,7 @@ import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
 import { listDetections, walkDetections } from '../../app/Guardian/operator-api'
+import type { Severity } from '../../app/Guardian/severity'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'
@@ -34,7 +35,7 @@ function scanFor(hostId: number): number {
   return Number((db.selectFrom('scans').select(['id']).where('scan_key', '=', key).first() as { id: number }).id)
 }
 
-function detection(scanId: number, signature: string, createdAt: string, extra: { sha256?: string, severity?: string } = {}): void {
+function detection(scanId: number, signature: string, createdAt: string, extra: { sha256?: string, severity?: Severity } = {}): void {
   db.insertInto('detections').values({
     scan_id: scanId,
     path: `/srv/${signature}`,

@@ -128,7 +128,10 @@ describe.skipIf(onPostgres)('scheduled stale-host and correlated incident alert 
     // Disable channel before testing HTTP endpoint & Job so they don't make external network calls
     updateAlertChannel(ch.id, { enabled: false }, 'sweep-op@example.test')
 
-    const jobResult = await SweepSecurityAlerts.handle!({} as any)
+    const handle = SweepSecurityAlerts.handle
+    if (typeof handle !== 'function')
+      throw new TypeError('SweepSecurityAlerts names no handler to run')
+    const jobResult = await handle({})
     expect(jobResult).toBeDefined()
 
     const apiRes = await http.post('/api/operator/alerts/sweep', { actingAs: operator })

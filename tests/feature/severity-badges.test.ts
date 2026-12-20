@@ -33,7 +33,7 @@ describe.skipIf(onPostgres)('a detection opened by link', () => {
   it('is drawn with its own severity, not every one as a warning', async () => {
     const hostId = enrolHost({ token: createEnrolmentToken('badges'), name: 'badges-host', platform: 'linux', role: 'server' }).hostId
     const ids: Record<string, number> = {}
-    for (const severity of ['low', 'critical']) {
+    for (const severity of ['low', 'critical'] as const) {
       const scanKey = `badges-${severity}`
       db.insertInto('scans').values({ host_id: hostId, scan_key: scanKey, target: '/srv', trigger: 'manual', started_at: new Date().toISOString(), files: 1, bytes: 1, infected: 1, errors: 0, uuid: crypto.randomUUID(), created_at: new Date().toISOString() }).execute()
       const scanId = Number((db.selectFrom('scans').select(['id']).where('scan_key', '=', scanKey).first() as { id: number }).id)

@@ -9,7 +9,7 @@ import { freshDatabase } from '../support/database'
 const onPostgres = config.database?.default === 'postgres'
 
 /** Requests until the first 429, or -1 if none came within `max`. */
-async function requestsUntilLimited(send: () => Promise<Response>, max: number): Promise<number> {
+async function requestsUntilLimited(send: () => Promise<{ status: number }>, max: number): Promise<number> {
   for (let i = 0; i < max; i++) {
     const res = await send()
     if (res.status === 429)
