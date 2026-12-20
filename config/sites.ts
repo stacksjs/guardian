@@ -14,7 +14,7 @@ export default {
   enabled: false,
 
   /** Subdomains of this domain are site slugs: `stmarks.` + baseDomain. */
-  baseDomain: env.APP_URL ?? 'stacks.localhost',
+  baseDomain: env.APP_URL ?? 'guardian.localhost',
 
   /**
    * Hosts that are the app itself (marketing site, dashboard, localhost) -

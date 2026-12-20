@@ -27,7 +27,19 @@ const isPrivatePage = typeof privatePage !== 'undefined' && privatePage === true
 // APP_URL is often a bare host (`guardian.stacksjs.com`), which is not a valid
 // canonical href on its own.
 const rawUrl = String(config.app.url || '').replace(/\/+$/, '')
-const siteUrl = rawUrl && !/^https?:\/\//.test(rawUrl) ? `https://${rawUrl}` : rawUrl
+const configuredUrl = rawUrl && !/^https?:\/\//.test(rawUrl) ? `https://${rawUrl}` : rawUrl
+// A local host (`guardian.localhost`, `localhost`, a loopback address) is where a developer runs
+// the app, never where anyone else finds it, so it is not published as the site's address.
+function isLocalHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
+  }
+  catch {
+    return true
+  }
+}
+const siteUrl = configuredUrl && !isLocalHost(configuredUrl) ? configuredUrl : ''
 
 const headTitle = typeof pageTitle !== 'undefined' && pageTitle ? `${pageTitle} - ${appName}` : appName
 const headDescription = typeof pageDescription !== 'undefined' && pageDescription

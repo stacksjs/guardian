@@ -15,7 +15,9 @@ export default {
   // no description of its own.
   description: 'Guardian by Stacks.js, Inc. Low-memory anti-malware scanning, native macOS Endpoint Security protection, host hardening, and web firewall management.',
   env: env.APP_ENV ?? 'local',
-  url: env.APP_URL ?? 'stacks.localhost',
+  // A deploy sets APP_URL (config/cloud.ts). Left unset, this is the local host `buddy dev`
+  // serves, the same one .env.example and config/email.ts name.
+  url: env.APP_URL ?? 'guardian.localhost',
   redirectUrls: [],
   debug: env.DEBUG ?? false,
   key: env.APP_KEY,
