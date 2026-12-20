@@ -18,6 +18,7 @@ import { recordAudit, resolveActor } from '../app/Guardian/audit'
 import { generateCompliancePostureReport, postureReportToMarkdown, readPolicySimulationInput, simulatePolicyEvaluation } from '../app/Guardian/compliance-report'
 import { checkGuardianHealth, renderPrometheusMetrics } from '../app/Guardian/observability'
 import { resolveRoleAccess } from '../app/Guardian/rbac'
+import { idParam } from '../app/Guardian/route-params'
 import { buildPostgresMonthlyPartitionSql, getRetentionPolicy, openAuditArchive, pruneExpiredTelemetry, writeAuditLogsArchive } from '../app/Guardian/retention'
 import { searchFleet } from '../app/Guardian/search'
 import { applySecurityHeaders, computeAuditLogIntegrity } from '../app/Guardian/security-headers'
@@ -185,7 +186,7 @@ route.get('/detections', (request: any) => {
 }).middleware('auth').middleware('viewer')
 
 route.get('/detections/{id}', (request: any) => {
-  return response.json(getDetectionDetail(Number(request.params.id)))
+  return response.json(getDetectionDetail(idParam(request, 'Detection')))
 }).middleware('auth').middleware('viewer')
 
 route.get('/quarantine', (request: any) => {
@@ -243,17 +244,16 @@ route.get('/hosts/enrolment-tokens', () => {
 }).middleware('auth').middleware('operator')
 
 route.delete('/hosts/enrolment-tokens/{id}', async (request: any) => {
-  return response.json(revokeEnrolmentToken(Number(request.params.id), await resolveActor(request)))
+  return response.json(revokeEnrolmentToken(idParam(request, 'Enrolment token'), await resolveActor(request)))
 }).middleware('auth').middleware('operator')
 
 route.get('/hosts/{id}', (request: any) => {
-  return response.json(getHostDetail(Number(request.params.id)))
+  return response.json(getHostDetail(idParam(request, 'Host')))
 }).middleware('auth').middleware('viewer')
 
 route.get('/hosts/{id}/commands', (request: any) => {
-  const limit = queryParam(request, 'limit')
   return response.json({
-    commands: listHostCommands(Number(request.params.id), limit ? Number(limit) : 30),
+    commands: listHostCommands(idParam(request, 'Host'), positiveIntParam(request, 'limit') ?? 30),
   })
 }).middleware('auth').middleware('viewer')
 
@@ -264,7 +264,7 @@ route.post('/hosts/{id}/commands', async (request: any) => {
     reason?: string
   }
   const command = queueRemoteHostCommand(
-    Number(request.params.id),
+    idParam(request, 'Host'),
     {
       kind: body.kind as 'scan_now' | 'feed_update' | 'policy_sync',
       payload: body.payload,
@@ -277,20 +277,20 @@ route.post('/hosts/{id}/commands', async (request: any) => {
 
 route.delete('/hosts/{id}', async (request: any) => {
   const body = await readJsonBody(request, SMALL).catch(() => ({})) as { reason?: string }
-  return response.json(removeHost(Number(request.params.id), await resolveActor(request), body.reason))
+  return response.json(removeHost(idParam(request, 'Host'), await resolveActor(request), body.reason))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/findings/{id}/suppress', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { reason?: string, expiresAt?: string | null }
   return response.json(suppressFinding(
-    Number(request.params.id),
+    idParam(request, 'Finding'),
     { reason: String(body.reason ?? ''), expiresAt: body.expiresAt ?? null },
     await resolveActor(request),
   ))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/findings/{id}/unsuppress', async (request: any) => {
-  return response.json(unsuppressFinding(Number(request.params.id), await resolveActor(request)))
+  return response.json(unsuppressFinding(idParam(request, 'Finding'), await resolveActor(request)))
 }).middleware('auth').middleware('operator')
 
 route.get('/cves', (request: any) => {
@@ -325,19 +325,21 @@ route.get('/cves', (request: any) => {
 }).middleware('auth').middleware('viewer')
 
 route.post('/cves/propose-patches', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as { hostId?: number }
-  const patches = proposeVirtualPatchesForHost(Number(body.hostId))
+  const body = await readJsonBody(request, SMALL) as { hostId?: unknown }
+  if (!Number.isSafeInteger(body?.hostId) || (body.hostId as number) < 1)
+    throw new HttpError(422, 'hostId must be a whole number of at least 1')
+  const patches = proposeVirtualPatchesForHost(body.hostId as number)
   return response.json({ patches }, 201)
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/virtual-patches/{id}/approve', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { reason?: unknown }
-  return response.json(await approveVirtualPatch(Number(request.params.id), await resolveActor(request), body?.reason))
+  return response.json(await approveVirtualPatch(idParam(request, 'Virtual patch'), await resolveActor(request), body?.reason))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/virtual-patches/{id}/rollback', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { reason?: unknown }
-  return response.json(await rollbackVirtualPatch(Number(request.params.id), await resolveActor(request), body?.reason))
+  return response.json(await rollbackVirtualPatch(idParam(request, 'Virtual patch'), await resolveActor(request), body?.reason))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.get('/waf/overview', (request: any) => {
@@ -351,7 +353,7 @@ route.get('/waf/fleet', async () => {
 route.post('/waf/sites/{site}/exclusions', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { ruleId?: number, pathPattern?: string, reason?: string }
   return response.json(addSiteExclusion(
-    decodeURIComponent(String(request.params.site)),
+    String(request.params.site),
     body,
     await resolveActor(request),
   ), 201)
@@ -367,7 +369,7 @@ route.patch('/waf/sites/{site}/checklist', async (request: any) => {
     paranoiaLevel?: ParanoiaLevel
   }
   return response.json(updateSiteGraduationChecks(
-    decodeURIComponent(String(request.params.site)),
+    String(request.params.site),
     body,
     await resolveActor(request),
   ))
@@ -376,7 +378,7 @@ route.patch('/waf/sites/{site}/checklist', async (request: any) => {
 route.post('/waf/sites/{site}/graduate', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { reason?: string }
   return response.json(graduateSiteToBlocking(
-    decodeURIComponent(String(request.params.site)),
+    String(request.params.site),
     await resolveActor(request),
     String(body.reason ?? ''),
   ))
@@ -385,7 +387,7 @@ route.post('/waf/sites/{site}/graduate', async (request: any) => {
 route.post('/waf/sites/{site}/rollback', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { reason?: string }
   return response.json(rollbackSiteToDetection(
-    decodeURIComponent(String(request.params.site)),
+    String(request.params.site),
     await resolveActor(request),
     String(body.reason ?? ''),
   ))
@@ -435,25 +437,25 @@ route.post('/policies/simulate', async (request: any) => {
 
 route.post('/policies/{id}/diff', async (request: any) => {
   const body = await readJsonBody(request, SMALL)
-  return response.json(diffPolicyRecord(Number(request.params.id), body))
+  return response.json(diffPolicyRecord(idParam(request, 'Policy'), body))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.put('/policies/{id}', async (request: any) => {
   const body = await readJsonBody(request, SMALL)
-  return response.json(updatePolicyRecord(Number(request.params.id), body, await resolveActor(request)))
+  return response.json(updatePolicyRecord(idParam(request, 'Policy'), body, await resolveActor(request)))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.delete('/policies/{id}', async (request: any) => {
-  return response.json(deletePolicyRecord(Number(request.params.id), await resolveActor(request)))
+  return response.json(deletePolicyRecord(idParam(request, 'Policy'), await resolveActor(request)))
 }).middleware('auth').middleware('operator')
 
 route.post('/policies/{id}/assign', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { targetType?: unknown, targetValue?: unknown }
-  return response.json({ policy: assignPolicyRecord(Number(request.params.id), body, await resolveActor(request)) })
+  return response.json({ policy: assignPolicyRecord(idParam(request, 'Policy'), body, await resolveActor(request)) })
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.delete('/policies/{id}/assignments/{assignmentId}', async (request: any) => {
-  return response.json({ policy: unassignPolicyRecord(Number(request.params.id), Number(request.params.assignmentId), await resolveActor(request)) })
+  return response.json({ policy: unassignPolicyRecord(idParam(request, 'Policy'), idParam(request, 'Assignment', 'assignmentId'), await resolveActor(request)) })
 }).middleware('auth').middleware('operator')
 
 route.get('/settings', () => {

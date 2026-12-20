@@ -145,6 +145,8 @@ function sitesForHost(hostId: number): string[] {
  * exposures on a host serving sites through zig-waf. Idempotent per (host, cveId, site).
  */
 export function proposeVirtualPatchesForHost(hostId: number): VirtualPatchDto[] {
+  if (!db.selectFrom('hosts').select(['id']).where('id', '=', hostId).first())
+    throw new HttpError(404, 'Host not found')
   const sites = sitesForHost(hostId)
   if (sites.length === 0)
     return []

@@ -3,6 +3,7 @@ import { readJsonBody, readTextBody } from '@stacksjs/router/body'
 import { recordAudit, resolveActor } from '../app/Guardian/audit'
 import { feedBlobResponse, feedKeyInfo, feedManifestResponse } from '../app/Guardian/feed'
 import type { EnrolInput } from '../app/Guardian/ingest'
+import { idParam } from '../app/Guardian/route-params'
 import {
   ackHostCommand,
   createEnrolmentToken,
@@ -78,7 +79,7 @@ route.post('/hosts/enrolment-tokens', async (request: any) => {
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.post('/hosts/{id}/rotate', async (request: any) => {
-  const hostId = Number(request.params.id)
+  const hostId = idParam(request, 'Host')
   const credential = rotateCredential(hostId)
   recordAudit({
     actor: await resolveActor(request),
@@ -90,7 +91,7 @@ route.post('/hosts/{id}/rotate', async (request: any) => {
 }).middleware('auth').middleware('operator')
 
 route.post('/hosts/{id}/revoke', async (request: any) => {
-  const hostId = Number(request.params.id)
+  const hostId = idParam(request, 'Host')
   revokeHost(hostId)
   recordAudit({
     actor: await resolveActor(request),
@@ -117,7 +118,7 @@ route.get('/hosts/commands', async (request: any) => {
 route.post('/hosts/commands/{id}/ack', async (request: any) => {
   await limitPerHost(request, 'commands:ack')
   const body = await readJsonBody(request, SMALL) as Record<string, unknown>
-  return response.json(ackHostCommand(request.guardianHost, Number(request.params.id), body))
+  return response.json(ackHostCommand(request.guardianHost, idParam(request, 'Command'), body))
 }).parseBody(false).middleware('host').rateLimit(ADDRESS_LIMIT, 'minute')
 
 route.get('/hosts/policy', async (request: any) => {
