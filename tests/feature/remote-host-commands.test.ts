@@ -88,7 +88,7 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
     try {
       const fetchImpl = createInProcessFetch()
       const token = createEnrolmentToken('remote-cmd-host', 2)
-      const enrolRes = await runEnrolCommand('http://guardian.local', token, { name: 'remote-box-1', role: 'server' }, { dataDir, fetchImpl })
+      const enrolRes = await runEnrolCommand('https://guardian.local', token, { name: 'remote-box-1', role: 'server' }, { dataDir, fetchImpl })
       expect(enrolRes.exitCode).toBe(0)
       const hostId = (enrolRes.data as { hostId: number }).hostId
       fs.writeFileSync(path.join(dataDir, 'policy.local.json'), JSON.stringify({ name: 'host-local', exclusions: ['**/build-cache/**'] }))
@@ -175,7 +175,7 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
       const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => String(input).endsWith('/api/ingest/scans')
         ? new Response(JSON.stringify({ error: 'scans[0] is not valid' }), { status: 422, headers: { 'Content-Type': 'application/json' } })
         : inProcess(input, init)) as unknown as typeof fetch
-      const enrolRes = await runEnrolCommand('http://guardian.local', createEnrolmentToken('remote-scan-refused', 2), { name: 'remote-box-3', role: 'server' }, { dataDir, fetchImpl })
+      const enrolRes = await runEnrolCommand('https://guardian.local', createEnrolmentToken('remote-scan-refused', 2), { name: 'remote-box-3', role: 'server' }, { dataDir, fetchImpl })
       const hostId = (enrolRes.data as { hostId: number }).hostId
       const queued = await http.post(`/api/operator/hosts/${hostId}/commands`, {
         actingAs: operator,
@@ -201,7 +201,7 @@ describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, poli
     const dataDir = path.join(tmpDir, 'data')
     try {
       const fetchImpl = createInProcessFetch()
-      const enrolRes = await runEnrolCommand('http://guardian.local', createEnrolmentToken('remote-feed-refuse', 2), { name: 'remote-box-2', role: 'server' }, { dataDir, fetchImpl })
+      const enrolRes = await runEnrolCommand('https://guardian.local', createEnrolmentToken('remote-feed-refuse', 2), { name: 'remote-box-2', role: 'server' }, { dataDir, fetchImpl })
       expect(enrolRes.exitCode).toBe(0)
       const hostId = (enrolRes.data as { hostId: number }).hostId
 

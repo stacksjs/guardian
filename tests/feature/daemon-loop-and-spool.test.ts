@@ -66,7 +66,7 @@ describe.skipIf(onPostgres)('autonomous guardian daemon loop and offline report 
 
       // 1. Enrol host through CLI
       const enrolToken = createEnrolmentToken('daemon-loop-host', 2)
-      const enrolRes = await runEnrolCommand('http://guardian.local', enrolToken, { name: 'daemon-box-1', role: 'server' }, { dataDir, fetchImpl })
+      const enrolRes = await runEnrolCommand('https://guardian.local', enrolToken, { name: 'daemon-box-1', role: 'server' }, { dataDir, fetchImpl })
       expect(enrolRes.exitCode).toBe(0)
 
       // 2. Scan and quarantine two EICAR files and report them to Guardian
@@ -197,7 +197,7 @@ describe.skipIf(onPostgres)('autonomous guardian daemon loop and offline report 
         return inProcess(input, init)
       }) as unknown as typeof fetch
 
-      const enrolRes = await runEnrolCommand('http://guardian.local', createEnrolmentToken('daemon-ack-host', 2), { name: 'daemon-ack-box', role: 'server' }, { dataDir, fetchImpl })
+      const enrolRes = await runEnrolCommand('https://guardian.local', createEnrolmentToken('daemon-ack-host', 2), { name: 'daemon-ack-box', role: 'server' }, { dataDir, fetchImpl })
       expect(enrolRes.exitCode).toBe(0)
       const file = path.join(workDir, 'restore-once.com')
       fs.writeFileSync(file, EICAR_TEST_STRING)

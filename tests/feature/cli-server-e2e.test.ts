@@ -69,7 +69,7 @@ describe.skipIf(onPostgres)('CLI to Guardian server end-to-end (P10.16)', () => 
     const { token } = await mintRes.json<{ token: string }>()
 
     // 2. CLI enrols against the Guardian server
-    const enrolRes = await runEnrolCommand('http://guardian.local', token, {
+    const enrolRes = await runEnrolCommand('https://guardian.local', token, {
       json: true,
       name: 'e2e-cli-host-01',
       role: 'server',
