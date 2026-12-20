@@ -33,14 +33,41 @@ const statusError = state('')
 
 const protectionLabel = derived(() => {
   const s = status()
-  if (!s) return 'Checking protection...'
+  if (!s) return statusError() ? 'Status unknown' : 'Checking protection...'
   if (scanning() || s.trayState === 'scanning') return 'Scanning...'
   if (s.trayState === 'protected') return 'Protected'
   return 'Needs attention'
 })
 
+// Until the agent has answered once, nothing is known: each row says so rather than showing the
+// worst or the best case, and says "Unknown" once the agent cannot be reached.
+const pendingLabel = derived(() => (statusError() ? 'Unknown' : 'Checking...'))
+
+const realtimeLabel = derived(() => {
+  const s = status()
+  return s ? (s.protection.realtimeEnabled ? 'On' : 'Off') : pendingLabel()
+})
+
+const fullDiskAccessLabel = derived(() => {
+  const s = status()
+  return s ? (s.protection.fullDiskAccessGranted ? 'Granted' : 'Required') : pendingLabel()
+})
+
+const threatsLabel = derived(() => {
+  const s = status()
+  return s ? String(s.threats.quarantinedHeld) : pendingLabel()
+})
+
+const lastScanLabel = derived(() => {
+  const s = status()
+  if (!s) return pendingLabel()
+  return s.lastScan ? `${s.lastScan.files} files scanned, ${s.lastScan.infected} threat(s)` : 'No scan completed yet'
+})
+
 const signatureAgeLabel = derived(() => {
-  const mins = status()?.signatures.ageMinutes
+  const s = status()
+  if (!s) return pendingLabel()
+  const mins = s.signatures.ageMinutes
   if (mins === null || mins === undefined) return 'Unknown'
   if (mins < 60) return `${mins}m ago`
   return `${Math.floor(mins / 60)}h ago`
@@ -137,25 +164,25 @@ useEventListener('focus', () => {
   <div class="space-y-2 text-xs tray-card">
     <div class="flex items-center justify-between">
       <span style="color: var(--muted);">Real-time protection</span>
-      <strong data-stat="realtime" x-text="status()?.protection.realtimeEnabled ? 'On' : 'Off'">Off</strong>
+      <strong data-stat="realtime" x-text="realtimeLabel()">Checking...</strong>
     </div>
     <div class="flex items-center justify-between">
       <span style="color: var(--muted);">Full Disk Access</span>
-      <strong data-stat="fda" x-text="status()?.protection.fullDiskAccessGranted ? 'Granted' : 'Required'">Required</strong>
+      <strong data-stat="fda" x-text="fullDiskAccessLabel()">Checking...</strong>
     </div>
     <div class="flex items-center justify-between">
       <span style="color: var(--muted);">Signatures</span>
-      <strong data-stat="sig-age" x-text="signatureAgeLabel()">Unknown</strong>
+      <strong data-stat="sig-age" x-text="signatureAgeLabel()">Checking...</strong>
     </div>
     <div class="flex items-center justify-between">
       <span style="color: var(--muted);">Threats held</span>
-      <strong data-stat="threats" x-text="status() ? String(status()!.threats.quarantinedHeld) : '0'">0</strong>
+      <strong data-stat="threats" x-text="threatsLabel()">Checking...</strong>
     </div>
   </div>
 
   <div class="text-xs tray-card">
     <div style="color: var(--muted);">Last scan</div>
-    <div data-stat="last-scan" class="mt-1 font-medium" x-text="status()?.lastScan ? `${status()!.lastScan!.files} files scanned, ${status()!.lastScan!.infected} threat(s)` : 'No scan completed yet'">No scan completed yet</div>
+    <div data-stat="last-scan" class="mt-1 font-medium" x-text="lastScanLabel()">Checking...</div>
   </div>
 
   <button type="button" data-action="quick-scan" class="tray-btn tray-btn-primary" @click="runQuickScan()" :disabled="scanning()">
