@@ -7,7 +7,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { raw } from '@stacksjs/query-builder'
-import { diffPolicies, parsePolicy } from '../../packages/core/src/policy'
+import { diffPolicies, type GuardianPolicy, normalizePolicy, parsePolicy, POLICY_LIMITS } from '../../packages/core/src/policy'
 import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES } from '../../packages/core/src/report'
 import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
@@ -761,8 +761,9 @@ export function suppressFinding(
   actor: string,
 ) {
   const reason = (input.reason ?? '').trim()
-  if (reason.length < 4)
-    throw new HttpError(422, 'Suppression reason must be at least 4 characters.')
+  // Hosts receive the reason in their policy, which holds reasons of at most this length.
+  if (reason.length < 4 || reason.length > POLICY_LIMITS.reasonLength)
+    throw new HttpError(422, `Suppression reason must be 4 to ${POLICY_LIMITS.reasonLength} characters.`)
   if (input.expiresAt && !Number.isFinite(Date.parse(input.expiresAt)))
     throw new HttpError(422, 'expiresAt must be a valid ISO timestamp.')
 
@@ -1308,8 +1309,18 @@ export function listPoliciesWithAssignments() {
   })
 }
 
+/** A policy sent in a request, or 422 naming everything wrong with it. */
+export function policyFromRequest(raw: unknown): GuardianPolicy {
+  try {
+    return parsePolicy(raw)
+  }
+  catch (error) {
+    throw new HttpError(422, error instanceof Error ? error.message : String(error))
+  }
+}
+
 export function createPolicyRecord(raw: unknown, actor: string) {
-  const parsed = parsePolicy(raw)
+  const parsed = policyFromRequest(raw)
   const existing = db.selectFrom('policies').select(['id']).where('name', '=', parsed.name).first()
   if (existing)
     throw new HttpError(409, `A policy named "${parsed.name}" already exists.`)
@@ -1343,8 +1354,10 @@ export function diffPolicyRecord(policyId: number, nextRaw: unknown) {
   const current = listPoliciesWithAssignments().find(p => p.id === policyId)
   if (!current)
     throw new HttpError(404, 'Policy not found')
-  const before = parsePolicy(current)
-  const after = parsePolicy(nextRaw)
+  // The stored policy is shown as it is, even one saved before a rule it now breaks, so it can
+  // be corrected; the new one must be valid.
+  const before = normalizePolicy(current)
+  const after = policyFromRequest(nextRaw)
   return {
     before,
     after,

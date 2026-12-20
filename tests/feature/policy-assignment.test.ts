@@ -81,6 +81,27 @@ describe('assigning, editing and deleting policies', () => {
     expect(syncedSinceLastLook()).toEqual([])
   })
 
+  it('refuses an invalid policy with 422, and lets one stored before a rule be seen and corrected', () => {
+    const refused = (() => {
+      try {
+        createPolicyRecord({ ...policy('bad'), suppressions: [{ findingKey: 'k', reason: 'r', expiresAt: 'soon' }] }, actor)
+      }
+      catch (error) {
+        return error as { status?: number, message?: string }
+      }
+    })()
+    expect(refused?.status).toBe(422)
+    expect(refused?.message).toContain('suppressions[0].expiresAt must be a date and time')
+
+    // Saved before expiries were checked: the edit that fixes it goes through, showing the old one.
+    const legacy = createPolicyRecord(policy('legacy'), actor).id
+    db.updateTable('policies').set({ suppressions: JSON.stringify([{ findingKey: 'k', reason: 'r', expiresAt: 'soon' }]) }).where('id', '=', legacy).execute()
+    const fixed = updatePolicyRecord(legacy, { ...policy('legacy'), suppressions: [{ findingKey: 'k', reason: 'r', expiresAt: '2099-01-01T00:00:00Z' }] }, actor)
+    expect(fixed.changes.map(c => c.field)).toEqual(['suppressions'])
+    expect(fixed.changes[0]!.before).toEqual([{ findingKey: 'k', reason: 'r', expiresAt: 'soon' }])
+    deletePolicyRecord(legacy, actor)
+  })
+
   it('refuses to rename a policy onto another one\'s name', () => {
     expect(() => updatePolicyRecord(desktops, policy('baseline'), actor)).toThrow('A policy named "baseline" already exists.')
   })

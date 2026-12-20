@@ -319,6 +319,12 @@ describe.skipIf(onPostgres)('operator dashboard API routes (P10.06-P10.14)', () 
       findingsByCategory: Record<string, Array<{ id: number }>>
     }>()
     const findingId = hostDetail.findingsByCategory.hardening![0]!.id
+    // A reason longer than a host's policy holds is refused, so policy sync cannot break on it.
+    const tooLong = await http.post(`/api/operator/findings/${findingId}/suppress`, {
+      actingAs: operator,
+      body: { reason: 'x'.repeat(1001) },
+    })
+    expect(tooLong.status).toBe(422)
     const sup = await http.post(`/api/operator/findings/${findingId}/suppress`, {
       actingAs: operator,
       body: { reason: 'Temporary bastion migration', expiresAt: '2099-01-01T00:00:00Z' },

@@ -55,6 +55,35 @@ export function defaultPolicy(name = 'default'): GuardianPolicy {
   }
 }
 
+/** Limits on what a policy may list, so one policy stays cheap to store, push and apply. */
+export const POLICY_LIMITS = {
+  exclusions: 256,
+  patternLength: 512,
+  paths: 256,
+  pathLength: 4096,
+  suppressions: 5000,
+  findingKeyLength: 200,
+  reasonLength: 1000,
+} as const
+
+// Control characters have no place in a path or pattern, and \u0001 to \u0004 would be read as
+// the matcher's own markers.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001F\u007F]/
+
+function listOfStrings(errors: string[], field: string, value: unknown, max: number, maxLength: number): void {
+  if (value === undefined)
+    return
+  if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) {
+    errors.push(`${field} must be an array of strings`)
+    return
+  }
+  if (value.length > max)
+    errors.push(`${field} may list at most ${max} entries`)
+  if (value.some((v: string) => v.length === 0 || v.length > maxLength || CONTROL.test(v)))
+    errors.push(`each of ${field} must be 1 to ${maxLength} characters, without control characters`)
+}
+
 /** Validate a policy object and return any schema errors. */
 export function validatePolicy(policy: unknown): string[] {
   const errors: string[] = []
@@ -72,10 +101,8 @@ export function validatePolicy(policy: unknown): string[] {
         errors.push(`Unknown surface "${String(s)}"`)
     }
   }
-  if (p.paths !== undefined && (!Array.isArray(p.paths) || p.paths.some(v => typeof v !== 'string')))
-    errors.push('paths must be an array of strings')
-  if (p.exclusions !== undefined && (!Array.isArray(p.exclusions) || p.exclusions.some(v => typeof v !== 'string')))
-    errors.push('exclusions must be an array of strings')
+  listOfStrings(errors, 'paths', p.paths, POLICY_LIMITS.paths, POLICY_LIMITS.pathLength)
+  listOfStrings(errors, 'exclusions', p.exclusions, POLICY_LIMITS.exclusions, POLICY_LIMITS.patternLength)
   if (typeof p.failClosed !== 'boolean')
     errors.push('failClosed must be a boolean')
   if (p.limits !== undefined) {
@@ -95,13 +122,49 @@ export function validatePolicy(policy: unknown): string[] {
   }
   if (p.schedule !== undefined && p.schedule !== null && typeof p.schedule !== 'string')
     errors.push('schedule must be a cron string or null')
-  if (p.suppressions !== undefined && !Array.isArray(p.suppressions))
-    errors.push('suppressions must be an array')
+  if (p.suppressions !== undefined) {
+    if (!Array.isArray(p.suppressions)) {
+      errors.push('suppressions must be an array')
+    }
+    else {
+      if (p.suppressions.length > POLICY_LIMITS.suppressions)
+        errors.push(`suppressions may list at most ${POLICY_LIMITS.suppressions} entries`)
+      p.suppressions.forEach((entry, i) => {
+        const s = entry as Partial<PolicySuppression> | null
+        if (!s || typeof s !== 'object') {
+          errors.push(`suppressions[${i}] must be an object`)
+          return
+        }
+        if (typeof s.findingKey !== 'string' || s.findingKey.length === 0 || s.findingKey.length > POLICY_LIMITS.findingKeyLength)
+          errors.push(`suppressions[${i}].findingKey must be a string of 1 to ${POLICY_LIMITS.findingKeyLength} characters`)
+        if (typeof s.reason !== 'string' || s.reason.length > POLICY_LIMITS.reasonLength)
+          errors.push(`suppressions[${i}].reason must be a string of at most ${POLICY_LIMITS.reasonLength} characters`)
+        if (s.check !== undefined && typeof s.check !== 'string')
+          errors.push(`suppressions[${i}].check must be a string`)
+        // An expiry that does not parse would never pass, leaving the finding hidden for good.
+        if (s.expiresAt !== undefined && s.expiresAt !== null && (typeof s.expiresAt !== 'string' || !Number.isFinite(Date.parse(s.expiresAt))))
+          errors.push(`suppressions[${i}].expiresAt must be a date and time, or null`)
+      })
+    }
+  }
   return errors
 }
 
 /** Normalize untrusted input into a validated GuardianPolicy. */
 export function parsePolicy(raw: unknown): GuardianPolicy {
+  const candidate = normalizePolicy(raw)
+  const errors = validatePolicy(candidate)
+  if (errors.length > 0)
+    throw new Error(`Invalid policy: ${errors.join('; ')}`)
+  return candidate
+}
+
+/**
+ * Fill a policy's missing fields with the defaults, without validating it: for showing a policy
+ * stored before a rule it now breaks, so it can be seen and corrected. Anything applied goes
+ * through `parsePolicy`.
+ */
+export function normalizePolicy(raw: unknown): GuardianPolicy {
   const base = defaultPolicy()
   if (!raw || typeof raw !== 'object')
     throw new Error('Policy must be a JSON object')
@@ -123,9 +186,6 @@ export function parsePolicy(raw: unknown): GuardianPolicy {
     schedule: obj.schedule === null ? null : typeof obj.schedule === 'string' ? obj.schedule : base.schedule,
     suppressions: Array.isArray(obj.suppressions) ? obj.suppressions as PolicySuppression[] : [],
   }
-  const errors = validatePolicy(candidate)
-  if (errors.length > 0)
-    throw new Error(`Invalid policy: ${errors.join('; ')}`)
   return candidate
 }
 
