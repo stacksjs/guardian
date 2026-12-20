@@ -49,13 +49,29 @@ export function listSignatureFeeds(nowMs = Date.now()) {
 }
 
 /**
+ * A MalwareBazaar change as the request sent it, or 422. Each field must be the type it names:
+ * the string "false" would otherwise switch the feed on, and "no" would pass the terms check.
+ */
+function malwareBazaarChange(body: unknown): { enabled: boolean, apiKey?: string, termsAccepted?: boolean } {
+  const { enabled, apiKey, termsAccepted } = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
+  if (typeof enabled !== 'boolean')
+    throw new HttpError(422, 'enabled must be true or false.')
+  if (apiKey !== undefined && typeof apiKey !== 'string')
+    throw new HttpError(422, 'apiKey must be text.')
+  if (termsAccepted !== undefined && typeof termsAccepted !== 'boolean')
+    throw new HttpError(422, 'termsAccepted must be true or false.')
+  return { enabled, apiKey, termsAccepted }
+}
+
+/**
  * Enable or disable MalwareBazaar opt-in feed (P10.14).
  * Strictly enforces that enabling requires an API key AND explicit acceptance of non-commercial terms.
  */
 export async function configureMalwareBazaar(
-  input: { enabled: boolean, apiKey?: string, termsAccepted?: boolean },
+  body: { enabled: boolean, apiKey?: string, termsAccepted?: boolean },
   actor: string,
 ) {
+  const input = malwareBazaarChange(body)
   const currentKey = await getSecretSetting('malwarebazaar_api_key')
   const nextKey = input.apiKey !== undefined ? input.apiKey.trim() : currentKey
   const termsAccepted = input.termsAccepted ?? getSetting('malwarebazaar_terms_accepted')

@@ -386,12 +386,8 @@ route.get('/feeds', () => {
 }).middleware('auth').middleware('viewer')
 
 route.post('/feeds/malwarebazaar', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as { enabled?: boolean, apiKey?: string, termsAccepted?: boolean }
-  return response.json(await configureMalwareBazaar({
-    enabled: Boolean(body.enabled),
-    apiKey: body.apiKey,
-    termsAccepted: body.termsAccepted,
-  }, await resolveActor(request)))
+  const body = await readJsonBody(request, SMALL) as { enabled: boolean, apiKey?: string, termsAccepted?: boolean }
+  return response.json(await configureMalwareBazaar(body, await resolveActor(request)))
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.get('/policies', () => {

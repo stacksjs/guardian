@@ -94,4 +94,19 @@ describe('settings', () => {
     await configureMalwareBazaar({ enabled: false }, actor)
     expect((await configureMalwareBazaar({ enabled: true }, actor)).malwareBazaarKeyConfigured).toBe(true)
   })
+
+  it('refuses a MalwareBazaar change whose fields are not the types they name, and leaves the feed as it was', async () => {
+    await configureMalwareBazaar({ enabled: false }, actor)
+    // "false" would read as true, and "no" would pass the terms check before being stored as false.
+    for (const body of [
+      { enabled: 'false' },
+      { enabled: true, apiKey: 'mb-key-12345678', termsAccepted: 'no' },
+      { enabled: true, apiKey: 12345678 },
+      {},
+    ]) {
+      const refused = await configureMalwareBazaar(body as never, actor).then(() => null, (error: { status?: number }) => error)
+      expect(refused?.status).toBe(422)
+    }
+    expect(getSetting('malwarebazaar_enabled')).toBe(false)
+  })
 })
