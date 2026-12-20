@@ -209,3 +209,32 @@ describe('extension activation (P11.09)', () => {
       expect(outcome.code).toBeGreaterThan(0)
   }, 30_000)
 })
+
+describe('extension bundling and signing (P11.09)', () => {
+  it('lays out the extension and seals the app after re-signing it', async () => {
+    const { codesignPlan, endpointSecurityEntitlements, plistXml, systemExtensionInfoPlist, systemExtensionLayout } = await import('../../app/Desktop/bundle')
+    const layout = systemExtensionLayout('/build/Guardian.app')
+    expect(layout.executable).toBe(`/build/Guardian.app/Contents/Library/SystemExtensions/${ES_EXTENSION_ID}.systemextension/Contents/MacOS/zav-es-helper`)
+    expect(layout.activationTool).toBe('/build/Guardian.app/Contents/MacOS/guardian-sysext')
+
+    const info = systemExtensionInfoPlist('1.2.3')
+    expect(info).toMatchObject({ CFBundleIdentifier: ES_EXTENSION_ID, CFBundlePackageType: 'SYSX', CFBundleVersion: '1.2.3' })
+    const ents = endpointSecurityEntitlements('TEAMID1234')
+    expect(ents.extension['com.apple.application-identifier']).toBe(`TEAMID1234.${ES_EXTENSION_ID}`)
+    expect(ents.installer['com.apple.developer.system-extension.install']).toBe(true)
+    expect(plistXml({ a: true, b: 'x<y' })).toContain('<key>a</key>\n\t<true/>\n\t<key>b</key>\n\t<string>x&lt;y</string>')
+
+    expect(codesignPlan({ appDir: '/A.app', identity: 'ID', appEntitlements: '/app.plist' })).toHaveLength(1)
+    const plan = codesignPlan({
+      appDir: '/A.app',
+      identity: 'ID',
+      appEntitlements: '/app.plist',
+      extension: { bundle: layout.bundle, entitlements: '/es.plist' },
+      activationTool: layout.activationTool,
+    })
+    expect(plan.map(argv => argv.at(-1))).toEqual(['/A.app', layout.bundle, layout.activationTool, '/A.app'])
+    expect(plan[0]).toContain('--deep')
+    expect(plan[1]).toContain('/es.plist')
+    expect(plan[3]).not.toContain('--deep')
+  })
+})

@@ -4,10 +4,21 @@
  *
  * Reminder: no public release or 1.0 of the desktop app without maintainer approval.
  * Signing uses the Developer ID SHA-1 hash from `GUARDIAN_SIGNING_IDENTITY` when set.
+ *
+ * Endpoint Security blocking mode (P11.09) is embedded only when `GUARDIAN_ES_HELPER` names a
+ * `zav-es-helper` built by zig-anti-virus (`zig build es-helper`):
+ *   GUARDIAN_ES_HELPER     path to zav-es-helper (required to embed the extension)
+ *   GUARDIAN_ES_DATABASE   .zavdb shipped in the extension (optional; else the system copy)
+ *   GUARDIAN_TEAM_ID       Apple team id, for the application-identifier entitlements
+ *   GUARDIAN_ES_PROFILE    provisioning profile granting the extension endpoint-security.client
+ *   GUARDIAN_APP_PROFILE   provisioning profile granting the app system-extension.install
+ * Both entitlements are restricted: without the profiles the build carries the extension but
+ * macOS will not load it, and the app reports FSEvents detection.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
+import { codesignPlan, endpointSecurityEntitlements, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
 
 const root = path.resolve(import.meta.dir, '..')
 const appDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'Guardian.app')
@@ -68,24 +79,84 @@ fs.copyFileSync(
   path.join(resourcesDir, 'PrivacyInfo.xcprivacy'),
 )
 
+// Endpoint Security system extension and its activation tool (P11.09).
+const esLayout = systemExtensionLayout(appDir)
+fs.rmSync(esLayout.bundle, { recursive: true, force: true })
+fs.rmSync(esLayout.activationTool, { force: true })
+fs.rmSync(path.join(contentsDir, 'embedded.provisionprofile'), { force: true })
+const entitlementsDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'entitlements')
+let appEntitlements = path.join(root, 'app', 'Desktop', 'Entitlements.plist')
+let extensionEntitlements: string | null = null
+
+const esHelper = process.env.GUARDIAN_ES_HELPER?.trim()
+if (esHelper) {
+  if (process.platform !== 'darwin') {
+    console.error('The Endpoint Security extension can only be embedded on macOS.')
+    process.exit(1)
+  }
+  if (!fs.existsSync(esHelper)) {
+    console.error(`GUARDIAN_ES_HELPER does not exist: ${esHelper}`)
+    process.exit(1)
+  }
+  console.log('Embedding the Endpoint Security system extension...')
+  fs.mkdirSync(path.dirname(esLayout.executable), { recursive: true })
+  fs.copyFileSync(esHelper, esLayout.executable)
+  fs.chmodSync(esLayout.executable, 0o755)
+  fs.writeFileSync(esLayout.infoPlist, plistXml(systemExtensionInfoPlist(pkg.version || '0.1.0')))
+  const esDatabase = process.env.GUARDIAN_ES_DATABASE?.trim()
+  if (esDatabase) {
+    fs.mkdirSync(path.dirname(esLayout.database), { recursive: true })
+    fs.copyFileSync(esDatabase, esLayout.database)
+  }
+
+  const tool = Bun.spawnSync([
+    'clang', '-fobjc-arc', '-O2', '-mmacosx-version-min=13.0',
+    '-framework', 'Foundation', '-framework', 'SystemExtensions',
+    '-o', esLayout.activationTool,
+    path.join(root, 'app', 'Desktop', 'native', 'guardian-sysext.m'),
+  ], { stdout: 'inherit', stderr: 'inherit' })
+  if (tool.exitCode !== 0) {
+    console.error('Failed to build guardian-sysext.')
+    process.exit(tool.exitCode ?? 1)
+  }
+
+  const teamId = process.env.GUARDIAN_TEAM_ID?.trim()
+  const esProfile = process.env.GUARDIAN_ES_PROFILE?.trim()
+  const appProfile = process.env.GUARDIAN_APP_PROFILE?.trim()
+  fs.mkdirSync(entitlementsDir, { recursive: true })
+  extensionEntitlements = path.join(entitlementsDir, 'endpoint-security.plist')
+  if (teamId && esProfile && appProfile) {
+    const ents = endpointSecurityEntitlements(teamId)
+    fs.copyFileSync(esProfile, esLayout.profile)
+    fs.copyFileSync(appProfile, path.join(contentsDir, 'embedded.provisionprofile'))
+    fs.writeFileSync(extensionEntitlements, plistXml(ents.extension))
+    const baseJson = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', appEntitlements], { stdout: 'pipe' })
+    const base = JSON.parse(baseJson.stdout.toString()) as Record<string, string | boolean>
+    appEntitlements = path.join(entitlementsDir, 'app.plist')
+    fs.writeFileSync(appEntitlements, plistXml({ ...base, ...ents.installer }))
+  }
+  else {
+    fs.writeFileSync(extensionEntitlements, plistXml({ 'com.apple.developer.endpoint-security.client': true }))
+    console.warn('Embedding the extension without GUARDIAN_TEAM_ID, GUARDIAN_ES_PROFILE and GUARDIAN_APP_PROFILE: macOS will not load it until Apple grants the entitlements.')
+  }
+}
+
 const identity = process.env.GUARDIAN_SIGNING_IDENTITY?.trim()
 if (identity && process.platform === 'darwin') {
   console.log(`Signing ${appDir} with identity ${identity}...`)
-  const sign = Bun.spawnSync([
-    'codesign',
-    '--force',
-    '--deep',
-    '--options',
-    'runtime',
-    '--entitlements',
-    path.join(root, 'app', 'Desktop', 'Entitlements.plist'),
-    '--sign',
-    identity,
+  const plan = codesignPlan({
     appDir,
-  ], { stdout: 'inherit', stderr: 'inherit' })
-  if (sign.exitCode !== 0) {
-    console.error('codesign failed.')
-    process.exit(sign.exitCode ?? 1)
+    identity,
+    appEntitlements,
+    extension: extensionEntitlements ? { bundle: esLayout.bundle, entitlements: extensionEntitlements } : undefined,
+    activationTool: esHelper ? esLayout.activationTool : undefined,
+  })
+  for (const argv of plan) {
+    const sign = Bun.spawnSync(argv, { stdout: 'inherit', stderr: 'inherit' })
+    if (sign.exitCode !== 0) {
+      console.error(`codesign failed: ${argv.at(-1)}`)
+      process.exit(sign.exitCode ?? 1)
+    }
   }
 }
 else {

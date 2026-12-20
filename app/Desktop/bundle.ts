@@ -127,3 +127,103 @@ export function windowArgs(options: WindowArgsOptions): string[] {
 
 /** macOS System Settings URL opening Full Disk Access for Guardian's first-run onboarding. */
 export const FULL_DISK_ACCESS_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'
+
+/** Bundle id of the Endpoint Security system extension, prefixed by the app's own id. */
+export const ES_EXTENSION_BUNDLE_ID = 'com.stacksjs.guardian.endpoint-security'
+
+export interface SystemExtensionLayout {
+  bundle: string
+  contents: string
+  executable: string
+  infoPlist: string
+  database: string
+  profile: string
+  activationTool: string
+}
+
+/** Where the Endpoint Security extension and its activation tool go inside Guardian.app (P11.09). */
+export function systemExtensionLayout(appDir: string): SystemExtensionLayout {
+  const p = path.posix
+  const bundle = p.join(appDir, 'Contents', 'Library', 'SystemExtensions', `${ES_EXTENSION_BUNDLE_ID}.systemextension`)
+  const contents = p.join(bundle, 'Contents')
+  return {
+    bundle,
+    contents,
+    executable: p.join(contents, 'MacOS', 'zav-es-helper'),
+    infoPlist: p.join(contents, 'Info.plist'),
+    database: p.join(contents, 'Resources', 'guardian.zavdb'),
+    profile: p.join(contents, 'embedded.provisionprofile'),
+    activationTool: p.join(appDir, 'Contents', 'MacOS', 'guardian-sysext'),
+  }
+}
+
+/** Info.plist of the extension; the same keys as zig-anti-virus packaging/macos/endpoint-security. */
+export function systemExtensionInfoPlist(version: string): Record<string, string> {
+  return {
+    CFBundleDevelopmentRegion: 'en',
+    CFBundleExecutable: 'zav-es-helper',
+    CFBundleIdentifier: ES_EXTENSION_BUNDLE_ID,
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: 'Guardian Endpoint Security Extension',
+    CFBundlePackageType: 'SYSX',
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
+    LSMinimumSystemVersion: '13.0',
+    NSEndpointSecurityMachServiceName: `${ES_EXTENSION_BUNDLE_ID}.xpc`,
+    NSSystemExtensionUsageDescription: 'Guardian uses Endpoint Security to block malicious executables before they run.',
+  }
+}
+
+/** A plist document from a flat map of string and boolean values. */
+export function plistXml(values: Record<string, string | boolean>): string {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const body = Object.entries(values)
+    .map(([key, value]) => `\t<key>${esc(key)}</key>\n\t${typeof value === 'boolean' ? (value ? '<true/>' : '<false/>') : `<string>${esc(value)}</string>`}`)
+    .join('\n')
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n${body}\n</dict>\n</plist>\n`
+}
+
+/**
+ * Entitlements for the extension, and the extra ones the app (and guardian-sysext, which submits
+ * the request) need to install it. Both are restricted: they only load with a provisioning profile
+ * that grants them, so a build without the profiles must leave them out.
+ */
+export function endpointSecurityEntitlements(teamId: string): { extension: Record<string, string | boolean>, installer: Record<string, string | boolean> } {
+  return {
+    extension: {
+      'com.apple.developer.endpoint-security.client': true,
+      'com.apple.application-identifier': `${teamId}.${ES_EXTENSION_BUNDLE_ID}`,
+      'com.apple.developer.team-identifier': teamId,
+    },
+    installer: {
+      'com.apple.developer.system-extension.install': true,
+      'com.apple.application-identifier': `${teamId}.com.stacksjs.guardian`,
+      'com.apple.developer.team-identifier': teamId,
+    },
+  }
+}
+
+export interface CodesignPlanOptions {
+  appDir: string
+  identity: string
+  appEntitlements: string
+  extension?: { bundle: string, entitlements: string }
+  activationTool?: string
+}
+
+/**
+ * Ordered codesign invocations. `--deep` signs every nested item with the app's entitlements, so
+ * the extension (and the activation tool) are re-signed with their own afterwards, and the app is
+ * sealed again without `--deep` so its signature covers their final signatures.
+ */
+export function codesignPlan(options: CodesignPlanOptions): string[][] {
+  const base = ['codesign', '--force', '--options', 'runtime', '--timestamp']
+  const plan = [[...base, '--deep', '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir]]
+  if (options.extension)
+    plan.push([...base, '--entitlements', options.extension.entitlements, '--sign', options.identity, options.extension.bundle])
+  if (options.activationTool)
+    plan.push([...base, '--entitlements', options.appEntitlements, '--sign', options.identity, options.activationTool])
+  if (options.extension || options.activationTool)
+    plan.push([...base, '--entitlements', options.appEntitlements, '--sign', options.identity, options.appDir])
+  return plan
+}
