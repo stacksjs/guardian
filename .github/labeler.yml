@@ -10,6 +10,36 @@ app:
       - any-glob-to-any-file:
           - 'app/**'
 
+# Guardian's own code: the fleet domain (ingest, operator API, feeds, WAF
+# federation), the desktop agent and native glue, and the two packages.
+fleet:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/Guardian/**'
+
+desktop:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'app/Desktop/**'
+          - 'resources/views/app/**'
+          - 'config/desktop.ts'
+
+cli:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'packages/cli/**'
+          - 'app/Commands/Guardian.ts'
+
+core:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'packages/core/**'
+
+scripts:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'scripts/**'
+
 actions:
   - changed-files:
       - any-glob-to-any-file:
@@ -23,7 +53,6 @@ commands:
 events:
   - changed-files:
       - any-glob-to-any-file:
-          - 'app/Events/**'
           - 'app/Listeners/**'
           - 'app/Events.ts'
           - 'app/Listener.ts'
@@ -49,10 +78,6 @@ models:
       - any-glob-to-any-file:
           - 'app/Models/**'
 
-notifications:
-  - changed-files:
-      - any-glob-to-any-file:
-          - 'app/Notifications/**'
 
 config:
   - changed-files:
@@ -83,7 +108,6 @@ views:
   - changed-files:
       - any-glob-to-any-file:
           - 'resources/views/**'
-          - 'resources/layouts/**'
           - 'resources/partials/**'
 
 functions:
@@ -91,15 +115,10 @@ functions:
       - any-glob-to-any-file:
           - 'resources/functions/**'
 
-stores:
-  - changed-files:
-      - any-glob-to-any-file:
-          - 'resources/stores/**'
 
 lang:
   - changed-files:
       - any-glob-to-any-file:
-          - 'resources/lang/**'
           - 'locales/**'
 
 routes:
@@ -120,10 +139,6 @@ docs:
           - 'config/docs.ts'
           - '**/*.md'
 
-content:
-  - changed-files:
-      - any-glob-to-any-file:
-          - 'content/**'
 
 public:
   - changed-files:
@@ -141,7 +156,7 @@ deps:
       - any-glob-to-any-file:
           - 'package.json'
           - 'bun.lock'
-          - 'deps.yml'
+          - 'deps.yaml'
           - 'pantry.lock'
 
 ci:
