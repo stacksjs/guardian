@@ -13,7 +13,8 @@ export default defineModel({
     useTimestamps: true,
     useSeeder: { count: 12 },
   },
-  indexes: [{ name: 'detections_scan', columns: ['scan_id'] }, { name: 'detections_sha256', columns: ['sha256'] }],
+  // The score and the overview trend read detections by when they were recorded.
+  indexes: [{ name: 'detections_scan', columns: ['scan_id'] }, { name: 'detections_sha256', columns: ['sha256'] }, { name: 'detections_created', columns: ['created_at'] }],
   attributes: {
     path: { required: true, fillable: true, validation: { rule: schema.string().max(4096) }, factory: faker => `/var/www/uploads/${faker.system.fileName()}` },
     containerPath: { required: false, fillable: true, validation: { rule: schema.string().max(4096) }, factory: () => null },

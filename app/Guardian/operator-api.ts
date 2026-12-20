@@ -11,7 +11,7 @@ import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES } from '../../packages/c
 import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
 import { POLICY_TARGET_TYPES, type PolicyTargetType, governingAssignment } from './ingest'
-import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, parseUtcMs } from './risk-score'
+import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, loadHostRiskRecords, parseUtcMs, riskRecordsFor, utcDay, WAF_ANOMALY_THRESHOLD } from './risk-score'
 import { getSecretSetting, getSetting, getSettingsSnapshot, setSecretSetting, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
 import { approveVirtualPatch, listVirtualPatches, proposeVirtualPatchesForHost, rollbackVirtualPatch } from './virtual-patch'
@@ -44,17 +44,8 @@ function parseJsonSafe<T>(raw: unknown, fallback: T): T {
 /** Fleet-wide overview metrics for the dashboard home screen (P10.06). */
 export function getOverviewData(nowMs = Date.now()) {
   const hosts = db.selectFrom('hosts').selectAll().get() as Array<Record<string, unknown>>
-  const findings = db.selectFrom('findings').selectAll().get() as Array<Record<string, unknown>>
-  const exposures = db.selectFrom('cve_exposures').selectAll().get() as Array<Record<string, unknown>>
-  const scans = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
-  const detections = db.selectFrom('detections').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
-  const wafEvents = db.selectFrom('waf_events').selectAll().orderBy('id', 'desc').get() as Array<Record<string, unknown>>
   const feeds = db.selectFrom('signature_feeds').selectAll().get() as Array<Record<string, unknown>>
-  const quarantine = db.selectFrom('quarantine_items').selectAll().get() as Array<Record<string, unknown>>
-
-  const scanHost = new Map<number, number>()
-  for (const s of scans)
-    scanHost.set(Number(s.id), Number(s.host_id))
+  const loaded = loadHostRiskRecords(nowMs)
 
   const hostStates = { healthy: 0, attention: 0, critical: 0, stale: 0, revoked: 0 }
   const activeScores: number[] = []
@@ -62,10 +53,6 @@ export function getOverviewData(nowMs = Date.now()) {
 
   for (const h of hosts) {
     const id = Number(h.id)
-    const hostFindings = findings.filter(f => Number(f.host_id) === id)
-    const hostExposures = exposures.filter(e => Number(e.host_id) === id)
-    const hostDetections = detections.filter(d => scanHost.get(Number(d.scan_id)) === id)
-    const hostWaf = wafEvents.filter(w => Number(w.host_id) === id)
     const risk = computeHostRiskFromRecords({
       host: {
         id,
@@ -73,10 +60,7 @@ export function getOverviewData(nowMs = Date.now()) {
         enrolmentState: String(h.enrolment_state ?? 'active'),
         lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
       },
-      findings: hostFindings,
-      exposures: hostExposures,
-      detections: hostDetections,
-      wafEvents: hostWaf,
+      ...riskRecordsFor(loaded, id),
       staleThresholdMinutes: staleThreshold,
       nowMs,
     })
@@ -89,24 +73,37 @@ export function getOverviewData(nowMs = Date.now()) {
     ? Math.round(activeScores.reduce((a, b) => a + b, 0) / activeScores.length)
     : 100
 
-  // 7-day daily WAF + detection trend
+  // 7-day daily WAF + detection trend, counted per UTC day by the database. A day's bounds are
+  // bare dates, which every stored timestamp form compares against by its own day.
   const trend: Array<{ day: string, score: number, wafBlocked: number, wafLogged: number, detections: number }> = []
   for (let offset = 6; offset >= 0; offset--) {
-    const dayStart = new Date(nowMs - offset * 86_400_000)
-    const dayKey = dayStart.toISOString().slice(0, 10)
-    const dayDet = detections.filter(d => String(d.created_at ?? '').startsWith(dayKey)).length
-    const dayWaf = wafEvents.filter(w => String(w.occurred_at ?? w.created_at ?? '').startsWith(dayKey))
-    const wafBlocked = dayWaf.filter(w => w.action === 'blocked').length
-    const wafLogged = dayWaf.filter(w => w.action === 'logged').length
+    const dayKey = utcDay(nowMs - offset * 86_400_000)
+    const nextDay = utcDay(Date.parse(`${dayKey}T00:00:00Z`) + 86_400_000)
+    const dayDet = Number(db.selectFrom('detections').where('created_at', '>=', dayKey).where('created_at', '<', nextDay).count())
+    const wafOfDay = (action: string) => Number(db.selectFrom('waf_events')
+      .where('occurred_at', '>=', dayKey)
+      .where('occurred_at', '<', nextDay)
+      .where('action', '=', action)
+      .count())
+    const wafBlocked = wafOfDay('blocked')
+    const wafLogged = wafOfDay('logged')
     const dayScore = Math.max(0, Math.min(100, fleetScore + (offset === 0 ? 0 : Math.min(12, offset * 2) - Math.min(10, dayDet * 3))))
     trend.push({ day: dayKey, score: dayScore, wafBlocked, wafLogged, detections: dayDet })
   }
 
-  const openCriticalFindings = findings.filter(f => isFindingOpen(f, nowMs) && String(f.severity) === 'critical').length
-  const kevExposureCount = exposures.filter(e => e.kev === true || e.kev === 1).length
-  const heldQuarantineCount = quarantine.filter(q => String(q.state) === 'held').length
-  const wafBlocked24h = wafEvents.filter(w => w.action === 'blocked' && parseUtcMs(String(w.occurred_at ?? '')) >= nowMs - 86_400_000).length
-  const wafAnomalies24h = wafEvents.filter(w => Number(w.anomaly_score ?? 0) >= 5 && parseUtcMs(String(w.occurred_at ?? '')) >= nowMs - 86_400_000).length
+  let openCriticalFindings = 0
+  let kevExposureCount = 0
+  let totalExposures = 0
+  for (const records of loaded.values()) {
+    openCriticalFindings += records.findings.filter(f => isFindingOpen(f, nowMs) && String(f.severity) === 'critical').length
+    kevExposureCount += records.exposures.filter(e => e.kev === true || e.kev === 1).length
+    totalExposures += records.exposures.length
+  }
+  const heldQuarantineCount = Number(db.selectFrom('quarantine_items').where('state', '=', 'held').count())
+  // Ingest writes every occurred_at as a full ISO instant, so an ISO bound is exact here.
+  const since24h = new Date(nowMs - 86_400_000).toISOString()
+  const wafBlocked24h = Number(db.selectFrom('waf_events').where('occurred_at', '>=', since24h).where('action', '=', 'blocked').count())
+  const wafAnomalies24h = Number(db.selectFrom('waf_events').where('occurred_at', '>=', since24h).where('anomaly_score', '>=', WAF_ANOMALY_THRESHOLD).count())
 
   const feedAges = feeds.map((f) => {
     const updatedAt = f.last_updated_at ? String(f.last_updated_at) : null
@@ -131,11 +128,11 @@ export function getOverviewData(nowMs = Date.now()) {
     fleetScore,
     totalHosts: hosts.length,
     hostStates,
-    openDetections: detections.length,
+    openDetections: Number(db.selectFrom('detections').count()),
     heldQuarantine: heldQuarantineCount,
     criticalFindings: openCriticalFindings,
     kevExposures: kevExposureCount,
-    totalExposures: exposures.length,
+    totalExposures,
     wafBlocked24h,
     wafAnomalies24h,
     trend,
@@ -520,16 +517,8 @@ export function queueQuarantineAction(input: QuarantineCommandInput): {
 /** List all enrolled hosts with stale status, protection summary, finding counts, and risk score (P10.08). */
 export function listHosts(nowMs = Date.now()) {
   const hosts = db.selectFrom('hosts').selectAll().orderBy('id', 'asc').get() as Array<Record<string, unknown>>
-  const findings = db.selectFrom('findings').selectAll().get() as Array<Record<string, unknown>>
-  const exposures = db.selectFrom('cve_exposures').selectAll().get() as Array<Record<string, unknown>>
-  const scans = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
-  const detections = db.selectFrom('detections').selectAll().get() as Array<Record<string, unknown>>
-  const wafEvents = db.selectFrom('waf_events').selectAll().get() as Array<Record<string, unknown>>
   const staleThreshold = getSetting('stale_host_minutes')
-
-  const scanHost = new Map<number, number>()
-  for (const s of scans)
-    scanHost.set(Number(s.id), Number(s.host_id))
+  const loaded = loadHostRiskRecords(nowMs)
 
   return hosts.map((h) => {
     const id = Number(h.id)
@@ -540,10 +529,7 @@ export function listHosts(nowMs = Date.now()) {
         enrolmentState: String(h.enrolment_state ?? 'active'),
         lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
       },
-      findings: findings.filter(f => Number(f.host_id) === id),
-      exposures: exposures.filter(e => Number(e.host_id) === id),
-      detections: detections.filter(d => scanHost.get(Number(d.scan_id)) === id),
-      wafEvents: wafEvents.filter(w => Number(w.host_id) === id),
+      ...riskRecordsFor(loaded, id),
       staleThresholdMinutes: staleThreshold,
       nowMs,
     })

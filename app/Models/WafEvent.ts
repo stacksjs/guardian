@@ -14,7 +14,7 @@ export default defineModel({
     useTimestamps: true,
     useSeeder: { count: 60 },
   },
-  indexes: [{ name: 'waf_events_host_occurred', columns: ['host_id', 'occurred_at'] }, { name: 'waf_events_site_rule', columns: ['site', 'rule_id'] }, { name: 'waf_events_host_event_unique', columns: ['host_id', 'event_id'], unique: true }],
+  indexes: [{ name: 'waf_events_host_occurred', columns: ['host_id', 'occurred_at'] }, { name: 'waf_events_site_rule', columns: ['site', 'rule_id'] }, { name: 'waf_events_host_event_unique', columns: ['host_id', 'event_id'], unique: true }, { name: 'waf_events_occurred', columns: ['occurred_at'] }],
   attributes: {
     /** The engine's id for the transaction, so a resent batch is deduplicated. */
     eventId: { required: true, fillable: true, validation: { rule: schema.string().max(128) }, factory: faker => faker.string.uuid() },

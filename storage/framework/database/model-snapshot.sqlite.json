@@ -333,6 +333,13 @@
               "uuid"
             ],
             "type": "unique"
+          },
+          {
+            "name": "detections_created",
+            "columns": [
+              "created_at"
+            ],
+            "type": "index"
           }
         ]
       },
@@ -1562,6 +1569,13 @@
               "event_id"
             ],
             "type": "unique"
+          },
+          {
+            "name": "waf_events_occurred",
+            "columns": [
+              "occurred_at"
+            ],
+            "type": "index"
           }
         ]
       },
@@ -2518,7 +2532,7 @@
       }
     ]
   },
-  "hash": "8741b0930c92a6ad36da39ec348dfd0e10af60f0728530285015f6820a05b074",
+  "hash": "0256b16596ff75b76a6f41d893df5d3e264d5581bdbc9cb93e597321d50ce022",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-20T14:10:31.848Z"
+  "updatedAt": "2026-12-20T14:15:14.849Z"
 }

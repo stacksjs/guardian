@@ -179,7 +179,7 @@ export function computeHostRiskFromRecords(input: {
   }
 
   // 3. Recent file detections within 7 days (cap 35)
-  const sevenDaysAgo = nowMs - 7 * 86_400_000
+  const sevenDaysAgo = nowMs - DETECTION_WINDOW_MS
   let detectionPenalty = 0
   let recentDetections = 0
   for (const d of input.detections) {
@@ -204,7 +204,7 @@ export function computeHostRiskFromRecords(input: {
   }
 
   // 4. Recent high-anomaly WAF events within 24 hours (cap 15)
-  const oneDayAgo = nowMs - 86_400_000
+  const oneDayAgo = nowMs - WAF_WINDOW_MS
   let wafPenalty = 0
   let recentWafAnomalies = 0
   for (const w of input.wafEvents) {
@@ -212,7 +212,7 @@ export function computeHostRiskFromRecords(input: {
     if (Number.isFinite(ts) && ts < oneDayAgo)
       continue
     const anomaly = Number(w.anomaly_score ?? 0)
-    if (anomaly < 5)
+    if (anomaly < WAF_ANOMALY_THRESHOLD)
       continue
     recentWafAnomalies++
     if (wafPenalty < 15) {
@@ -279,20 +279,105 @@ export function computeHostRiskFromRecords(input: {
   }
 }
 
+/** How far back a detection counts against a host's score. */
+export const DETECTION_WINDOW_MS = 7 * 86_400_000
+/** How far back a WAF anomaly counts against a host's score. */
+export const WAF_WINDOW_MS = 86_400_000
+/** The anomaly score from which a WAF event counts against a host's score. */
+export const WAF_ANOMALY_THRESHOLD = 5
+
+/**
+ * The UTC calendar day an instant falls on, as `YYYY-MM-DD`. Every stored timestamp form starts
+ * with its UTC day (ISO from ingest, the plain form SQLite's CURRENT_TIMESTAMP and the ORM write,
+ * a Postgres timestamp), so `column >= utcDay(cutoff)` selects, by index and in both dialects,
+ * every row at or after the cutoff and at most a day more. The exact cutoff is applied after.
+ */
+export function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+export interface HostRiskRecords {
+  findings: Array<Record<string, unknown>>
+  exposures: Array<Record<string, unknown>>
+  detections: Array<Record<string, unknown>>
+  wafEvents: Array<Record<string, unknown>>
+}
+
+function emptyRecords(): HostRiskRecords {
+  return { findings: [], exposures: [], detections: [], wafEvents: [] }
+}
+
+/**
+ * What the score reads, per host, and nothing more: unresolved findings, CVE exposures, the
+ * detections of the detection window and the WAF anomalies of the WAF window. Each table is read
+ * once, so scoring the fleet costs one pass over these rows rather than one per host, and the
+ * windows keep the old detections and WAF traffic, which are most of both tables, out of memory.
+ *
+ * A detection reaches its host through its scan; only the scans the recent detections name are
+ * read.
+ */
+export function loadHostRiskRecords(nowMs: number, hostIds?: number[]): Map<number, HostRiskRecords> {
+  const byHost = new Map<number, HostRiskRecords>()
+  const recordsOf = (hostId: number): HostRiskRecords => {
+    let records = byHost.get(hostId)
+    if (!records) {
+      records = emptyRecords()
+      byHost.set(hostId, records)
+    }
+    return records
+  }
+  if (hostIds && hostIds.length === 0)
+    return byHost
+  let findingQuery = db.selectFrom('findings').selectAll().whereNull('resolved_at')
+  if (hostIds)
+    findingQuery = findingQuery.where('host_id', 'in', hostIds)
+  for (const f of findingQuery.get() as Array<Record<string, unknown>>)
+    recordsOf(Number(f.host_id)).findings.push(f)
+
+  let exposureQuery = db.selectFrom('cve_exposures').selectAll()
+  if (hostIds)
+    exposureQuery = exposureQuery.where('host_id', 'in', hostIds)
+  for (const e of exposureQuery.get() as Array<Record<string, unknown>>)
+    recordsOf(Number(e.host_id)).exposures.push(e)
+
+  let wafQuery = db.selectFrom('waf_events').selectAll()
+    .where('occurred_at', '>=', utcDay(nowMs - WAF_WINDOW_MS))
+    .where('anomaly_score', '>=', WAF_ANOMALY_THRESHOLD)
+  if (hostIds)
+    wafQuery = wafQuery.where('host_id', 'in', hostIds)
+  for (const w of wafQuery.get() as Array<Record<string, unknown>>)
+    recordsOf(Number(w.host_id)).wafEvents.push(w)
+
+  const detections = db.selectFrom('detections').selectAll()
+    .where('created_at', '>=', utcDay(nowMs - DETECTION_WINDOW_MS))
+    .get() as Array<Record<string, unknown>>
+  const scanHost = new Map<number, number>()
+  const scanIds = [...new Set(detections.map(d => Number(d.scan_id)))]
+  for (let i = 0; i < scanIds.length; i += 500) {
+    const scans = db.selectFrom('scans').select(['id', 'host_id']).where('id', 'in', scanIds.slice(i, i + 500)).get() as Array<{ id: number, host_id: number }>
+    for (const scan of scans)
+      scanHost.set(Number(scan.id), Number(scan.host_id))
+  }
+  const wanted = hostIds ? new Set(hostIds) : null
+  for (const d of detections) {
+    const hostId = scanHost.get(Number(d.scan_id))
+    if (hostId !== undefined && (!wanted || wanted.has(hostId)))
+      recordsOf(hostId).detections.push(d)
+  }
+
+  return byHost
+}
+
+/** The records the score reads for one host, from what `loadHostRiskRecords` loaded. */
+export function riskRecordsFor(loaded: Map<number, HostRiskRecords>, hostId: number): HostRiskRecords {
+  return loaded.get(hostId) ?? emptyRecords()
+}
+
 /** Compute the explainable risk score for a single host from the database. */
 export function computeHostRiskScore(hostId: number, nowMs = Date.now()): HostRiskScore | null {
   const host = db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined
   if (!host)
     return null
-  const findings = db.selectFrom('findings').selectAll().where('host_id', '=', hostId).get() as Array<Record<string, unknown>>
-  const exposures = db.selectFrom('cve_exposures').selectAll().where('host_id', '=', hostId).get() as Array<Record<string, unknown>>
-  const scans = db.selectFrom('scans').select(['id']).where('host_id', '=', hostId).get() as Array<{ id: number }>
-  const scanIds = scans.map(s => Number(s.id))
-  const detections = scanIds.length > 0
-    ? db.selectFrom('detections').selectAll().where('scan_id', 'in', scanIds).get() as Array<Record<string, unknown>>
-    : []
-  const wafEvents = db.selectFrom('waf_events').selectAll().where('host_id', '=', hostId).get() as Array<Record<string, unknown>>
-
   return computeHostRiskFromRecords({
     host: {
       id: Number(host.id),
@@ -300,10 +385,7 @@ export function computeHostRiskScore(hostId: number, nowMs = Date.now()): HostRi
       enrolmentState: String(host.enrolment_state ?? 'active'),
       lastSeenAt: host.last_seen_at ? String(host.last_seen_at) : null,
     },
-    findings,
-    exposures,
-    detections,
-    wafEvents,
+    ...riskRecordsFor(loadHostRiskRecords(nowMs, [hostId]), hostId),
     nowMs,
   })
 }
