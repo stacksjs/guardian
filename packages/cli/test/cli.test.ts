@@ -770,4 +770,24 @@ describe('watching folders', () => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('ends on Ctrl-C and prints what it saw', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-watch-'))
+    const child = Bun.spawn(['bun', path.join(import.meta.dir, '../bin/guardian.ts'), 'watch', dir], {
+      env: { ...process.env, GUARDIAN_DATA_DIR: path.join(dir, '.guardian') },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    try {
+      await Bun.sleep(1500)
+      child.kill('SIGINT')
+      const exited = await Promise.race([child.exited, Bun.sleep(10_000).then(() => 'timeout' as const)])
+      expect(exited).toBe(0)
+      expect(await new Response(child.stdout).text()).toContain(`Watched ${path.resolve(dir)}: 0 event(s), 0 detection(s).`)
+    }
+    finally {
+      child.kill('SIGKILL')
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
 })

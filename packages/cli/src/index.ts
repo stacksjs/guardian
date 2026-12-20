@@ -77,12 +77,24 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
     .option('--report', 'Report detections to the enrolled Guardian server')
     .option('--exclude <glob>', 'Exclude matching paths')
     .action(async (paths: string[], opts: Record<string, unknown>) => {
-      await run(Boolean(opts.json), () => runWatchCommand(paths, {
-        json: Boolean(opts.json),
-        quarantine: Boolean(opts.quarantine),
-        report: Boolean(opts.report),
-        exclude: opts.exclude as string | string[] | undefined,
-      }, ctx))
+      // Ctrl-C or a service stop ends the watch, which then prints what it saw.
+      const stop = new AbortController()
+      const onSignal = (): void => stop.abort()
+      process.once('SIGINT', onSignal)
+      process.once('SIGTERM', onSignal)
+      try {
+        await run(Boolean(opts.json), () => runWatchCommand(paths, {
+          json: Boolean(opts.json),
+          quarantine: Boolean(opts.quarantine),
+          report: Boolean(opts.report),
+          exclude: opts.exclude as string | string[] | undefined,
+          signal: stop.signal,
+        }, ctx))
+      }
+      finally {
+        process.off('SIGINT', onSignal)
+        process.off('SIGTERM', onSignal)
+      }
     })
 
   app
