@@ -61,7 +61,6 @@ const REVIEWED_OPEN_ROUTES: Record<string, string> = {
   'POST /webhooks/email/sendgrid': 'SendGrid signature',
   'POST /webhooks/email/ses': 'SNS signature',
   'POST /api/newsletter/webhooks/{provider}': 'provider signature',
-  'POST /webhooks/payments': 'payment provider signature',
 
   // Closed: Guardian replaces the framework's action with a 404 (app/Actions/ContactAction.ts).
   'POST /api/contact': 'closed, answers 404',
