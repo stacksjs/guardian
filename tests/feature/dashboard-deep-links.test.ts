@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { config, enterRequestScope, installRequestScope } from '@stacksjs/config'
 import { buildCorrelatedIncidents } from '../../app/Guardian/correlation'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
-import { getHostDetail } from '../../app/Guardian/operator-api'
+import { getHostDetail, listCveExposures } from '../../app/Guardian/operator-api'
 import { searchFleet } from '../../app/Guardian/search'
 import { freshDatabase } from '../support/database'
 import { renderView } from '../support/render'
@@ -81,6 +81,10 @@ describe.skipIf(onPostgres)('dashboard deep links', () => {
     expect(one).toContain('Show every exposure')
     expect(listedCves(await renderAt('/dashboard/vulnerabilities?kev=true'))).toEqual(['CVE-2026-11111'])
     expect(await renderAt('/dashboard/vulnerabilities?cve=CVE-1999-0001')).toContain('Nothing matches this filter')
+    // A CVE id matches whatever its case; the ecosystem filter is exact.
+    expect(listCveExposures({ cveId: 'cve-2026-22222' }).items.map(c => c.cveId)).toEqual(['CVE-2026-22222'])
+    expect(listCveExposures({ ecosystem: 'dpkg', kevOnly: true }).items.map(c => c.cveId)).toEqual(['CVE-2026-11111'])
+    expect(listCveExposures({ ecosystem: 'npm' }).items).toEqual([])
   }, 60_000)
 
   it('opens the linked detection, and says so when it is gone', async () => {

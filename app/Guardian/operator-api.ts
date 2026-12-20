@@ -983,8 +983,18 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
   for (const h of hosts)
     hostMap.set(Number(h.id), { name: String(h.name), platform: String(h.platform) })
 
-  const rows = db.selectFrom('cve_exposures').selectAll().get() as Array<Record<string, unknown>>
+  let query = db.selectFrom('cve_exposures').selectAll()
+  if (filter.kevOnly)
+    query = query.where('kev', '=', true)
+  if (filter.cveId)
+    query = query.whereRaw(raw`lower(cve_id) = ${filter.cveId.toLowerCase()}`)
+  if (filter.ecosystem)
+    query = query.where('ecosystem', '=', filter.ecosystem)
+  const rows = query.get() as Array<Record<string, unknown>>
   const patches = listVirtualPatches()
+  const patchesByCve = new Map<string, typeof patches>()
+  for (const patch of patches)
+    patchesByCve.set(patch.cveId, [...patchesByCve.get(patch.cveId) ?? [], patch])
 
   const grouped = new Map<string, {
     cveId: string
@@ -1004,12 +1014,6 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
     const cveId = String(r.cve_id)
     const pkg = String(r.package)
     const ecosystem = String(r.ecosystem)
-    if (filter.kevOnly && !kev)
-      continue
-    if (filter.cveId && cveId.toLowerCase() !== filter.cveId.toLowerCase())
-      continue
-    if (filter.ecosystem && ecosystem !== filter.ecosystem)
-      continue
 
     const key = `${cveId}::${pkg}::${ecosystem}`
     const hostId = Number(r.host_id)
@@ -1052,7 +1056,7 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
       kevDueDate: g.kevDueDate,
       hostsAffected: g.hosts.length,
       hosts: g.hosts,
-      virtualPatches: patches.filter(p => p.cveId === g.cveId),
+      virtualPatches: patchesByCve.get(g.cveId) ?? [],
     }))
     .sort((a, b) =>
       (Number(b.kev) - Number(a.kev))
