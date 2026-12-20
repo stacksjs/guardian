@@ -699,6 +699,11 @@ export class EngineClient {
     return this.options.dbPath ? path.basename(this.options.dbPath) : null
   }
 
+  /** The signature database the native engine has loaded, or null when it has none loaded. */
+  loadedDatabasePath(): string | null {
+    return this.ffiEngine && this.options.dbPath ? path.resolve(this.options.dbPath) : null
+  }
+
   /** Whether an in-process native `@zig-utils/anti-virus` FFI engine handle is active. */
   hasNativeFfi(): boolean {
     return this.ffiEngine !== null

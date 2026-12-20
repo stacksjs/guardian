@@ -112,10 +112,13 @@ async function runVulnAudit(): Promise<void> {
 }
 
 async function checkUpdates(): Promise<void> {
-  const res = await fetch('/api/desktop/updates/check', { method: 'POST' })
-  if (res.ok) {
-    bannerMessage.set('Signatures verified and up to date.')
+  try {
+    const result = await agentJson(await fetch('/api/desktop/updates/check', { method: 'POST' }))
+    bannerMessage.set(String(result.message ?? ''))
     await loadAll()
+  }
+  catch (err) {
+    bannerMessage.set(err instanceof Error ? err.message : 'Could not reload the signatures.')
   }
 }
 
@@ -229,8 +232,8 @@ onMount(() => {
 
     <View :if="activeSection() === 'updates'" class="flex-col gap-3" testID="section-updates">
       <Text class="font-semibold text-[22px]" :text="'Signature updates'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="`Last updated: ${status()?.signatures?.updatedAt || 'Never'}`" />
-      <Button :title="'Check for signature updates'" @click="checkUpdates()" testID="updates-check" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="`Signature database built: ${status()?.signatures?.updatedAt || 'no database loaded'}`" />
+      <Button :title="'Reload signatures'" @click="checkUpdates()" testID="updates-check" />
     </View>
 
     <View :if="activeSection() === 'settings'" class="flex-col gap-3" testID="section-settings">

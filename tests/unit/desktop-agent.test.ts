@@ -198,6 +198,41 @@ describe('desktop watcher and restores', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('reports signature age from the loaded database, and never claims an update it did not do', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-sigs-'))
+    const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [] })
+    try {
+      await agent.start()
+      expect((await agent.getStatus()).signatures.updatedAt).toBeNull()
+      expect(await agent.checkUpdates()).toMatchObject({ status: 'no-database', updatedAt: null })
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('stores the MalwareBazaar key and only then calls it configured', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-mb-'))
+    try {
+      // An earlier version marked the key configured without keeping it.
+      fs.writeFileSync(path.join(tmpDir, 'desktop-settings.json'), JSON.stringify({ malwareBazaarEnabled: true, malwareBazaarKeyConfigured: true, malwareBazaarTermsAccepted: true }))
+      const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [] })
+      expect(agent.getSettings().settings).toMatchObject({ malwareBazaarEnabled: false, malwareBazaarKeyConfigured: false })
+
+      const key = 'mb-key-0123456789abcdef'
+      const settings = agent.updateSettings({ malwareBazaarEnabled: true, malwareBazaarApiKey: key, malwareBazaarTermsAccepted: true })
+      expect(settings.settings).toMatchObject({ malwareBazaarEnabled: true, malwareBazaarKeyConfigured: true })
+      expect(JSON.stringify(settings)).not.toContain(key)
+      const keyFile = path.join(tmpDir, 'malwarebazaar.key')
+      expect(fs.readFileSync(keyFile, 'utf8').trim()).toBe(key)
+      expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600)
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('desktop agent settings (P0 #3)', () => {

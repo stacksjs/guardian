@@ -133,7 +133,6 @@ export class DesktopAgentService {
   private scanHistory: ScanReport[] = []
   private lastHostReport: HostCheckReport | null = null
   private lastCveReport: CveAuditReport | null = null
-  private signaturesUpdatedAt: string | null = new Date().toISOString()
   private settings: DesktopSettings
   private readonly esOptions: EndpointSecurityOptions
   private esReader: HelperEventReader | null = null
@@ -196,6 +195,8 @@ export class DesktopAgentService {
   }
 
   private loadSettings(defaultFolders: string[]): DesktopSettings {
+    // Earlier versions marked the key configured without storing it: the file is the record.
+    const keyStored = fs.existsSync(this.malwareBazaarKeyFile)
     if (fs.existsSync(this.settingsFile)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(this.settingsFile, 'utf8')) as Partial<DesktopSettings>
@@ -203,8 +204,8 @@ export class DesktopAgentService {
           realtimeEnabled: parsed.realtimeEnabled ?? true,
           watchedFolders: Array.isArray(parsed.watchedFolders) ? parsed.watchedFolders : defaultFolders,
           quarantineOnDetect: parsed.quarantineOnDetect ?? true,
-          malwareBazaarEnabled: parsed.malwareBazaarEnabled ?? false,
-          malwareBazaarKeyConfigured: parsed.malwareBazaarKeyConfigured ?? false,
+          malwareBazaarEnabled: (parsed.malwareBazaarEnabled ?? false) && keyStored,
+          malwareBazaarKeyConfigured: keyStored,
           malwareBazaarTermsAccepted: parsed.malwareBazaarTermsAccepted ?? false,
           schedule: parsed.schedule ?? '0 3 * * *',
           endpointSecurityApproved: false,
@@ -594,8 +595,9 @@ export class DesktopAgentService {
     const lastScan = this.scanHistory[0] ?? null
     const engineVersion = await this.engine.version()
     const coverage = this.engine.coverage()
-    const signatureAgeMinutes = this.signaturesUpdatedAt
-      ? Math.max(0, Math.floor((Date.now() - Date.parse(this.signaturesUpdatedAt)) / 60_000))
+    const signaturesUpdatedAt = this.signaturesUpdatedAt()
+    const signatureAgeMinutes = signaturesUpdatedAt
+      ? Math.max(0, Math.floor((Date.now() - Date.parse(signaturesUpdatedAt)) / 60_000))
       : null
 
     let trayState: TrayIconState = 'protected'
@@ -632,7 +634,7 @@ export class DesktopAgentService {
         },
       },
       signatures: {
-        updatedAt: this.signaturesUpdatedAt,
+        updatedAt: signaturesUpdatedAt,
         ageMinutes: signatureAgeMinutes,
         fresh: signatureAgeMinutes !== null && signatureAgeMinutes < 24 * 60,
       },
@@ -707,13 +709,35 @@ export class DesktopAgentService {
     return this.lastCveReport
   }
 
-  async checkUpdates() {
-    await this.engine.reload()
-    this.signaturesUpdatedAt = new Date().toISOString()
-    return {
-      updatedAt: this.signaturesUpdatedAt,
-      status: 'up-to-date',
+  /**
+   * When the loaded signature database was last written, or null without one. The database is
+   * built outside the agent, so its file is the only honest record of its age.
+   */
+  private signaturesUpdatedAt(): string | null {
+    const db = this.engine.loadedDatabasePath()
+    if (!db)
+      return null
+    try {
+      return fs.statSync(db).mtime.toISOString()
     }
+    catch {
+      return null
+    }
+  }
+
+  /**
+   * Reload the signature database from disk, so a newer one built since the agent started is
+   * picked up. This agent does not download signatures, so it says what it loaded and when that
+   * was built, and never that the signatures are up to date.
+   */
+  async checkUpdates(): Promise<{ status: 'reloaded' | 'no-database', updatedAt: string | null, message: string }> {
+    if (!this.engine.loadedDatabasePath()) {
+      const { degradedReason } = this.engine.coverage()
+      return { status: 'no-database', updatedAt: null, message: `No signature database is loaded: ${this.engineError ?? degradedReason ?? 'the engine has none'}.` }
+    }
+    await this.engine.reload()
+    const updatedAt = this.signaturesUpdatedAt()
+    return { status: 'reloaded', updatedAt, message: `Reloaded the signature database, built ${updatedAt ?? 'at an unknown time'}.` }
   }
 
   getSettings() {
@@ -743,15 +767,29 @@ export class DesktopAgentService {
     }
   }
 
+  /** The stored MalwareBazaar key, kept apart from the settings so it never reaches the window. */
+  private get malwareBazaarKeyFile(): string {
+    return path.join(this.dataDir, 'malwarebazaar.key')
+  }
+
+  private storeMalwareBazaarKey(key: string): void {
+    const tmp = `${this.malwareBazaarKeyFile}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, `${key}\n`, { mode: 0o600 })
+    fs.renameSync(tmp, this.malwareBazaarKeyFile)
+  }
+
   updateSettings(patch: Partial<DesktopSettings> & { malwareBazaarApiKey?: string }) {
+    const newKey = patch.malwareBazaarApiKey?.trim()
     if (patch.malwareBazaarEnabled) {
-      const hasKey = Boolean(patch.malwareBazaarApiKey?.trim()) || this.settings.malwareBazaarKeyConfigured
+      const hasKey = Boolean(newKey) || fs.existsSync(this.malwareBazaarKeyFile)
       const accepted = patch.malwareBazaarTermsAccepted ?? this.settings.malwareBazaarTermsAccepted
       if (!hasKey || !accepted)
         throw new Error('MalwareBazaar requires your own API key and acceptance of non-commercial terms.')
-      this.settings.malwareBazaarKeyConfigured = true
       this.settings.malwareBazaarTermsAccepted = true
     }
+    if (newKey)
+      this.storeMalwareBazaarKey(newKey)
+    this.settings.malwareBazaarKeyConfigured = fs.existsSync(this.malwareBazaarKeyFile)
     if (patch.malwareBazaarEnabled !== undefined)
       this.settings.malwareBazaarEnabled = patch.malwareBazaarEnabled
     if (patch.quarantineOnDetect !== undefined)
