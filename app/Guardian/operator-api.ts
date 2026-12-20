@@ -9,6 +9,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { raw } from '@stacksjs/query-builder'
 import { diffPolicies, type GuardianPolicy, normalizePolicy, parsePolicy, POLICY_LIMITS } from '../../packages/core/src/policy'
 import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES } from '../../packages/core/src/report'
+import { parseTimestampInput } from '../../packages/core/src/time'
 import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
 import { POLICY_TARGET_TYPES, type PolicyTargetType, governingAssignment } from './ingest'
@@ -323,11 +324,11 @@ export function getDetectionDetail(detectionId: number) {
   const host = hostId ? db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined : undefined
   const quarantine = db.selectFrom('quarantine_items').selectAll().where('detection_id', '=', detectionId).first() as Record<string, unknown> | undefined
 
-  const detTs = Date.parse(String(det.created_at ?? ''))
+  const detTs = parseUtcMs(String(det.created_at ?? ''))
   const windowMs = getSetting('correlation_window_minutes') * 60_000
   const relatedWaf = hostId
     ? (db.selectFrom('waf_events').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(100).get() as Array<Record<string, unknown>>)
-        .filter(w => !Number.isFinite(detTs) || Math.abs(Date.parse(String(w.occurred_at ?? '')) - detTs) <= windowMs)
+        .filter(w => !Number.isFinite(detTs) || Math.abs(parseUtcMs(String(w.occurred_at ?? '')) - detTs) <= windowMs)
         .slice(0, 10)
     : []
   const relatedFindings = hostId
@@ -764,8 +765,10 @@ export function suppressFinding(
   // Hosts receive the reason in their policy, which holds reasons of at most this length.
   if (reason.length < 4 || reason.length > POLICY_LIMITS.reasonLength)
     throw new HttpError(422, `Suppression reason must be 4 to ${POLICY_LIMITS.reasonLength} characters.`)
-  if (input.expiresAt && !Number.isFinite(Date.parse(input.expiresAt)))
-    throw new HttpError(422, 'expiresAt must be a valid ISO timestamp.')
+  const expiresMs = input.expiresAt ? parseTimestampInput(input.expiresAt) : null
+  if (expiresMs !== null && !Number.isFinite(expiresMs))
+    throw new HttpError(422, 'expiresAt must be an ISO 8601 date or date and time; one with no zone is UTC.')
+  const expiresAt = expiresMs === null ? null : new Date(expiresMs).toISOString()
 
   const row = db.selectFrom('findings').selectAll().where('id', '=', findingId).first() as Record<string, unknown> | undefined
   if (!row)
@@ -778,7 +781,7 @@ export function suppressFinding(
       .set({
         suppressed: true,
         suppression_reason: reason,
-        suppression_expires_at: input.expiresAt ?? null,
+        suppression_expires_at: expiresAt,
         suppressed_by: actor,
         updated_at: now,
       })
@@ -788,7 +791,7 @@ export function suppressFinding(
     HostCommand.create({
       hostId,
       kind: 'policy_sync',
-      payload: JSON.stringify({ findingKey: row.finding_key, action: 'suppress', reason, expiresAt: input.expiresAt ?? null }),
+      payload: JSON.stringify({ findingKey: row.finding_key, action: 'suppress', reason, expiresAt }),
       status: 'pending',
       issuedBy: actor,
       reason,
@@ -801,7 +804,7 @@ export function suppressFinding(
       targetType: 'finding',
       targetId: findingId,
       reason,
-      metadata: { hostId, findingKey: row.finding_key, expiresAt: input.expiresAt ?? null },
+      metadata: { hostId, findingKey: row.finding_key, expiresAt },
     })
   })
 
@@ -1207,8 +1210,9 @@ export function listSignatureFeeds(nowMs = Date.now()) {
 
   const feeds = rows.map((f) => {
     const updatedAt = f.last_updated_at ? String(f.last_updated_at) : null
-    const ageHours = updatedAt && Number.isFinite(Date.parse(updatedAt))
-      ? Math.max(0, Math.round((nowMs - Date.parse(updatedAt)) / 3_600_000))
+    const updatedMs = parseUtcMs(updatedAt)
+    const ageHours = Number.isFinite(updatedMs)
+      ? Math.max(0, Math.round((nowMs - updatedMs) / 3_600_000))
       : null
     return {
       id: Number(f.id),
@@ -1587,7 +1591,7 @@ export function listEnrolmentTokens() {
     hostId: r.host_id ? Number(r.host_id) : null,
     usedAt: r.used_at ? String(r.used_at) : null,
     expiresAt: String(r.expires_at ?? ''),
-    state: r.used_at ? 'used' : (Date.parse(String(r.expires_at ?? '')) < nowMs ? 'expired' : 'active'),
+    state: r.used_at ? 'used' : (parseUtcMs(String(r.expires_at ?? '')) >= nowMs ? 'active' : 'expired'),
     createdAt: String(r.created_at ?? ''),
   }))
 }

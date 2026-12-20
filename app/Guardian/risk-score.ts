@@ -11,8 +11,12 @@
  * Every single deducted point traces to a specific database record and dashboard href so an
  * operator can open and resolve the exact cause.
  */
+import { parseUtcMs } from '../../packages/core/src/time'
 import { getSetting } from './settings'
 import type { Severity } from './severity'
+
+/** Stored timestamps are read as UTC, with the same function the host agent uses. */
+export { parseUtcMs }
 
 export interface RiskPenaltyItem {
   source: 'finding' | 'cve' | 'detection' | 'waf' | 'liveness'
@@ -74,24 +78,6 @@ export function isFindingOpen(row: Record<string, unknown>, nowMs: number): bool
   return !row.resolved_at && !isSuppressionActive(row, nowMs)
 }
 
-/**
- * Parse a timestamp stored in SQLite or Postgres as UTC milliseconds.
- *
- * Stacks ORM and SQLite `CURRENT_TIMESTAMP` store UTC instants without a trailing `Z`
- * (e.g. `2026-12-06T14:14:36.957` or `2026-12-06 14:14:36`). JavaScript's `Date.parse` reads a
- * zone-less ISO string in the host's local timezone, which shifts stale-host detection by the
- * local UTC offset. Appending `Z` when no zone designator is present restores exact UTC parity.
- */
-export function parseUtcMs(value: string | null | undefined): number {
-  if (!value)
-    return Number.NaN
-  const trimmed = value.trim()
-  if (!trimmed)
-    return Number.NaN
-  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed))
-    return Date.parse(trimmed)
-  return Date.parse(`${trimmed.replace(' ', 'T')}Z`)
-}
 
 export function isHostStale(lastSeenAt: string | null | undefined, staleThresholdMinutes: number, nowMs = Date.now()): { stale: boolean, minutesAgo: number | null } {
   const seenMs = parseUtcMs(lastSeenAt)

@@ -198,7 +198,7 @@ export function enrolHost(input: EnrolInput): Enrolment {
     const record = EnrolmentToken.where('token_hash', hashSecret(token)).first()
     if (!record || record.usedAt)
       fail(401, 'Enrolment token is not valid')
-    if (new Date(record.expiresAt as string).getTime() < Date.now())
+    if (!(parseUtcMs(String(record.expiresAt ?? '')) >= Date.now()))
       fail(401, 'Enrolment token has expired')
     const previous = Host.where('name', name).first()
     if (previous && previous.enrolmentState !== 'revoked')

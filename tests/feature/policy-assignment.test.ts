@@ -91,7 +91,7 @@ describe('assigning, editing and deleting policies', () => {
       }
     })()
     expect(refused?.status).toBe(422)
-    expect(refused?.message).toContain('suppressions[0].expiresAt must be a date and time')
+    expect(refused?.message).toContain('suppressions[0].expiresAt must be an ISO 8601 date or date and time')
 
     // Saved before expiries were checked: the edit that fixes it goes through, showing the old one.
     const legacy = createPolicyRecord(policy('legacy'), actor).id

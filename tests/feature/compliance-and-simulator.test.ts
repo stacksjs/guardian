@@ -119,7 +119,7 @@ describe.skipIf(onPostgres)('compliance posture reports and policy dry-run simul
       [{ policyId: 'one' }, 'policyId must be a whole number'],
       [{ candidate: { name: 'Bad', exclusions: ['x\u0000y'] } }, 'without control characters'],
       [{ candidate: { name: 'Bad', exclusions: Array.from({ length: 257 }, (_, i) => `p${i}/**`) } }, 'exclusions may list at most 256 entries'],
-      [{ candidate: { name: 'Bad', suppressions: [{ findingKey: 'k', reason: 'r', expiresAt: 'next tuesday' }] } }, 'suppressions[0].expiresAt must be a date and time'],
+      [{ candidate: { name: 'Bad', suppressions: [{ findingKey: 'k', reason: 'r', expiresAt: 'next tuesday' }] } }, 'suppressions[0].expiresAt must be an ISO 8601 date or date and time'],
       [{ candidate: { name: 'Bad', suppressions: [null] } }, 'suppressions[0] must be an object'],
     ]
     for (const [body, message] of refusals) {

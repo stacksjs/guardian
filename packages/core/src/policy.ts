@@ -4,6 +4,7 @@
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { parseTimestampInput, parseUtcMs } from './time'
 
 export const SCAN_SURFACES = ['uploads', 'mail', 'realtime', 'scheduled', 'downloads', 'cli'] as const
 export type ScanSurface = typeof SCAN_SURFACES[number]
@@ -142,12 +143,24 @@ export function validatePolicy(policy: unknown): string[] {
         if (s.check !== undefined && typeof s.check !== 'string')
           errors.push(`suppressions[${i}].check must be a string`)
         // An expiry that does not parse would never pass, leaving the finding hidden for good.
-        if (s.expiresAt !== undefined && s.expiresAt !== null && (typeof s.expiresAt !== 'string' || !Number.isFinite(Date.parse(s.expiresAt))))
-          errors.push(`suppressions[${i}].expiresAt must be a date and time, or null`)
+        if (s.expiresAt !== undefined && s.expiresAt !== null && !Number.isFinite(parseTimestampInput(s.expiresAt)))
+          errors.push(`suppressions[${i}].expiresAt must be an ISO 8601 date or date and time, or null`)
       })
     }
   }
   return errors
+}
+
+/**
+ * A suppression with its expiry written as a UTC instant, so every host reads the same moment
+ * whatever its own time zone. An expiry that does not parse is kept as written, for validation
+ * to name.
+ */
+function utcSuppressionExpiry(entry: PolicySuppression): PolicySuppression {
+  if (!entry || typeof entry !== 'object' || typeof entry.expiresAt !== 'string')
+    return entry
+  const ms = parseTimestampInput(entry.expiresAt)
+  return Number.isFinite(ms) ? { ...entry, expiresAt: new Date(ms).toISOString() } : entry
 }
 
 /** Normalize untrusted input into a validated GuardianPolicy. */
@@ -184,7 +197,7 @@ export function normalizePolicy(raw: unknown): GuardianPolicy {
       timeoutMs: rawLimits.timeoutMs ?? base.limits.timeoutMs,
     },
     schedule: obj.schedule === null ? null : typeof obj.schedule === 'string' ? obj.schedule : base.schedule,
-    suppressions: Array.isArray(obj.suppressions) ? obj.suppressions as PolicySuppression[] : [],
+    suppressions: Array.isArray(obj.suppressions) ? (obj.suppressions as PolicySuppression[]).map(utcSuppressionExpiry) : [],
   }
   return candidate
 }
@@ -470,7 +483,7 @@ export function isFindingSuppressed(findingKey: string, policy: GuardianPolicy, 
   if (!entry)
     return false
   if (entry.expiresAt) {
-    const exp = Date.parse(entry.expiresAt)
+    const exp = parseUtcMs(entry.expiresAt)
     if (Number.isFinite(exp) && exp <= nowMs)
       return false
   }
