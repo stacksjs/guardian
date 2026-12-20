@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { serverResponse } from '@stacksjs/router'
-import { FEED_DIR_ENV, feedDirectory, feedKeyInfo, loadFeedSigningKey, PUBLIC_KEY_ENV, publishedBlobPath, publishFeed, requireFeedSigningKey, SIGNING_KEY_ENV } from '../../app/Guardian/feed'
+import { FEED_DIR_ENV, feedBlobResponse, feedDirectory, feedKeyInfo, loadFeedSigningKey, PUBLIC_KEY_ENV, publishedBlobPath, publishFeed, requireFeedSigningKey, SIGNING_KEY_ENV } from '../../app/Guardian/feed'
 import type { FeedLogger } from '../../app/Guardian/feed-build'
 import { DEFAULT_OSV_ECOSYSTEMS, fetchWithZav, publishRulePack, rebuildCveIndex, runScheduledCveRebuild, ZAV_BIN_ENV, zavEnvironment } from '../../app/Guardian/feed-build'
 import { acquireLock } from '../../packages/core/src/feeds/files'
@@ -863,6 +863,26 @@ describe('rule pack distribution, with no zav needed', () => {
     const served = await as('/api/feeds/rules/blob')
     expect(served.status).toBe(200)
     expect(Buffer.from(await served.arrayBuffer()).equals(original)).toBe(true)
+  })
+
+  it('hashes a blob once for downloads that start together, and once only', async () => {
+    const blob = publishedBlobPath('rules')
+    const original = readFileSync(blob.path)
+    // A new modification time is a new file identity, so the next download hashes it again.
+    utimesSync(blob.path, new Date(), new Date(Date.now() + 5_000))
+    // Each hash ends in one digest; nothing else in serving a blob computes one.
+    const hashers = spyOn(Bun.CryptoHasher.prototype, 'digest')
+    try {
+      const responses = await Promise.all([1, 2, 3].map(() => feedBlobResponse('rules', null)))
+      expect(hashers).toHaveBeenCalledTimes(1)
+      for (const response of responses)
+        expect(Buffer.from(await response.arrayBuffer()).equals(original)).toBe(true)
+      await (await feedBlobResponse('rules', null)).arrayBuffer()
+      expect(hashers).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      hashers.mockRestore()
+    }
   })
 
   it('streams the bytes it checked, even when the file is replaced before the body is read', async () => {

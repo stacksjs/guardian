@@ -26,6 +26,7 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { type FileHandle, open as openFile } from 'node:fs/promises'
 import process from 'node:process'
 import { HttpError } from '@stacksjs/error-handling'
 import { log } from '@stacksjs/logging'
@@ -411,40 +412,61 @@ export function publishedBlobPath(kind: unknown): { kind: FeedKind, path: string
  */
 const verifiedBlobs = new Map<string, string>()
 
+/** Hashes running now, by file identity, so downloads that start together share one. */
+const hashingBlobs = new Map<string, Promise<string>>()
+
 const STREAM_CHUNK = 256 * 1024
 
-/** Stream exactly `size` bytes from an open descriptor, closing it at the end or on cancel. */
-function streamDescriptor(fd: number, size: number): ReadableStream<Uint8Array> {
+/**
+ * The SHA-256 of the first `size` bytes of an open file, read a chunk at a time without blocking
+ * the server, or '' when the file holds fewer.
+ */
+async function sha256OfHandle(handle: FileHandle, size: number): Promise<string> {
+  const hasher = new Bun.CryptoHasher('sha256')
+  const chunk = Buffer.allocUnsafe(Math.min(STREAM_CHUNK, Math.max(1, size)))
+  let position = 0
+  while (position < size) {
+    const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position)
+    if (bytesRead === 0)
+      return ''
+    hasher.update(chunk.subarray(0, bytesRead))
+    position += bytesRead
+  }
+  return hasher.digest('hex')
+}
+
+/** Stream exactly `size` bytes from an open file, closing it at the end or on cancel. */
+function streamHandle(handle: FileHandle, size: number): ReadableStream<Uint8Array> {
   let position = 0
   let open = true
-  const close = () => {
+  const close = async () => {
     if (open) {
       open = false
-      closeSync(fd)
+      await handle.close()
     }
   }
   return new ReadableStream<Uint8Array>({
-    pull(controller) {
+    async pull(controller) {
       try {
         const chunk = Buffer.allocUnsafe(Math.min(STREAM_CHUNK, size - position))
-        const read = chunk.length > 0 ? readSync(fd, chunk, 0, chunk.length, position) : 0
-        if (read > 0) {
-          position += read
-          controller.enqueue(chunk.subarray(0, read))
+        const { bytesRead } = chunk.length > 0 ? await handle.read(chunk, 0, chunk.length, position) : { bytesRead: 0 }
+        if (bytesRead > 0) {
+          position += bytesRead
+          controller.enqueue(chunk.subarray(0, bytesRead))
         }
         // A file that shrank ends the body short of Content-Length, which hosts refuse.
-        if (read === 0 || position >= size) {
-          close()
+        if (bytesRead === 0 || position >= size) {
+          await close()
           controller.close()
         }
       }
       catch (error) {
-        close()
+        await close().catch(() => {})
         controller.error(error)
       }
     },
-    cancel() {
-      close()
+    async cancel() {
+      await close()
     },
   })
 }
@@ -458,7 +480,7 @@ function unavailable(kind: FeedKind, why: string): HttpError {
  * `GET /api/feeds/{kind}/blob`. `If-None-Match` matching the blob gives 304; an `If-Match` that
  * does not (a host holding a manifest that a newer publish replaced) gives 412 before any byte.
  */
-export function feedBlobResponse(kind: unknown, ifNoneMatch: string | null, ifMatch: string | null = null): Response {
+export async function feedBlobResponse(kind: unknown, ifNoneMatch: string | null, ifMatch: string | null = null): Promise<Response> {
   const blob = publishedBlobPath(kind)
   const etag = strongEtag(blob.sha256)
   const headers: Record<string, string> = {
@@ -474,22 +496,22 @@ export function feedBlobResponse(kind: unknown, ifNoneMatch: string | null, ifMa
 
   // Defence in depth: whatever the row says, only the recorded file (never a symlink planted
   // under its name), of the recorded size, starting with the kind's magic and hashing to the
-  // recorded SHA-256 leaves this server, and the bytes streamed are read from the descriptor
-  // those checks used.
-  let fd: number
+  // recorded SHA-256 leaves this server, and the bytes streamed are read from the file those
+  // checks read. Every read waits on the disk without holding up other requests.
+  let handle: FileHandle
   try {
-    fd = openSync(blob.path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    handle = await openFile(blob.path, constants.O_RDONLY | constants.O_NOFOLLOW)
   }
   catch (error) {
     throw unavailable(blob.kind, (error as NodeJS.ErrnoException).code ?? 'cannot open it')
   }
   let streaming = false
   try {
-    const stat = fstatSync(fd)
+    const stat = await handle.stat()
     if (!stat.isFile() || stat.size !== blob.size)
       throw unavailable(blob.kind, 'its size is not the size publish recorded')
     const head = Buffer.alloc(8)
-    readSync(fd, head, 0, 8, 0)
+    await handle.read(head, 0, 8, 0)
     try {
       assertMagic(blob.kind, head)
     }
@@ -498,13 +520,18 @@ export function feedBlobResponse(kind: unknown, ifNoneMatch: string | null, ifMa
     }
     const identity = `${blob.path}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`
     if (verifiedBlobs.get(identity) !== blob.sha256) {
-      if (sha256OfFd(fd, blob.size) !== blob.sha256)
+      let hashing = hashingBlobs.get(identity)
+      if (!hashing) {
+        hashing = sha256OfHandle(handle, blob.size).finally(() => hashingBlobs.delete(identity))
+        hashingBlobs.set(identity, hashing)
+      }
+      if (await hashing !== blob.sha256)
         throw unavailable(blob.kind, 'its SHA-256 is not the one publish recorded')
       if (verifiedBlobs.size >= 16)
         verifiedBlobs.clear()
       verifiedBlobs.set(identity, blob.sha256)
     }
-    const body = streamDescriptor(fd, blob.size)
+    const body = streamHandle(handle, blob.size)
     streaming = true
     return new Response(body, {
       status: 200,
@@ -518,6 +545,6 @@ export function feedBlobResponse(kind: unknown, ifNoneMatch: string | null, ifMa
   }
   finally {
     if (!streaming)
-      closeSync(fd)
+      await handle.close()
   }
 }
