@@ -59,7 +59,7 @@ guardian quarantine prune --include-orphans --yes   # also delete blobs no recor
 
 # Autonomous host daemon (heartbeats, offline spool flush, remote commands)
 guardian enrol https://guardian.example.com --token-stdin   # paste the gde_... token
-guardian daemon install                          # launchd or systemd runs `daemon start --foreground`
+guardian daemon install                          # writes, loads and starts the launchd agent or systemd unit
 guardian daemon start --foreground --interval 30s
 guardian daemon start --once --json
 
@@ -78,6 +78,13 @@ is running. `daemon.pid` records the daemon's pid and when it started, and `daem
 that process only while the system still reports that start time, so it never signals a process
 that has since been given the pid. It waits for the daemon to exit, and a daemon owned by another
 user is left for that user or its service manager to stop.
+
+`daemon install` writes the launchd agent or systemd unit and loads it: `launchctl bootstrap` into
+your GUI session on macOS, `systemctl enable` and start on Linux. Reinstalling reloads the service
+only when its file changed. `daemon uninstall` stops and unloads it before removing the file. With
+`--service-dir` the file is written there and nothing is loaded. The systemd unit allows the daemon
+768 MB before the kernel reclaims from it and 1 GB at most: a scan holds the file it scans, up to
+the policy's 100 MB limit, in memory.
 
 ### Reports sent while the server is away
 

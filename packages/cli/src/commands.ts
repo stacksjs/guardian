@@ -44,7 +44,7 @@ import { claimDaemonInstance, DaemonRunningError, type ProcessStartedAt, running
 import { GuardianDaemonAgent } from './daemon-loop'
 import { type HostFeedResult, feedInstallPath, updateHostFeeds } from './feeds'
 import { hostPolicyFiles, loadHostPolicy } from './host-policy'
-import { installDaemonService, uninstallDaemonService } from './service'
+import { activateDaemonService, deactivateDaemonService, installDaemonService, runServiceCommand as runServiceCommandDefault, type ServiceCommandRunner, uninstallDaemonService } from './service'
 
 export interface CliContext {
   dataDir?: string
@@ -60,6 +60,8 @@ export interface CliContext {
   processStartedAt?: ProcessStartedAt
   /** How `daemon stop` signals the daemon; defaults to SIGTERM. */
   signalDaemon?: (pid: number) => void
+  /** Runs launchctl and systemctl for `daemon install` and `uninstall`. */
+  runServiceCommand?: ServiceCommandRunner
 }
 
 /** The variable `guardian enrol` reads its token from when none is given otherwise. */
@@ -811,30 +813,52 @@ export async function runDaemonCommand(
   fs.mkdirSync(paths.dir, { recursive: true })
 
   if (action === 'install') {
-    const res = installDaemonService({
-      platform: options.platform,
-      serviceDir: options.serviceDir,
-      dataDir: paths.dir,
-    })
+    let res: ReturnType<typeof installDaemonService>
+    try {
+      res = installDaemonService({ platform: options.platform, serviceDir: options.serviceDir, dataDir: paths.dir })
+    }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EACCES')
+        throw err
+      return { exitCode: 4, data: { error: (err as Error).message }, humanText: `Error: not permitted to write the service file (${(err as Error).message}); install it as root, or with --service-dir.` }
+    }
+    const written = res.changed ? `Installed daemon service at ${res.servicePath}` : `Daemon service already up to date at ${res.servicePath}`
+    // A service in a directory of the operator's choosing is not one the service manager loads.
+    if (options.serviceDir)
+      return { exitCode: 0, data: { ...res, started: false }, humanText: `${written}; not started, since --service-dir was given.` }
+    const activation = activateDaemonService(res, { run: ctx.runServiceCommand })
+    if (!activation.ok) {
+      return {
+        exitCode: 4,
+        data: { ...res, started: false, activation },
+        humanText: `${written}, but it could not be started: ${activation.error}`,
+      }
+    }
     return {
       exitCode: 0,
-      data: res,
-      humanText: res.changed
-        ? `Installed daemon service at ${res.servicePath}`
-        : `Daemon service already up to date at ${res.servicePath}`,
+      data: { ...res, started: true, activation },
+      humanText: activation.commands.length > 0 ? `${written} and started it.` : `${written}; it is already running.`,
     }
   }
 
   if (action === 'uninstall') {
+    // Stop and unload it first: a service whose file is gone keeps running until the next boot.
+    if (!options.serviceDir) {
+      const deactivation = deactivateDaemonService({ platform: options.platform, run: ctx.runServiceCommand })
+      if (!deactivation.ok)
+        return { exitCode: 4, data: { removed: false, deactivation }, humanText: `Error: the daemon service could not be stopped: ${deactivation.error}` }
+    }
     const res = uninstallDaemonService({
       platform: options.platform,
       serviceDir: options.serviceDir,
     })
+    if (res.removed && !options.serviceDir && (options.platform ?? process.platform) !== 'darwin')
+      (ctx.runServiceCommand ?? runServiceCommandDefault)(['systemctl', 'daemon-reload'])
     return {
       exitCode: 0,
       data: res,
       humanText: res.removed
-        ? `Removed daemon service at ${res.servicePath}`
+        ? `Stopped and removed daemon service at ${res.servicePath}`
         : `No daemon service installed at ${res.servicePath}`,
     }
   }

@@ -6,7 +6,9 @@ import * as zlib from 'node:zlib'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, validateScanReportForIngest } from '@guardian/core'
 import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
 import {
+  activateDaemonService,
   currentCliCommand,
+  deactivateDaemonService,
   installDaemonService,
   normalizeIntervalMs,
   parseDurationMs,
@@ -209,7 +211,8 @@ describe('@guardian/cli commands', () => {
 
     const lin1 = installDaemonService({ platform: 'linux', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
     expect(lin1.changed).toBe(true)
-    expect(lin1.content).toContain('MemoryMax=128M')
+    // Room for the runtime and a scan at the policy's file size limit; 128M killed it at rest.
+    expect(lin1.content).toContain('MemoryHigh=768M\nMemoryMax=1G')
     expect(lin1.content).toContain('ExecStart="/usr/local/bin/guardian" "daemon" "start" "--foreground"')
     const lin2 = installDaemonService({ platform: 'linux', serviceDir, dataDir, binaryPath: '/usr/local/bin/guardian' })
     expect(lin2.changed).toBe(false)
@@ -443,6 +446,72 @@ describe('engine fail-closed behaviour in the CLI', () => {
       const overridden = await runQuarantineCommand('restore', record.id, { json: true, yes: true, override: true, reason: 'Operator accepts' }, { dataDir })
       expect(overridden.exitCode).toBe(0)
       expect(fs.readFileSync(sample, 'utf8')).toBe('flagged by a real engine')
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('loading the daemon service', () => {
+  /** A service manager that records what it was asked and answers from `loaded` and `fails`. */
+  function manager(state: { loaded: boolean, fails?: string }) {
+    const calls: string[][] = []
+    const run = (argv: string[]) => {
+      calls.push(argv)
+      if (argv[1] === 'print' || argv[1] === 'cat')
+        return { status: state.loaded ? 0 : 1, output: '' }
+      return { status: state.fails && argv.includes(state.fails) ? 5 : 0, output: state.fails && argv.includes(state.fails) ? 'Input/output error' : '' }
+    }
+    return { calls, run }
+  }
+  const mac = (changed: boolean) => ({ platform: 'darwin' as const, servicePath: '/Users/ops/Library/LaunchAgents/com.stacksjs.guardian.daemon.plist', label: 'com.stacksjs.guardian.daemon', changed, content: '' })
+  const linux = (changed: boolean) => ({ platform: 'linux' as const, servicePath: '/etc/systemd/system/guardian-daemon.service', label: 'com.stacksjs.guardian.daemon', changed, content: '' })
+
+  it('bootstraps a launchd agent, reloads it only when its file changed, and reports a failure', () => {
+    const fresh = manager({ loaded: false })
+    expect(activateDaemonService(mac(true), { run: fresh.run, uid: 501 })).toEqual({ ok: true, commands: [['launchctl', 'bootstrap', 'gui/501', mac(true).servicePath]] })
+
+    const running = manager({ loaded: true })
+    expect(activateDaemonService(mac(false), { run: running.run, uid: 501 })).toEqual({ ok: true, commands: [] })
+    expect(activateDaemonService(mac(true), { run: running.run, uid: 501 }).commands).toEqual([
+      ['launchctl', 'bootout', 'gui/501/com.stacksjs.guardian.daemon'],
+      ['launchctl', 'bootstrap', 'gui/501', mac(true).servicePath],
+    ])
+
+    const failed = activateDaemonService(mac(true), { run: manager({ loaded: false, fails: 'bootstrap' }).run, uid: 501 })
+    expect(failed.ok).toBe(false)
+    expect(failed.error).toContain('launchctl bootstrap gui/501')
+    expect(failed.error).toContain('Input/output error')
+  })
+
+  it('enables and starts a systemd unit, restarting it when its file changed', () => {
+    expect(activateDaemonService(linux(true), { run: manager({ loaded: true }).run }).commands).toEqual([
+      ['systemctl', 'daemon-reload'],
+      ['systemctl', 'enable', 'guardian-daemon.service'],
+      ['systemctl', 'restart', 'guardian-daemon.service'],
+    ])
+    expect(activateDaemonService(linux(false), { run: manager({ loaded: true }).run }).commands).toEqual([['systemctl', 'enable', '--now', 'guardian-daemon.service']])
+  })
+
+  it('stops and unloads the service before it is removed, and leaves one that is not loaded alone', () => {
+    expect(deactivateDaemonService({ platform: 'darwin', uid: 501, run: manager({ loaded: true }).run }).commands).toEqual([['launchctl', 'bootout', 'gui/501/com.stacksjs.guardian.daemon']])
+    expect(deactivateDaemonService({ platform: 'darwin', uid: 501, run: manager({ loaded: false }).run }).commands).toEqual([])
+    expect(deactivateDaemonService({ platform: 'linux', run: manager({ loaded: true }).run }).commands).toEqual([['systemctl', 'disable', '--now', 'guardian-daemon.service']])
+    expect(deactivateDaemonService({ platform: 'linux', run: manager({ loaded: false }).run }).commands).toEqual([])
+  })
+
+  it('does not start a service written to a directory of the operator\'s choosing', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-service-dir-'))
+    const calls: string[][] = []
+    try {
+      const res = await runDaemonCommand('install', { serviceDir: dir, platform: 'linux' }, { dataDir: path.join(dir, 'data'), runServiceCommand: (argv) => {
+        calls.push(argv)
+        return { status: 0, output: '' }
+      } })
+      expect(res.exitCode).toBe(0)
+      expect(res.humanText).toContain('not started')
+      expect(calls).toEqual([])
     }
     finally {
       fs.rmSync(dir, { recursive: true, force: true })
