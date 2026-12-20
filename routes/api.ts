@@ -15,7 +15,7 @@ import { buildGuardianOpenApiSpec } from '../app/Guardian/openapi'
  *
  * Framework routes (auth, dashboard, commerce, CMS, etc.) are loaded
  * automatically from storage/framework/defaults/routes/dashboard.ts.
- * You do NOT need to define them here — only add your own custom routes.
+ * You do NOT need to define them here. Only add your own custom routes.
  *
  * @see https://docs.stacksjs.com/routing
  */
