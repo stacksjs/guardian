@@ -22,58 +22,24 @@ describe('zig-waf/console shared component adoption (stacksjs/guardian#52)', () 
     }
   })
 
-  test('renders live events, rulesets, exclusion preview, and fleet through shared zig-waf/console STX templates', async () => {
-    const rendered = await renderWafConsoleSections(
-      {
-        sites: [
-          {
-            site: 'shop.example',
-            mode: 'detection',
-            paranoiaLevel: 1,
-            inboundThreshold: 5,
-            totalEvents: 2,
-            blocked: 1,
-            logged: 1,
-            topRules: [{ ruleId: 942100, count: 1, avgScore: 15, samplePaths: ['/api/search'] }],
-          },
-        ],
-        recentEvents: [
-          {
-            occurredAt: '2026-12-06T20:00:00Z',
-            site: 'shop.example',
-            ruleId: 942100,
-            anomalyScore: 15,
-            action: 'blocked',
-            method: 'POST',
-            path: '/api/search',
-            clientIp: '198.51.100.22',
-          },
-        ],
-      },
-      {
-        configured: true,
-        nodes: [
-          {
-            nodeId: 'edge-01',
-            hostname: 'edge-01.example',
-            wafStatus: 'active',
-            wafVersion: '0.0.3',
-            lastSeenAt: '2026-12-06T20:00:00Z',
-            guardianHost: { name: 'prod-web-1' },
-          },
-        ],
-      },
-    )
+  test('renders the fleet through the shared FleetOverview, and only what Guardian knows', async () => {
+    const rendered = await renderWafConsoleSections({
+      configured: true,
+      nodes: [
+        { nodeId: 'edge-01', hostname: 'edge-01.example', wafStatus: 'active', wafVersion: '0.7.0', lastSeenAt: '2026-12-06T20:00:00Z', guardianHost: { name: 'prod-web-1' } },
+        { nodeId: 'edge-02', hostname: 'edge-02.example', wafStatus: 'retired', wafVersion: null, lastSeenAt: null, guardianHost: null },
+      ],
+    })
 
+    expect(Object.keys(rendered).sort()).toEqual(['fleetOverviewHtml', 'tokensCss'])
     expect(rendered.tokensCss).toContain('[data-waf-theme="light"]')
     expect(rendered.tokensCss).toContain('[data-waf-theme="dark"]')
     expect(rendered.tokensCss).toContain('.dark')
-    expect(rendered.liveEventsHtml).toContain('Live security events')
-    expect(rendered.liveEventsHtml).toContain('942100')
-    expect(rendered.rulesetEditorHtml).toContain('crs-default')
-    expect(rendered.rulesetEditorHtml).toContain('@inspectFile guardian')
-    expect(rendered.exclusionPreviewHtml).toContain('Blast radius preview')
     expect(rendered.fleetOverviewHtml).toContain('edge-01.example (prod-web-1)')
+    expect(rendered.fleetOverviewHtml).toContain('1 active, 1 retired nodes')
+    // A node that has not reported its engine version is not given one.
+    expect(rendered.fleetOverviewHtml).toContain('unknown')
+    expect(rendered.fleetOverviewHtml).not.toContain('0.0.3')
   })
 
   test('renders identical HTML for shared components in Guardian and upstream zig-waf/console', async () => {

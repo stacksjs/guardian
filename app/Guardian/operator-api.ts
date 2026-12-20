@@ -30,6 +30,7 @@ import {
   updateSiteGraduationChecks,
 } from './waf-enforcement'
 import { listFederatedNodes } from './waf-federation'
+import type { WafExclusionSample } from '../../resources/functions/waf-exclusion'
 
 function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   if (raw === null || raw === undefined || raw === '')
@@ -1078,12 +1079,32 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
 }
 
 /** Unified WAF console adapter payload combining ingested WafEvent history and graduation state (P10.10). */
+/** How many of the newest WAF events the overview, and the exclusion preview, look at. */
+export const WAF_EVENT_WINDOW = 1000
+
+/**
+ * The events an exclusion is previewed against: the window the overview reads, with only what
+ * matching one needs.
+ */
+export function wafExclusionSamples(filter: { site?: string } = {}): WafExclusionSample[] {
+  let query = db.selectFrom('waf_events').select(['site', 'rule_id', 'path', 'action'])
+  if (filter.site)
+    query = query.where('site', '=', filter.site)
+  const rows = query.orderBy('id', 'desc').limit(WAF_EVENT_WINDOW).get() as Array<{ site: string, rule_id: number | null, path: string | null, action: string }>
+  return rows.map(e => ({
+    site: String(e.site),
+    ruleId: e.rule_id === null || e.rule_id === undefined ? null : Number(e.rule_id),
+    path: String(e.path ?? '/'),
+    action: String(e.action),
+  }))
+}
+
 export function getWafOverview(filter: { site?: string } = {}) {
   // Filter in the query, before the cap, so a quiet site's events are not crowded out by a busy one.
   let eventQuery = db.selectFrom('waf_events').selectAll()
   if (filter.site)
     eventQuery = eventQuery.where('site', '=', filter.site)
-  const events = eventQuery.orderBy('id', 'desc').limit(1000).get() as Array<Record<string, unknown>>
+  const events = eventQuery.orderBy('id', 'desc').limit(WAF_EVENT_WINDOW).get() as Array<Record<string, unknown>>
 
   const siteNames = new Set<string>(events.map(e => String(e.site)))
   const gradRows = db.selectFrom('waf_graduations').selectAll().get() as Array<Record<string, unknown>>

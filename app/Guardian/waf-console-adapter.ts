@@ -52,30 +52,6 @@ export async function renderWafConsoleComponent(
     .trim()
 }
 
-export interface WafOverviewLike {
-  sites: Array<{
-    site: string
-    mode: string
-    paranoiaLevel: number
-    inboundThreshold: number
-    totalEvents: number
-    blocked: number
-    logged: number
-    topRules: Array<{ ruleId: number, count: number, avgScore: number, samplePaths: string[] }>
-  }>
-  recentEvents: Array<{
-    id?: number
-    occurredAt: string
-    site: string
-    ruleId: number | null
-    anomalyScore: number
-    action: string
-    method: string
-    path: string
-    clientIp: string | null
-  }>
-}
-
 export interface FederatedFleetLike {
   configured: boolean
   error?: string
@@ -91,72 +67,17 @@ export interface FederatedFleetLike {
 
 export interface RenderedWafConsoleSections {
   tokensCss: string
-  liveEventsHtml: string
-  rulesetEditorHtml: string
-  exclusionPreviewHtml: string
   fleetOverviewHtml: string
 }
 
-function scoreToSeverity(score: number): 'critical' | 'error' | 'warning' | 'notice' | 'info' {
-  if (score >= 15)
-    return 'critical'
-  if (score >= 10)
-    return 'error'
-  if (score >= 5)
-    return 'warning'
-  return 'info'
-}
-
 /**
- * Adapt Guardian's WAF overview and federated fleet data into the exact prop shapes
- * consumed by upstream zig-waf/console STX components.
+ * Render the shared components whose every prop Guardian actually knows. The live event stream,
+ * ruleset editor and blast radius preview are not among them: Guardian holds recorded events, not
+ * a stream; it generates a site's ruleset for a reviewed change rather than editing a signed one;
+ * and an exclusion's impact depends on the candidate the operator is still typing. The WAF page
+ * draws those itself, from Guardian's own data.
  */
-export async function renderWafConsoleSections(
-  wafData: WafOverviewLike,
-  fleet: FederatedFleetLike,
-): Promise<RenderedWafConsoleSections> {
-  const eventsProps = {
-    connected: true,
-    paused: false,
-    events: wafData.recentEvents.map(ev => ({
-      occurredAt: ev.occurredAt,
-      site: ev.site,
-      nodeId: ev.site,
-      severity: scoreToSeverity(ev.anomalyScore),
-      ruleId: ev.ruleId,
-      anomalyScore: ev.anomalyScore,
-      action: ev.action,
-      method: ev.method,
-      uri: ev.path,
-      clientIp: ev.clientIp ?? undefined,
-    })),
-  }
-
-  const baselineLines = [
-    '# Managed OWASP CRS 4.28 policy synchronized with zig-waf',
-    `SecRuleEngine ${wafData.sites.some(s => s.mode === 'blocking') ? 'On' : 'DetectionOnly'}`,
-    'SecRequestBodyAccess On',
-    'SecRule FILES_TMPNAMES "@inspectFile guardian" "id:900810,phase:2,deny,status:403,log,msg:\'Malware detected by Guardian zav\'"',
-  ]
-  const rulesetProps = {
-    policyName: 'crs-default',
-    version: 1,
-    ruleCount: 1,
-    signed: true,
-    valid: true,
-    source: baselineLines.join('\n'),
-    diagnostics: [],
-  }
-
-  const firstRule = wafData.sites[0]?.topRules[0]
-  const blastProps = {
-    risk: 'low',
-    wouldSuppressCount: firstRule ? firstRule.count : 0,
-    totalEvaluated: wafData.recentEvents.length,
-    unaffectedCount: Math.max(0, wafData.recentEvents.length - (firstRule ? firstRule.count : 0)),
-    warnings: [],
-  }
-
+export async function renderWafConsoleSections(fleet: FederatedFleetLike): Promise<RenderedWafConsoleSections> {
   const activeCount = fleet.nodes.filter(n => n.wafStatus === 'active').length
   const fleetProps = {
     activeCount,
@@ -164,24 +85,14 @@ export async function renderWafConsoleSections(
     nodes: fleet.nodes.map(n => ({
       node_id: n.nodeId,
       hostname: n.guardianHost ? `${n.hostname} (${n.guardianHost.name})` : n.hostname,
-      version: n.wafVersion ?? '0.0.3',
+      version: n.wafVersion || 'unknown',
       status: n.wafStatus,
       last_seen_at: n.lastSeenAt ?? null,
     })),
   }
 
-  const [liveEventsHtml, rulesetEditorHtml, exclusionPreviewHtml, fleetOverviewHtml] = await Promise.all([
-    renderWafConsoleComponent('LiveEventStream', eventsProps),
-    renderWafConsoleComponent('RulesetEditor', rulesetProps),
-    renderWafConsoleComponent('BlastRadiusPreview', blastProps),
-    renderWafConsoleComponent('FleetOverview', fleetProps),
-  ])
-
   return {
     tokensCss: getWafConsoleTokensCss(),
-    liveEventsHtml,
-    rulesetEditorHtml,
-    exclusionPreviewHtml,
-    fleetOverviewHtml,
+    fleetOverviewHtml: await renderWafConsoleComponent('FleetOverview', fleetProps),
   }
 }
