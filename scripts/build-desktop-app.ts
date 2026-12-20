@@ -166,4 +166,31 @@ else {
   console.log('Skipping codesign (set GUARDIAN_SIGNING_IDENTITY to a Developer ID SHA-1 to sign).')
 }
 
+// sysextd refuses an un-notarized Developer ID extension ("Error checking with notarization
+// daemon"), so a build meant to load blocking mode is notarized and stapled here. The profile is
+// one saved with `xcrun notarytool store-credentials <name>`; credentials never pass through env.
+const notaryProfile = process.env.GUARDIAN_NOTARY_PROFILE?.trim()
+if (notaryProfile && identity && process.platform === 'darwin') {
+  const zipPath = path.join(path.dirname(appDir), 'Guardian-notarize.zip')
+  fs.rmSync(zipPath, { force: true })
+  const steps: string[][] = [
+    ['ditto', '-c', '-k', '--keepParent', appDir, zipPath],
+    ['xcrun', 'notarytool', 'submit', zipPath, '--keychain-profile', notaryProfile, '--wait'],
+    ['xcrun', 'stapler', 'staple', appDir],
+    ['spctl', '--assess', '--type', 'execute', '-vv', appDir],
+  ]
+  console.log(`Notarizing ${appDir} with keychain profile ${notaryProfile}...`)
+  for (const argv of steps) {
+    const step = Bun.spawnSync(argv, { stdout: 'inherit', stderr: 'inherit' })
+    if (step.exitCode !== 0) {
+      console.error(`${argv.slice(0, 2).join(' ')} failed`)
+      process.exit(step.exitCode ?? 1)
+    }
+  }
+  fs.rmSync(zipPath, { force: true })
+}
+else if (identity && process.platform === 'darwin') {
+  console.log('Skipping notarization (set GUARDIAN_NOTARY_PROFILE to a notarytool keychain profile). macOS will not load the Endpoint Security extension until the app is notarized.')
+}
+
 console.log(`Built ${appDir}`)
