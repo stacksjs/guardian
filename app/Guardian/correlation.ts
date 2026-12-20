@@ -327,12 +327,14 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
 export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedIncident[] {
   const windowMin = windowMinutes ?? getSetting('correlation_window_minutes')
   const hostRows = db.selectFrom('hosts').select(['id', 'name']).get() as Array<{ id: number, name: string }>
-  const scanRows = db.selectFrom('scans').select(['id', 'host_id']).get() as Array<{ id: number, host_id: number }>
-  const scanHost = new Map<number, number>()
-  for (const s of scanRows)
-    scanHost.set(Number(s.id), Number(s.host_id))
-
   const detectionRows = db.selectFrom('detections').selectAll().orderBy('id', 'desc').limit(500).get() as Array<Record<string, unknown>>
+  // Only the scans these detections came from, not every scan ever run.
+  const scanHost = new Map<number, number>()
+  const scanIds = [...new Set(detectionRows.map(d => Number(d.scan_id)))]
+  if (scanIds.length > 0) {
+    for (const scan of db.selectFrom('scans').select(['id', 'host_id']).where('id', 'in', scanIds).get() as Array<{ id: number, host_id: number }>)
+      scanHost.set(Number(scan.id), Number(scan.host_id))
+  }
   const detections = detectionRows
     .filter(d => scanHost.has(Number(d.scan_id)))
     .map(d => ({
