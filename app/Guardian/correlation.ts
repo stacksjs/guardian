@@ -8,7 +8,7 @@
  */
 import { parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
-import { type Severity, severityRank } from './severity'
+import { SEVERITIES, type Severity, severityRank } from './severity'
 
 export type EngineKind = 'files' | 'waf' | 'host'
 
@@ -270,9 +270,9 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
         hashSet.add(m.sha256)
     }
 
-    // Multi-engine incidents elevate severity by one notch (up to critical)
-    if (engineSet.size >= 2 && severityRank(worst) < severityRank('critical'))
-      worst = 'critical'
+    // Corroboration from a second engine raises the worst severity by one step, up to critical.
+    if (engineSet.size >= 2)
+      worst = SEVERITIES[Math.min(severityRank(worst) + 1, SEVERITIES.length - 1)]!
 
     const suggestedBlocklist: BlocklistProposal[] = []
     for (const [ip, hits] of ipCounts.entries()) {

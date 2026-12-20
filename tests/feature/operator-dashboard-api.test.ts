@@ -122,6 +122,16 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
     expect(later.map(i => i.id).sort()).toEqual(['inc-find-401', 'inc-waf-201'])
     expect(later.find(i => i.id === 'inc-waf-201')!.eventCount).toBe(5)
 
+    // A second engine raises the severity one step, not straight to critical.
+    const mediumOnly = correlateEvents({
+      ...inputs,
+      detections: [{ ...inputs.detections[0]!, severity: 'medium' }],
+      wafEvents: [{ ...inputs.wafEvents[0]!, anomalyScore: 1, action: 'blocked' }],
+      findings: [],
+    })
+    expect(mediumOnly.length).toBe(1)
+    expect(mediumOnly[0]!.severity).toBe('high')
+
     expect(inc.engines.sort()).toEqual(['files', 'host', 'waf'])
     expect(inc.severity).toBe('critical')
     expect(inc.timeline.length).toBe(4)
