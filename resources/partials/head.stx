@@ -52,6 +52,8 @@ const canonicalUrl = siteUrl ? `${siteUrl}${headPath}` : ''
 // A URL that carries its own query is left alone, so none of these take one.
 const ogImageUrl = `${siteUrl}/og-image.png`
 
+// Written unescaped into a script element, so a "<" anywhere in the values is sent as \u003c,
+// which JSON reads the same and HTML cannot take for the end of the script.
 const structuredData = JSON.stringify({
   '@context': 'https://schema.org',
   '@graph': [
@@ -80,7 +82,7 @@ const structuredData = JSON.stringify({
       },
     },
   ],
-})
+}).replace(/</g, '\\u003c')
 </script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
