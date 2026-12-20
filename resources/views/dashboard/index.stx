@@ -3,6 +3,7 @@
 <script server>
 import { getOverviewData } from '../../../app/Guardian/operator-api'
 import { loadPageData } from '../../../app/Guardian/page-load'
+import { severityBadgeClass } from '../../functions/severity'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -191,7 +192,7 @@ async function refreshOverview(): Promise<void> {
             <a href="/dashboard/incidents" class="block p-3 border rounded-lg hover:opacity-90 gd-border">
               <div class="flex gap-2 items-center justify-between">
                 <span class="font-medium text-sm">{{ inc.title }}</span>
-                <span class="gd-badge {{ inc.severity === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn' }}">{{ inc.severity }}</span>
+                <span class="gd-badge {{ severityBadgeClass(inc.severity) }}">{{ inc.severity }}</span>
               </div>
               <div class="mt-1 text-xs gd-muted">
                 Engines: {{ inc.engines.join(', ') }} | Events: {{ inc.eventCount }}

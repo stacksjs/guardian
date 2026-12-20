@@ -237,8 +237,15 @@ function toggleTheme(): void {
   .gd-input { width: 100%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--canvas); color: var(--text); font-size: 0.875rem; }
   .gd-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   .gd-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.4; }
-  .gd-badge-critical, .gd-badge-danger { background: var(--danger-soft); color: var(--danger); }
-  .gd-badge-high, .gd-badge-warn, .gd-badge-stale { background: var(--warn-soft); color: var(--warn); }
+  .gd-badge-danger { background: var(--danger-soft); color: var(--danger); }
+  .gd-badge-warn, .gd-badge-stale { background: var(--warn-soft); color: var(--warn); }
+  /* Severity, most to least: a filled critical, then high and medium in the warning colour, then
+     low and info in neutral tones, so each step reads differently without relying on colour alone. */
+  .gd-badge-critical { background: var(--danger); color: var(--canvas); }
+  .gd-badge-high { background: var(--danger-soft); color: var(--danger); }
+  .gd-badge-medium { background: var(--warn-soft); color: var(--warn); }
+  .gd-badge-low { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+  .gd-badge-info { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
   .gd-badge-ok, .gd-badge-healthy { background: var(--ok-soft); color: var(--ok); }
   .gd-badge-neutral { background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
   .gd-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }

@@ -4,6 +4,7 @@
 import { getDetectionDetail, listDetections } from '../../../app/Guardian/operator-api'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
+import { severityBadgeClass } from '../../functions/severity'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -28,6 +29,7 @@ defineClientPayload({ openedDetection, missingDetectionId })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
+import { severityBadgeClass } from '../../functions/severity'
 
 const filterSeverity = state('')
 const filterSource = state('')
@@ -190,7 +192,7 @@ async function openDetail(id: number): Promise<void> {
       <tbody>
         <tr x-for="grp in grouped()">
           <td class="font-medium" x-text="grp.signature"></td>
-          <td><span class="gd-badge gd-badge-warn" x-text="grp.severity"></span></td>
+          <td><span class="gd-badge" :class="severityBadgeClass(grp.severity)" x-text="grp.severity"></span></td>
           <td class="text-xs" x-text="grp.source"></td>
           <td class="font-mono font-semibold text-xs" x-text="grp.count"></td>
           <td class="text-xs" x-text="(grp.hosts || []).join(', ')"></td>
@@ -223,7 +225,7 @@ async function openDetail(id: number): Promise<void> {
           <td class="font-medium">
             <button type="button" class="text-left gd-link" @click="openDetail(det.id)" x-text="det.signature"></button>
           </td>
-          <td><span class="gd-badge gd-badge-warn" x-text="det.severity"></span></td>
+          <td><span class="gd-badge" :class="severityBadgeClass(det.severity)" x-text="det.severity"></span></td>
           <td class="text-xs" x-text="det.source"></td>
           <td class="text-xs" x-text="det.hostName"></td>
           <td class="max-w-xs font-mono text-xs truncate" x-text="det.path"></td>
@@ -267,7 +269,7 @@ async function openDetail(id: number): Promise<void> {
                   <div class="mt-0.5 font-mono text-[11px] gd-muted">{{ det.sha256.slice(0, 16) }}...</div>
                 @endif
               </td>
-              <td><span class="gd-badge {{ det.severity === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn' }}">{{ det.severity }}</span></td>
+              <td><span class="gd-badge {{ severityBadgeClass(det.severity) }}">{{ det.severity }}</span></td>
               <td class="text-xs">{{ det.source }}</td>
               <td><a href="/dashboard/hosts?host={{ det.hostId }}" class="text-xs gd-link">{{ det.hostName }}</a></td>
               <td class="max-w-xs font-mono text-xs truncate">{{ det.path }}</td>

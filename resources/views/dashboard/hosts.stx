@@ -5,6 +5,7 @@ import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
+import { severityBadgeClass } from '../../functions/severity'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
 definePageMeta({ middleware: ['auth', 'viewer'] })
@@ -306,7 +307,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                 <div id="finding-{{ f.id }}" class="p-2 text-xs rounded target:ring-2 scroll-mt-24 gd-surface">
                   <div class="flex gap-2 items-center justify-between">
                     <span class="font-medium">{{ f.title }}</span>
-                    <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn' }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>
+                    <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : severityBadgeClass(f.severity) }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>
                   </div>
                   @if(f.resolvedAt)
                     <p class="mt-1 gd-muted">No longer reported since {{ f.resolvedAt }}.</p>
