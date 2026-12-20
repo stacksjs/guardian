@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { AnalyticsConfig } from '@stacksjs/types'
 import { injectsAnalyticsHead } from '@stacksjs/analytics'
 import { config, enterRequestScope, installRequestScope } from '@stacksjs/config'
+import { APP_PALETTE, SITE_PALETTE } from '../../resources/theme/palette'
 import { renderView } from '../support/render'
 
 const onPostgres = config.database?.default === 'postgres'
@@ -40,6 +41,20 @@ describe.skipIf(onPostgres)('the head of a page', () => {
     for (const path of ['/', '/privacy', '/dashboard', '/dashboard/detections', '/app/tray'])
       expect(injectsAnalyticsHead(analytics, path)).toBe(false)
   })
+
+  it('carries Guardian\'s palette in the head of the site, the dashboard and the tray', async () => {
+    const site = head(await render('privacy'))
+    expect(site).toContain(`--accent: ${APP_PALETTE.accent.light};`)
+    expect(site).toContain(`--muted: ${SITE_PALETTE.muted.light};`)
+    expect(site).toContain('--diagram:')
+
+    for (const view of ['dashboard/detections', 'app/tray']) {
+      const page = head(await render(view))
+      expect({ view, accent: page.includes(`--accent: ${APP_PALETTE.accent.light};`) }).toEqual({ view, accent: true })
+      expect({ view, muted: page.includes(`--muted: ${APP_PALETTE.muted.light};`) }).toEqual({ view, muted: true })
+      expect({ view, dark: page.includes(`--canvas: ${APP_PALETTE.canvas.dark};`) }).toEqual({ view, dark: true })
+    }
+  }, 60_000)
 
   it('gives the public address as canonical, and never a local one', async () => {
     const configured = config.app.url

@@ -75,6 +75,7 @@ function toggleTheme(): void {
 <html lang="en">
   <head>
     @include('head')
+    <ThemePalette />
   </head>
   <body class="min-h-[100dvh] antialiased gd-body">
     <a href="#dashboard-main" class="sr-only focus:not-sr-only gd-skip">Skip to content</a>
@@ -162,63 +163,6 @@ function toggleTheme(): void {
 </html>
 
 <style>
-  :root {
-    color-scheme: light dark;
-    --canvas: #fdfdfc;
-    --surface: #f5f7f4;
-    --surface-raised: #ffffff;
-    --text: #1c221e;
-    --muted: #5d6760;
-    --border: #e1e6df;
-    --accent: #2f5c3e;
-    --accent-soft: #e7f0e9;
-    --button: #203a29;
-    --button-text: #f8faf7;
-    --danger: #b42318;
-    --danger-soft: #fef3f2;
-    --warn: #a15c07;
-    --warn-soft: #fffaeb;
-    --ok: #1d6f42;
-    --ok-soft: #ecfdf3;
-  }
-  .dark, html.dark {
-    --canvas: #141916;
-    --surface: #1b221e;
-    --surface-raised: #212a24;
-    --text: #e9eee7;
-    --muted: #9ea9a0;
-    --border: #303a32;
-    --accent: #9ec09a;
-    --accent-soft: #263728;
-    --button: #d9e7d4;
-    --button-text: #18261b;
-    --danger: #f97066;
-    --danger-soft: #3a1d1c;
-    --warn: #f7b731;
-    --warn-soft: #352a14;
-    --ok: #5dd39e;
-    --ok-soft: #1a3326;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not(.light) {
-      --canvas: #141916;
-      --surface: #1b221e;
-      --surface-raised: #212a24;
-      --text: #e9eee7;
-      --muted: #9ea9a0;
-      --border: #303a32;
-      --accent: #9ec09a;
-      --accent-soft: #263728;
-      --button: #d9e7d4;
-      --button-text: #18261b;
-      --danger: #f97066;
-      --danger-soft: #3a1d1c;
-      --warn: #f7b731;
-      --warn-soft: #352a14;
-      --ok: #5dd39e;
-      --ok-soft: #1a3326;
-    }
-  }
   .gd-body { margin: 0; background: var(--canvas); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif; }
   .gd-surface { background: var(--surface); }
   .gd-panel { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 10px; }

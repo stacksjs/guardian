@@ -1,0 +1,9 @@
+{{-- Guardian's colours as CSS custom properties, from resources/theme/palette.ts. Place it in the
+  head of a layout. `set` is `app` (the dashboard and the tray, the default) or `site`. --}}
+<script server>
+import { PALETTES, paletteCss } from '../theme/palette'
+
+export const css = paletteCss($props.set === 'site' ? PALETTES.site : PALETTES.app)
+</script>
+
+<style>{!! css !!}</style>

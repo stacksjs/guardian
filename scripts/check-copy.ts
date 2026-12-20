@@ -27,6 +27,9 @@ const SVG_ALLOWED = new Set(['resources/components/GuardianMark.stx'])
 
 /** Raw output that is allowed, by file and expression, with why it cannot carry request markup. */
 const RAW_OUTPUT_ALLOWED: Record<string, { expression: string, reason: string }[]> = {
+  'resources/components/ThemePalette.stx': [
+    { expression: 'css', reason: 'CSS built from the constant colour table in resources/theme/palette.ts' },
+  ],
   'resources/partials/head.stx': [
     { expression: 'structuredData', reason: 'JSON built in the page from its own values, with every < escaped' },
   ],

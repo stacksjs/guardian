@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     @include('head')
+    <ThemePalette set="site" />
   </head>
   <body class="min-h-[100dvh] antialiased">
     <a href="#main" class="sr-only focus:not-sr-only skip-link">Skip to content</a>
@@ -44,20 +45,6 @@
 </html>
 
 <style>
-  :root {
-    color-scheme: light dark;
-    --canvas: #fdfdfc;
-    --surface: #f4f6f3;
-    --diagram: #edf2ed;
-    --text: #1c221e;
-    --muted: #505953;
-    --border: #dfe4dd;
-    --connector: #bfc9bf;
-    --accent: #2f573d;
-    --accent-soft: #e6efe4;
-    --button: #203727;
-    --button-text: #f8faf7;
-  }
   .brand-mark, .hub-mark { background: var(--accent-soft); color: var(--accent); }
   .brand { min-height: 44px; }
   .nav-link:link, .nav-link:visited { padding-block: 12px; color: var(--muted); transition: color 160ms ease; text-decoration: none; }
@@ -74,20 +61,5 @@
   a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
   ::selection { background: var(--accent-soft); color: var(--text); }
   .skip-link:focus { position: fixed; left: 16px; top: 16px; z-index: 10; padding: 12px 18px; background: var(--canvas); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --canvas: #141916;
-      --surface: #1b221d;
-      --diagram: #1e2921;
-      --text: #ecf1ea;
-      --muted: #b0bbb1;
-      --border: #313b33;
-      --connector: #4c5c4e;
-      --accent: #b3ceb0;
-      --accent-soft: #263628;
-      --button: #dcead7;
-      --button-text: #19291d;
-    }
-  }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .nav-link, .footer-link, .source-link { transition: none; } }
 </style>
