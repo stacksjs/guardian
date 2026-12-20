@@ -6,6 +6,7 @@
  * - STIX 2.1 Bundles for cross-engine correlated incidents
  */
 import * as crypto from 'node:crypto'
+import { isIP } from 'node:net'
 import type { CveExposureReport, DetectionReport, FindingReport, Severity } from './report'
 import { GUARDIAN_VERSION } from './version'
 
@@ -24,15 +25,15 @@ export interface SarifRule {
   properties?: Record<string, unknown>
 }
 
+export type SarifLocation =
+  | { physicalLocation: { artifactLocation: { uri: string } } }
+  | { logicalLocations: Array<{ fullyQualifiedName: string, kind: 'resource' }> }
+
 export interface SarifResult {
   ruleId: string
   level: 'error' | 'warning' | 'note'
   message: { text: string }
-  locations: Array<{
-    physicalLocation: {
-      artifactLocation: { uri: string }
-    }
-  }>
+  locations: SarifLocation[]
   partialFingerprints?: Record<string, string>
   properties?: Record<string, unknown>
 }
@@ -175,8 +176,31 @@ function deterministicUuid(seed: string): string {
   return `${p1}-${p2}-${p3}-${p4}-${p5}`
 }
 
-function normalizeArtifactUri(rawPath: string): string {
-  return rawPath.replace(/\\/g, '/').replace(/^\/+/, '') || 'host'
+/**
+ * A file path as the URI SARIF requires: an absolute path, POSIX or Windows, as a `file:` URI,
+ * and a relative one as a relative reference, with every segment percent-encoded so a space,
+ * `#`, `%` or `:` in a file name is part of the name and not URI syntax.
+ */
+export function sarifArtifactUri(rawPath: string): string {
+  const slashed = rawPath.replace(/\\/g, '/')
+  const encode = (p: string): string => p.split('/').map(encodeURIComponent).join('/')
+  if (/^[A-Z]:\//i.test(slashed))
+    return `file:///${slashed.slice(0, 2)}${encode(slashed.slice(2))}`
+  if (slashed.startsWith('/'))
+    return `file://${encode(slashed.replace(/^\/+/, '/'))}`
+  return encode(slashed)
+}
+
+/**
+ * Where a host finding is: the file its key names after the check (`ssh.root_login:/etc/ssh/
+ * sshd_config`), or, for a check with no file, the key itself as a logical location.
+ */
+function findingLocation(findingKey: string): SarifLocation {
+  const separator = findingKey.indexOf(':')
+  const file = separator >= 0 ? findingKey.slice(separator + 1) : ''
+  return file.startsWith('/') || /^[A-Z]:[\\/]/i.test(file)
+    ? { physicalLocation: { artifactLocation: { uri: sarifArtifactUri(file) } } }
+    : { logicalLocations: [{ fullyQualifiedName: findingKey, kind: 'resource' }] }
 }
 
 function sanitizeStixString(value: string): string {
@@ -232,7 +256,7 @@ export function detectionsToSarif(
       },
       locations: [{
         physicalLocation: {
-          artifactLocation: { uri: normalizeArtifactUri(d.path) },
+          artifactLocation: { uri: sarifArtifactUri(d.path) },
         },
       }],
       ...(d.sha256 ? { partialFingerprints: { sha256: d.sha256 } } : {}),
@@ -297,11 +321,7 @@ export function findingsToSarif(
       message: {
         text: f.remediation ? `${f.title}. Remediation: ${f.remediation}` : f.title,
       },
-      locations: [{
-        physicalLocation: {
-          artifactLocation: { uri: normalizeArtifactUri(f.findingKey) },
-        },
-      }],
+      locations: [findingLocation(f.findingKey)],
       partialFingerprints: { findingKey: f.findingKey },
       properties: {
         category: f.category,
@@ -391,11 +411,16 @@ export function cveExposuresToCycloneDxVex(
     }
   }
 
+  const components = [...componentMap.values()]
+  const vulnerabilities = [...vulnMap.values()]
   return {
     $schema: 'http://cyclonedx.org/schema/bom-1.5.schema.json',
     bomFormat: 'CycloneDX',
     specVersion: '1.5',
-    serialNumber: `urn:uuid:${deterministicUuid(`cdx:${timestamp}:${exposures.length}`)}`,
+    // From the whole of the BOM's content, so two different BOMs never share a serial number
+    // (two exports in the same second with as many exposures did), and the same export repeated
+    // keeps its own.
+    serialNumber: `urn:uuid:${deterministicUuid(`cdx:${JSON.stringify([timestamp, components, vulnerabilities])}`)}`,
     version: 1,
     metadata: {
       timestamp,
@@ -407,8 +432,8 @@ export function cveExposuresToCycloneDxVex(
         }],
       },
     },
-    components: [...componentMap.values()],
-    vulnerabilities: [...vulnMap.values()],
+    components,
+    vulnerabilities,
   }
 }
 
@@ -453,6 +478,10 @@ export function incidentsToStixBundle(
     })
 
     for (const ip of ipList) {
+      // STIX has a separate object type for each address family; anything else is no address.
+      const family = isIP(ip)
+      if (family === 0)
+        continue
       const indicatorId = `indicator--${deterministicUuid(`guardian:ip:${inc.id}:${ip}`)}`
       objects.push({
         type: 'indicator',
@@ -463,7 +492,7 @@ export function incidentsToStixBundle(
         created_by_ref: identityId,
         name: `Malicious client IP ${ip}`,
         indicator_types: ['malicious-activity'],
-        pattern: `[ipv4-addr:value = '${sanitizeStixString(ip)}']`,
+        pattern: `[${family === 6 ? 'ipv6-addr' : 'ipv4-addr'}:value = '${sanitizeStixString(ip)}']`,
         pattern_type: 'stix',
         valid_from: created,
       })
