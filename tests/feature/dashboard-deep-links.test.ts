@@ -71,6 +71,11 @@ describe.skipIf(onPostgres)('dashboard deep links', () => {
     expect(html.match(/data-host-id="(\d+)"/g)).toEqual([`data-host-id="${quietHostId}"`])
     expect(html).toContain(`id="finding-${findingId}"`)
     expect(html).toContain(`href="/dashboard/hosts?host=${quietHostId}#finding-${findingId}"`)
+    // The host list marks the opened host as the current one, and only that one.
+    expect(html.match(/<a href="\/dashboard\/hosts\?host=(\d+)#host-detail"[^>]*aria-current="true"/g)).toEqual([
+      expect.stringContaining(`?host=${quietHostId}#host-detail`),
+    ])
+    expect(html).toContain(`?host=${busyHostId}#host-detail" class="font-medium text-left gd-link" aria-current="false"`)
     // Not a number, or no such host: the page opens its usual default instead.
     expect(await renderAt('/dashboard/hosts?host=abc')).not.toContain(`data-host-id="${quietHostId}"`)
   }, 60_000)

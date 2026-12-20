@@ -31,10 +31,11 @@ const { data: page, loadError } = loadPageData('hosts', () => {
         ...detail,
         categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
       }))
-  return { hosts, hostPanels }
+  return { hosts, hostPanels, openHostId }
 })
 const hosts = page?.hosts ?? []
 const hostPanels = page?.hostPanels ?? []
+const openHostId = page?.openHostId
 // Host names are chosen by the agent, so confirmations read them from the escaped payload.
 const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
 // Which controls to offer: the API still decides, on every request.
