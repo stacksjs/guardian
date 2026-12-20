@@ -40,7 +40,11 @@ export function getSettingRaw(key: string): string | null {
 }
 
 export function getSetting<K extends PlainSettingKey>(key: K): (typeof SETTING_DEFAULTS)[K] {
-  const raw = getSettingRaw(key)
+  return parseSetting(key, getSettingRaw(key))
+}
+
+/** A stored value as its setting's type, or the default when none is stored or it does not parse. */
+function parseSetting<K extends PlainSettingKey>(key: K, raw: string | null): (typeof SETTING_DEFAULTS)[K] {
   if (raw === null)
     return SETTING_DEFAULTS[key]
   const fallback = SETTING_DEFAULTS[key]
@@ -51,6 +55,23 @@ export function getSetting<K extends PlainSettingKey>(key: K): (typeof SETTING_D
   if (typeof fallback === 'boolean')
     return (raw === 'true' || raw === '1') as (typeof SETTING_DEFAULTS)[K]
   return raw as (typeof SETTING_DEFAULTS)[K]
+}
+
+/** Every setting there is, read in one query; the rows other code stores are left out. */
+export interface SettingsView {
+  get: <K extends PlainSettingKey>(key: K) => (typeof SETTING_DEFAULTS)[K]
+  /** Whether a secret setting holds a value, without decrypting it. */
+  isConfigured: (key: SecretSettingKey) => boolean
+}
+
+export function readSettings(): SettingsView {
+  const keys = Object.keys(SETTING_DEFAULTS)
+  const rows = db.selectFrom('guardian_settings').selectAll().where('key', 'in', keys).get() as Array<{ key: string, value: string | null }>
+  const stored = new Map(rows.map(row => [String(row.key), row.value ?? null]))
+  return {
+    get: key => parseSetting(key, stored.get(key) ?? null),
+    isConfigured: key => (stored.get(key) ?? '').length > 0,
+  }
 }
 
 export function setSetting(key: string, value: string | number | boolean, updatedBy: string): void {
@@ -219,20 +240,21 @@ export interface GuardianSettingsSnapshot {
 
 /** Public-safe settings view for the dashboard: secrets are never returned in plaintext. */
 export function getSettingsSnapshot(): GuardianSettingsSnapshot {
+  const settings = readSettings()
   return {
-    staleHostMinutes: getSetting('stale_host_minutes'),
-    correlationWindowMinutes: getSetting('correlation_window_minutes'),
-    wafControllerUrl: getSetting('waf_controller_url'),
-    wafControllerTokenConfigured: isSecretConfigured('waf_controller_token'),
-    malwareBazaarEnabled: getSetting('malwarebazaar_enabled'),
-    malwareBazaarKeyConfigured: isSecretConfigured('malwarebazaar_api_key'),
-    malwareBazaarTermsAccepted: getSetting('malwarebazaar_terms_accepted'),
+    staleHostMinutes: settings.get('stale_host_minutes'),
+    correlationWindowMinutes: settings.get('correlation_window_minutes'),
+    wafControllerUrl: settings.get('waf_controller_url'),
+    wafControllerTokenConfigured: settings.isConfigured('waf_controller_token'),
+    malwareBazaarEnabled: settings.get('malwarebazaar_enabled'),
+    malwareBazaarKeyConfigured: settings.isConfigured('malwarebazaar_api_key'),
+    malwareBazaarTermsAccepted: settings.get('malwarebazaar_terms_accepted'),
     retention: {
-      wafEventsDays: getSetting('retention_waf_events_days'),
-      scansDays: getSetting('retention_scans_days'),
-      detectionsDays: getSetting('retention_detections_days'),
-      hostCommandsDays: getSetting('retention_host_commands_days'),
-      batchSize: getSetting('retention_batch_size'),
+      wafEventsDays: settings.get('retention_waf_events_days'),
+      scansDays: settings.get('retention_scans_days'),
+      detectionsDays: settings.get('retention_detections_days'),
+      hostCommandsDays: settings.get('retention_host_commands_days'),
+      batchSize: settings.get('retention_batch_size'),
     },
   }
 }

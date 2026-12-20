@@ -1,5 +1,6 @@
-import { beforeAll, describe, expect, it } from 'bun:test'
+import { beforeAll, describe, expect, it, spyOn } from 'bun:test'
 import { configureMalwareBazaar } from '../../app/Guardian/operator-api'
+import { getRetentionPolicy } from '../../app/Guardian/retention'
 import { getSecretSetting, getSetting, getSettingRaw, getSettingsSnapshot, setSetting, updateSettings } from '../../app/Guardian/settings'
 import { createFederatedWafClient } from '../../app/Guardian/waf-federation'
 import { freshDatabase } from '../support/database'
@@ -31,6 +32,30 @@ describe('settings', () => {
 
     expect((await updateSettings({ staleHostMinutes: 1 }, actor).catch(e => e)).message).toContain('staleHostMinutes must be a whole number from 2 to 10080')
     expect((await updateSettings({ retentionDetectionsDays: 3650, retentionBatchSize: 5000 }, actor)).changed).toEqual(['retention_detections_days', 'retention_batch_size'])
+  })
+
+  it('reads every setting in one query, with the stored values and defaults the single reads give', () => {
+    setSetting('correlation_window_minutes', 'not a number', actor)
+    setSetting('retention_batch_size', 250, actor)
+    setSetting('malwarebazaar_terms_accepted', 'true', actor)
+    const reads = spyOn(db, 'selectFrom')
+    try {
+      const snapshot = getSettingsSnapshot()
+      expect(reads).toHaveBeenCalledTimes(1)
+      expect(snapshot.staleHostMinutes).toBe(getSetting('stale_host_minutes'))
+      expect(snapshot.correlationWindowMinutes).toBe(60)
+      expect(snapshot.malwareBazaarTermsAccepted).toBe(true)
+      expect(snapshot.retention.batchSize).toBe(250)
+      expect(snapshot.retention.scansDays).toBe(90)
+
+      reads.mockClear()
+      expect(getRetentionPolicy().batchSize).toBe(250)
+      expect(reads).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      reads.mockRestore()
+      setSetting('correlation_window_minutes', 60, actor)
+    }
   })
 
   it('never lets the controller token go over plain http to another machine', async () => {

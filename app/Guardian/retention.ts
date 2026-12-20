@@ -14,7 +14,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit, walkAuditLogs } from './audit'
 import { expireHostCommands } from './ingest'
 import { parseUtcMs } from './risk-score'
-import { getSetting } from './settings'
+import { readSettings } from './settings'
 
 export interface RetentionPolicy {
   wafEventsDays: number
@@ -45,12 +45,13 @@ export interface PruneResult {
 }
 
 export function getRetentionPolicy(): RetentionPolicy {
+  const settings = readSettings()
   return {
-    wafEventsDays: Math.max(1, getSetting('retention_waf_events_days')),
-    scansDays: Math.max(1, getSetting('retention_scans_days')),
-    detectionsDays: Math.max(1, getSetting('retention_detections_days')),
-    hostCommandsDays: Math.max(1, getSetting('retention_host_commands_days')),
-    batchSize: Math.max(1, Math.min(5000, getSetting('retention_batch_size'))),
+    wafEventsDays: Math.max(1, settings.get('retention_waf_events_days')),
+    scansDays: Math.max(1, settings.get('retention_scans_days')),
+    detectionsDays: Math.max(1, settings.get('retention_detections_days')),
+    hostCommandsDays: Math.max(1, settings.get('retention_host_commands_days')),
+    batchSize: Math.max(1, Math.min(5000, settings.get('retention_batch_size'))),
   }
 }
 
