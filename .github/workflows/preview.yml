@@ -49,6 +49,7 @@ jobs:
       ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name == 'preview') ||
       (github.event.action != 'labeled' && github.event.action != 'unlabeled' && contains(github.event.pull_request.labels.*.name, 'preview')))
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: preview
     env:
       PREVIEW: pr-${{ github.event.pull_request.number }}
@@ -81,6 +82,9 @@ jobs:
       - name: Setup Bun
         if: steps.check.outputs.configured == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # The version package.json pins (engines.bun), not whatever is newest.
+          bun-version-file: package.json
 
       - name: Setup Pantry
         if: steps.check.outputs.configured == 'true'
