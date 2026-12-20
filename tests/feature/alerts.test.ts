@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
-import { http } from '@stacksjs/testing'
+import { http, mailFake, restoreMail, sentEmails } from '@stacksjs/testing'
 import {
   dispatchAlertEvent,
   listAlertConfig,
@@ -288,5 +288,41 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
     expect(delivery.status).toBe('failed')
     expect(delivery.attempts).toBe(1)
     expect(delivery.error).toContain('redirects are not followed')
+  })
+
+  it('sends email alerts through the framework mailer and reports a refused message as failed', async () => {
+    const ch = upsertAlertChannel({ name: 'SOC Mailbox', kind: 'email', emailTo: 'soc-mailbox@example.test', enabled: true }, 'alert-op@example.test')
+
+    mailFake()
+    try {
+      const delivered = await sendTestAlert(ch.id, 'alert-op@example.test', { baseDelayMs: 0 })
+      expect(delivered.status).toBe('delivered')
+      const sent = sentEmails()
+      expect(sent.length).toBe(1)
+      expect(JSON.stringify(sent[0])).toContain('soc-mailbox@example.test')
+      expect(JSON.stringify(sent[0])).toContain('[Guardian')
+    }
+    finally {
+      restoreMail()
+    }
+
+    let calls = 0
+    const refused = await sendTestAlert(ch.id, 'alert-op@example.test', {
+      maxRetries: 2,
+      baseDelayMs: 0,
+      emailTransport: () => {
+        calls++
+        throw new Error('550 mailbox unavailable')
+      },
+    })
+    expect(refused.status).toBe('failed')
+    expect(refused.attempts).toBe(2)
+    expect(calls).toBe(2)
+    expect(refused.error).toContain('550 mailbox unavailable')
+  })
+
+  it('accepts exactly one plain recipient address for an email channel', () => {
+    for (const bad of ['not-an-address', 'a@b.test, c@d.test', 'SOC <soc@example.test>', 'soc@example.test\r\nBcc: x@evil.test'])
+      expect(() => upsertAlertChannel({ name: 'Bad mail', kind: 'email', emailTo: bad }, 'alert-op@example.test')).toThrow(/one email address/)
   })
 })

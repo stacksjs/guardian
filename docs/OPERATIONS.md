@@ -99,6 +99,18 @@ function verifyGuardianWebhook(secret: string, timestamp: string, rawBody: strin
 
 Outbound URLs for alert webhooks and the `zig-waf` controller are validated by `app/Guardian/url-safety.ts`: non-HTTP(S) schemes, embedded credentials, link-local ranges (`169.254.0.0/16`, `fe80::/10`), and cloud instance metadata hosts are unconditionally rejected.
 
+Each connection is checked again where it is made (`app/Guardian/outbound.ts`):
+
+- Every address the hostname resolves to is classified, and the socket connects to the address that was checked, so DNS rebinding cannot swap in another one.
+- Redirects are never followed. A webhook that redirects is a failed delivery.
+- Each attempt has a deadline and a capped response size.
+
+Webhooks to private and loopback ranges are refused unless `GUARDIAN_ALLOW_PRIVATE_WEBHOOKS=true`. The controller, which usually sits on a private network, may use them.
+
+## Email Alerts
+
+Email channels send through the framework mailer (`MAIL_MAILER`, `MAIL_FROM_ADDRESS`, and that driver's credentials; see `config/email.ts`). A delivery is recorded as delivered only when the mailer accepts the message; a refused or failed send is retried and then recorded as failed with the mailer's error. A channel takes exactly one plain address.
+
 ## Scheduled Maintenance Jobs
 
 Registered in `app/Scheduler.ts` (`onOneServer`, `withoutOverlapping`):

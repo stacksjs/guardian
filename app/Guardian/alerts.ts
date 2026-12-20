@@ -7,6 +7,7 @@
  * - Strips any secret/credential or quarantined file byte fields before serialization.
  */
 import * as crypto from 'node:crypto'
+import { mail } from '@stacksjs/email'
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { getSettingRaw, setSetting } from './settings'
@@ -90,6 +91,11 @@ export interface DispatchOptions {
   fetchImpl?: typeof fetch
   /** Deadline for one delivery attempt. */
   timeoutMs?: number
+  /**
+   * Replaces the default email transport, the framework mailer
+   * (`mail.sendOrFail`, configured by MAIL_MAILER). It must throw when the
+   * message was not accepted, because a return counts as delivered.
+   */
   emailTransport?: (mail: { to: string, subject: string, text: string }) => Promise<void> | void
   maxRetries?: number
   baseDelayMs?: number
@@ -247,8 +253,13 @@ export function upsertAlertChannel(
       throw new HttpError(422, 'Webhook or Slack channel requires a destination URL')
     validateOutboundUrl(rawUrl, { fieldName: 'Alert webhook URL' })
   }
-  if (input.kind === 'email' && !String(input.emailTo ?? '').trim())
-    throw new HttpError(422, 'Email channel requires a recipient address')
+  if (input.kind === 'email') {
+    const emailTo = String(input.emailTo ?? '').trim()
+    if (!emailTo)
+      throw new HttpError(422, 'Email channel requires a recipient address')
+    if (!isSingleEmailAddress(emailTo))
+      throw new HttpError(422, 'Email channel recipient must be one email address')
+  }
 
   const channels = listRawAlertChannels()
   const now = new Date().toISOString()
@@ -284,6 +295,18 @@ export function upsertAlertChannel(
     metadata: { name: record.name, kind: record.kind, enabled: record.enabled },
   })
   return toPublicChannel(record)
+}
+
+/**
+ * One plain address: no display name, no list, and no whitespace or control
+ * characters, which keeps a recipient from carrying extra headers.
+ */
+function isSingleEmailAddress(value: string): boolean {
+  return value.length <= 254 && /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(value) && !/[\u0000-\u001F\u007F]/.test(value)
+}
+
+async function sendAlertEmail(message: { to: string, subject: string, text: string }): Promise<void> {
+  await mail.sendOrFail(message)
 }
 
 export function updateAlertChannel(
@@ -410,13 +433,18 @@ async function deliverToChannel(
     attempts = attempt
     try {
       if (channel.kind === 'email') {
-        if (options.emailTransport) {
-          await options.emailTransport({
-            to: channel.emailTo ?? '',
-            subject: `[Guardian ${event.severity.toUpperCase()}] ${event.title}`,
-            text: `${event.summary}\n\nHost: ${event.hostName ?? 'fleet'}\nTime: ${payload.occurredAt}\nDetails: ${JSON.stringify(safeMeta)}`,
-          })
+        // Only a transport that accepted the message makes this delivered;
+        // a channel with no recipient is a failure, not a silent success.
+        const to = (channel.emailTo ?? '').trim()
+        if (!to) {
+          lastError = 'Email channel has no recipient address'
+          break
         }
+        await (options.emailTransport ?? sendAlertEmail)({
+          to,
+          subject: `[Guardian ${event.severity.toUpperCase()}] ${event.title}`.replace(/[\r\n]+/g, ' '),
+          text: `${event.summary}\n\nHost: ${event.hostName ?? 'fleet'}\nTime: ${payload.occurredAt}\nDetails: ${JSON.stringify(safeMeta)}`,
+        })
         return {
           id: `del_${crypto.randomUUID().slice(0, 8)}`,
           channelId: channel.id,
