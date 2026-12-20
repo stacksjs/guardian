@@ -2,11 +2,14 @@
 @section('content')
 <script server>
 import { getWafOverview, listFederatedNodes } from '../../../app/Guardian/operator-api'
+import { pageQuery, queryText } from '../../../app/Guardian/page-query'
 import { renderWafConsoleSections } from '../../../app/Guardian/waf-console-adapter'
 
 const pageTitle = 'Web firewall'
 const navKey = 'waf'
-const wafData = getWafOverview()
+// `?site=` narrows the page to one site, as incidents and risk deductions link to it.
+const siteFilter = queryText(pageQuery().site, 253)
+const wafData = getWafOverview({ site: siteFilter })
 const fleet = await listFederatedNodes()
 const sharedConsole = await renderWafConsoleSections(wafData, fleet)
 
@@ -166,13 +169,24 @@ async function rollbackSite(siteIndex: number): Promise<void> {
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
 <div :if="activeTab() === 'sites'">
-  @if(sites.length === 0)
+  @if(sites.length === 0 && siteFilter)
+    <section class="p-8 text-center gd-panel">
+      <h2 class="font-semibold text-base">No site named {{ siteFilter }}</h2>
+      <p class="mt-1 text-sm gd-muted">No WAF event or graduation names it. <a href="/dashboard/waf" class="gd-link">Show every site</a></p>
+    </section>
+  @elseif(sites.length === 0)
     <section class="p-8 text-center gd-panel">
       <h2 class="font-semibold text-base">No WAF events ingested yet</h2>
       <p class="mt-1 text-sm gd-muted">Configure zig-waf OCSF forwarding in ts-cloud to ship site events to Guardian.</p>
     </section>
   @else
     <div class="space-y-6">
+      @if(siteFilter)
+        <div class="flex flex-wrap gap-3 items-center justify-between p-3 text-sm rounded-lg gd-surface">
+          <span>Showing {{ siteFilter }} only.</span>
+          <a href="/dashboard/waf" class="gd-link">Show every site</a>
+        </div>
+      @endif
       @foreach(sites as site)
         <section class="p-5 gd-panel">
           <div class="flex flex-wrap gap-3 items-center justify-between mb-4">

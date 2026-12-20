@@ -2,10 +2,15 @@
 @section('content')
 <script server>
 import { listCveExposures, listHosts } from '../../../app/Guardian/operator-api'
+import { pageQuery, queryFlag, queryText } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Vulnerabilities'
 const navKey = 'vulnerabilities'
-const cveData = listCveExposures()
+// `?cve=` and `?kev=true` narrow the list, as the overview and risk deductions link to it.
+const urlQuery = pageQuery()
+const cveFilter = { cveId: queryText(urlQuery.cve, 64), kevOnly: queryFlag(urlQuery.kev) }
+const filtered = Boolean(cveFilter.cveId || cveFilter.kevOnly)
+const cveData = listCveExposures(cveFilter)
 const hosts = listHosts()
 </script>
 <script client>
@@ -118,8 +123,20 @@ async function rollbackPatch(id: number): Promise<void> {
 <div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
+@if(filtered)
+  <div class="flex flex-wrap gap-3 items-center justify-between mb-4 p-3 text-sm rounded-lg gd-surface">
+    <span>Showing {{ cveFilter.cveId ? cveFilter.cveId : 'known exploited (KEV) vulnerabilities' }}{{ cveFilter.cveId && cveFilter.kevOnly ? ', KEV only' : '' }}: {{ cveData.items.length }} {{ cveData.items.length === 1 ? 'exposure' : 'exposures' }}.</span>
+    <a href="/dashboard/vulnerabilities" class="gd-link">Show every exposure</a>
+  </div>
+@endif
+
 <section class="overflow-hidden mb-6 gd-panel">
-  @if(cveData.items.length === 0)
+  @if(cveData.items.length === 0 && filtered)
+    <div class="p-8 text-center">
+      <h2 class="font-semibold text-base">Nothing matches this filter</h2>
+      <p class="mt-1 text-sm gd-muted">No host reports an exposure that matches it now.</p>
+    </div>
+  @elseif(cveData.items.length === 0)
     <div class="p-8 text-center">
       <h2 class="font-semibold text-base">No CVE exposures reported</h2>
       <p class="mt-1 text-sm gd-muted">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</p>

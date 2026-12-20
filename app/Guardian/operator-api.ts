@@ -984,13 +984,18 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
 
 /** Unified WAF console adapter payload combining ingested WafEvent history and graduation state (P10.10). */
 export function getWafOverview(filter: { site?: string } = {}) {
-  const events = (db.selectFrom('waf_events').selectAll().orderBy('id', 'desc').limit(1000).get() as Array<Record<string, unknown>>)
-    .filter(e => !filter.site || String(e.site) === filter.site)
+  // Filter in the query, before the cap, so a quiet site's events are not crowded out by a busy one.
+  let eventQuery = db.selectFrom('waf_events').selectAll()
+  if (filter.site)
+    eventQuery = eventQuery.where('site', '=', filter.site)
+  const events = eventQuery.orderBy('id', 'desc').limit(1000).get() as Array<Record<string, unknown>>
 
   const siteNames = new Set<string>(events.map(e => String(e.site)))
   const gradRows = db.selectFrom('waf_graduations').selectAll().get() as Array<Record<string, unknown>>
-  for (const g of gradRows)
-    siteNames.add(String(g.site))
+  for (const g of gradRows) {
+    if (!filter.site || String(g.site) === filter.site)
+      siteNames.add(String(g.site))
+  }
 
   const sites = [...siteNames].sort().map((site) => {
     const siteEvents = events.filter(e => String(e.site) === site)

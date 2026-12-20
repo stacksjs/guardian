@@ -1,12 +1,27 @@
 @extends('dashboard')
 @section('content')
 <script server>
-import { listDetections, listHosts } from '../../../app/Guardian/operator-api'
+import { getDetectionDetail, listDetections, listHosts } from '../../../app/Guardian/operator-api'
+import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Detections'
 const navKey = 'detections'
 const hosts = listHosts()
 const initial = listDetections({ groupBy: 'signature' })
+
+// `?id=<detection>` opens that detection, as incidents and risk deductions link to it.
+const requestedDetectionId = queryId(pageQuery().id)
+let openedDetection: ReturnType<typeof getDetectionDetail> | null = null
+let missingDetectionId: number | null = null
+if (requestedDetectionId) {
+  try {
+    openedDetection = getDetectionDetail(requestedDetectionId)
+  }
+  catch {
+    missingDetectionId = requestedDetectionId
+  }
+}
+defineClientPayload({ openedDetection, missingDetectionId })
 </script>
 <script client>
 const filterSeverity = state('')
@@ -16,9 +31,11 @@ const groupBySignature = state(false)
 const hasFiltered = state(false)
 const items = state<Array<Record<string, any>>>([])
 const grouped = state<Array<Record<string, any>>>([])
-const selectedDetail = state<Record<string, any> | null>(null)
+const selectedDetail = state<Record<string, any> | null>(openedDetection)
 const loading = state(false)
 const errorMsg = state('')
+if (missingDetectionId)
+  errorMsg.set(`Detection #${missingDetectionId} no longer exists; retention may have pruned it.`)
 
 function resetFilters(): void {
   filterSeverity.set('')

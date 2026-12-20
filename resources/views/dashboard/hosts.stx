@@ -2,6 +2,7 @@
 @section('content')
 <script server>
 import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
+import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 
 const pageTitle = 'Hosts'
 const navKey = 'hosts'
@@ -17,7 +18,9 @@ const hostPanels = hosts.map((h) => {
     categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
   }
 })
-const defaultHostId = (hosts.find(h => h.score < 100) ?? hosts[0])?.id ?? 0
+// `?host=<id>` opens that host, which is where risk deductions, incidents and search link to.
+const requestedHostId = queryId(pageQuery().host)
+const defaultHostId = (hosts.find(h => h.id === requestedHostId) ?? hosts.find(h => h.score < 100) ?? hosts[0])?.id ?? 0
 // Host names are chosen by the agent, so confirmations read them from the escaped payload.
 const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
 defineClientPayload({ hostNames })
@@ -300,7 +303,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
           @else
             <div class="space-y-2">
               @foreach(category.findings as f)
-                <div class="p-2 text-xs rounded gd-surface">
+                <div id="finding-{{ f.id }}" class="p-2 text-xs rounded target:ring-2 scroll-mt-24 gd-surface">
                   <div class="flex gap-2 items-center justify-between">
                     <span class="font-medium">{{ f.title }}</span>
                     <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn' }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>

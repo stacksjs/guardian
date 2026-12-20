@@ -52,7 +52,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       severity: String(d.severity ?? 'high'),
       path: String(d.path),
       sha256: d.sha256 ? String(d.sha256) : null,
-      href: '/dashboard/detections',
+      href: `/dashboard/detections?id=${d.id}`,
     }))
 
   const seenCves = new Set<string>()
@@ -72,7 +72,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       ecosystem: String(r.ecosystem),
       severity: String(r.severity ?? 'medium'),
       kev: r.kev === true || r.kev === 1,
-      href: '/dashboard/vulnerabilities',
+      href: `/dashboard/vulnerabilities?cve=${encodeURIComponent(String(r.cve_id))}`,
     })
   }
 
@@ -85,7 +85,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       check: String(f.check),
       title: String(f.title),
       severity: String(f.severity ?? 'medium'),
-      href: `/dashboard/hosts?host=${f.host_id}`,
+      href: `/dashboard/hosts?host=${f.host_id}#finding-${f.id}`,
     }))
 
   const wafEvents = (db.selectFrom('waf_events').selectAll().orderBy('id', 'desc').limit(1000).get() as Array<Record<string, unknown>>)
@@ -99,7 +99,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       path: String(w.path ?? '/'),
       action: String(w.action ?? 'logged'),
       ruleId: w.rule_id === null || w.rule_id === undefined ? null : Number(w.rule_id),
-      href: '/dashboard/waf',
+      href: `/dashboard/waf?site=${encodeURIComponent(String(w.site))}`,
     }))
 
   const auditLogs = (db.selectFrom('audit_logs').selectAll().orderBy('id', 'desc').limit(500).get() as Array<Record<string, unknown>>)

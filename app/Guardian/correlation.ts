@@ -189,7 +189,7 @@ export function correlateEvents(inputs: CorrelationInputs): CorrelatedIncident[]
       severity: f.severity,
       title: `Host finding (${f.category}): ${f.title}`,
       detail: `Check ${f.check}`,
-      href: `/dashboard/hosts/${f.hostId}#finding-${f.id}`,
+      href: `/dashboard/hosts?host=${f.hostId}#finding-${f.id}`,
     })
   }
 

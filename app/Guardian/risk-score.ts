@@ -134,7 +134,7 @@ export function computeHostRiskFromRecords(input: {
         severity: sev,
         label: `Host finding: ${String(f.title ?? f.check)}`,
         points: -applied,
-        href: `/dashboard/hosts/${input.host.id}#finding-${String(f.id)}`,
+        href: `/dashboard/hosts?host=${input.host.id}#finding-${String(f.id)}`,
       })
     }
   }
@@ -242,7 +242,7 @@ export function computeHostRiskFromRecords(input: {
         ? 'Host has never reported a heartbeat'
         : `Host is stale (last seen ${minutesAgo} minutes ago, threshold ${staleThreshold} min)`,
       points: -stalePenalty,
-      href: `/dashboard/hosts/${input.host.id}`,
+      href: `/dashboard/hosts?host=${input.host.id}`,
     })
   }
 
