@@ -28,7 +28,7 @@ describe('report spool', () => {
   it('sets aside a report the server refuses and retries one it could not take yet', async () => {
     const { dir, cleanup } = workspace()
     try {
-      const spool = new ReportSpool(dir, { baseBackoffMs: 1_000 })
+      const spool = new ReportSpool(dir, { baseBackoffMs: 1_000, random: () => 0 })
       spool.enqueue(payload('invalid'), 'k1', 1_000)
       spool.enqueue(payload('busy'), 'k2', 1_000)
       spool.enqueue(payload('fine'), 'k3', 1_000)
@@ -47,9 +47,9 @@ describe('report spool', () => {
       // The refused report is not sent again; the unavailable one is, after its backoff.
       const [waiting] = spool.list()
       expect(waiting!.idempotencyKey).toBe('k2')
-      expect(waiting!.nextAttemptAtMs).toBe(11_000)
-      expect((await spool.flush(server, { nowMs: 10_900 })).deferred).toBe(1)
-      const again = await spool.flush(api({}), { nowMs: 11_000 })
+      expect(waiting!.nextAttemptAtMs).toBe(10_500)
+      expect((await spool.flush(server, { nowMs: 10_400 })).deferred).toBe(1)
+      const again = await spool.flush(api({}), { nowMs: 10_500 })
       expect(again).toEqual({ flushed: 1, failed: 0, deferred: 0, remaining: 0, rejected: 0 })
       expect(spool.listRejected()).toHaveLength(1)
     }
@@ -66,6 +66,29 @@ describe('report spool', () => {
         spool.enqueue(payload(label), label, 1_000 + i)
       await spool.flush(api({ a: new GuardianApiError(400, 'bad'), b: new GuardianApiError(413, 'big'), c: new GuardianApiError(422, 'invalid') }), { nowMs: 5_000 })
       expect(spool.listRejected().map(e => e.idempotencyKey)).toEqual(['b', 'c'])
+    }
+    finally {
+      cleanup()
+    }
+  })
+
+  it('spreads retries over the upper half of each backoff, up to the cap', async () => {
+    const { dir, cleanup } = workspace()
+    try {
+      const unavailable = api({ x: new Error('connect ECONNREFUSED') })
+      const waits: number[] = []
+      for (const random of [0, 0.999999]) {
+        const spool = new ReportSpool(path.join(dir, String(random)), { baseBackoffMs: 1_000, maxBackoffMs: 4_000, random: () => random })
+        spool.enqueue(payload('x'), 'x', 0)
+        let now = 0
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await spool.flush(unavailable, { nowMs: now })
+          const next = spool.list()[0]!.nextAttemptAtMs
+          waits.push(next - now)
+          now = next
+        }
+      }
+      expect(waits).toEqual([500, 1_000, 2_000, 2_000, 1_000, 2_000, 4_000, 4_000])
     }
     finally {
       cleanup()

@@ -41,6 +41,8 @@ export interface ReportSpoolOptions {
   maxBackoffMs?: number
   /** How many rejected reports to keep for reading; the oldest go first. */
   maxRejected?: number
+  /** Returns a number in [0, 1), for retry jitter. Tests pass a fixed one. */
+  random?: () => number
 }
 
 export interface SpoolFlushResult {
@@ -93,6 +95,7 @@ export class ReportSpool {
   private readonly baseBackoffMs: number
   private readonly maxBackoffMs: number
   private readonly maxRejected: number
+  private readonly random: () => number
   private seq = 0
 
   constructor(spoolDir: string, options: ReportSpoolOptions = {}) {
@@ -103,6 +106,7 @@ export class ReportSpool {
     this.baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 5_000)
     this.maxBackoffMs = Math.max(this.baseBackoffMs, options.maxBackoffMs ?? 300_000)
     this.maxRejected = Math.max(1, options.maxRejected ?? 50)
+    this.random = options.random ?? Math.random
   }
 
   private ensureDir(): void {
@@ -297,11 +301,15 @@ export class ReportSpool {
       fs.rmSync(path.join(this.rejectedDir, file), { force: true })
   }
 
-  /** The wait before retry number `attempts`: doubling from the base delay up to the cap. */
+  /**
+   * The wait before retry number `attempts`: doubling from the base delay up to the cap, then
+   * spread over its upper half so hosts that went offline together do not retry in step.
+   */
   private backoffMs(attempts: number): number {
     if (this.baseBackoffMs === 0)
       return 0
-    return Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** (attempts - 1)))
+    const ceiling = Math.min(this.maxBackoffMs, this.baseBackoffMs * (2 ** (attempts - 1)))
+    return Math.round(ceiling / 2 + this.random() * (ceiling / 2))
   }
 
   async flush(
