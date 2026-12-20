@@ -181,10 +181,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
 
 <section class="overflow-hidden mb-6 gd-panel">
   @if(hosts.length === 0)
-    <div class="p-8 text-center">
-      <h2 class="font-semibold text-base">No hosts enrolled</h2>
-      <p class="mt-1 text-sm gd-muted">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; --token-stdin</code> on the host.</p>
-    </div>
+    <EmptyState title="No hosts enrolled">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; --token-stdin</code> on the host.</EmptyState>
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">

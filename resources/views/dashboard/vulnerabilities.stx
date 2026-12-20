@@ -135,15 +135,9 @@ async function rollbackPatch(id: number): Promise<void> {
 
 <section class="overflow-hidden mb-6 gd-panel">
   @if(cveData.items.length === 0 && filtered)
-    <div class="p-8 text-center">
-      <h2 class="font-semibold text-base">Nothing matches this filter</h2>
-      <p class="mt-1 text-sm gd-muted">No host reports an exposure that matches it now.</p>
-    </div>
+    <EmptyState title="Nothing matches this filter">No host reports an exposure that matches it now.</EmptyState>
   @elseif(cveData.items.length === 0)
-    <div class="p-8 text-center">
-      <h2 class="font-semibold text-base">No CVE exposures reported</h2>
-      <p class="mt-1 text-sm gd-muted">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</p>
-    </div>
+    <EmptyState title="No CVE exposures reported">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</EmptyState>
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">

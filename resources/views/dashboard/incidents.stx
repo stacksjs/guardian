@@ -23,10 +23,7 @@ const incidents = data ?? []
 </PageHeader>
 
 @if(incidents.length === 0)
-  <section class="p-8 text-center gd-panel">
-    <h2 class="font-semibold text-base">No correlated incidents</h2>
-    <p class="mt-1 text-sm gd-muted">When related signals fire across file scans, WAF events, or host checks, Guardian stitches them into one timeline here.</p>
-  </section>
+  <EmptyState panel title="No correlated incidents">When related signals fire across file scans, WAF events, or host checks, Guardian stitches them into one timeline here.</EmptyState>
 @else
   <div class="space-y-6">
     @foreach(incidents as inc)

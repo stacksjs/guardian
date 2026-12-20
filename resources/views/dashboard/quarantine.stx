@@ -176,10 +176,7 @@ async function confirmQuarantineAction(): Promise<void> {
 
 <section class="overflow-hidden gd-panel">
   @if(items.length === 0)
-    <div class="p-8 text-center">
-      <h2 class="font-semibold text-base">Quarantine is empty</h2>
-      <p class="mt-1 text-sm gd-muted">Infected files moved out of reach by enrolled hosts appear here for review.</p>
-    </div>
+    <EmptyState title="Quarantine is empty">Infected files moved out of reach by enrolled hosts appear here for review.</EmptyState>
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">

@@ -233,15 +233,9 @@ async function rollbackSite(siteIndex: number): Promise<void> {
 
 <div id="waf-panel-sites" role="tabpanel" aria-labelledby="waf-tab-sites" tabindex="0" :if="activeTab() === 'sites'">
   @if(sites.length === 0 && siteFilter)
-    <section class="p-8 text-center gd-panel">
-      <h2 class="font-semibold text-base">No site named {{ siteFilter }}</h2>
-      <p class="mt-1 text-sm gd-muted">No WAF event or graduation names it. <a href="/dashboard/waf" class="gd-link">Show every site</a></p>
-    </section>
+    <EmptyState panel title="No site named {{ siteFilter }}">No WAF event or graduation names it. <a href="/dashboard/waf" class="gd-link">Show every site</a></EmptyState>
   @elseif(sites.length === 0)
-    <section class="p-8 text-center gd-panel">
-      <h2 class="font-semibold text-base">No WAF events ingested yet</h2>
-      <p class="mt-1 text-sm gd-muted">Configure zig-waf OCSF forwarding in ts-cloud to ship site events to Guardian.</p>
-    </section>
+    <EmptyState panel title="No WAF events ingested yet">Configure zig-waf OCSF forwarding in ts-cloud to ship site events to Guardian.</EmptyState>
   @else
     <div class="space-y-6">
       @if(siteFilter)

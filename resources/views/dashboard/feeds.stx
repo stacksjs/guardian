@@ -59,10 +59,7 @@ async function saveMalwareBazaar(): Promise<void> {
 
 <section class="overflow-hidden mb-6 gd-panel">
   @if(data.feeds.length === 0)
-    <div class="p-8 text-center">
-      <h2 class="font-semibold text-base">No feeds published yet</h2>
-      <p class="mt-1 text-sm gd-muted">Run <code class="font-mono text-xs">./buddy feed:publish-rules</code> or <code class="font-mono text-xs">./buddy feed:rebuild-cve</code> to publish signed artifacts.</p>
-    </div>
+    <EmptyState title="No feeds published yet">Run <code class="font-mono text-xs">./buddy feed:publish-rules</code> or <code class="font-mono text-xs">./buddy feed:rebuild-cve</code> to publish signed artifacts.</EmptyState>
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">

@@ -250,10 +250,7 @@ function closeDetail(): void {
 
 <section :if="!hasFiltered()" class="overflow-hidden mb-6 gd-panel">
   @if(initial.items.length === 0)
-    <div class="p-8 text-center">
-      <h2 class="font-semibold text-base">No detections recorded</h2>
-      <p class="mt-1 text-sm gd-muted">When enrolled hosts flag a file during upload, mail, scheduled, or real-time scans, detections appear here.</p>
-    </div>
+    <EmptyState title="No detections recorded">When enrolled hosts flag a file during upload, mail, scheduled, or real-time scans, detections appear here.</EmptyState>
   @else
     <div class="overflow-x-auto">
       <table class="gd-table">
