@@ -12,7 +12,7 @@ import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
 import { POLICY_TARGET_TYPES, type PolicyTargetType, governingAssignment } from './ingest'
 import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, parseUtcMs } from './risk-score'
-import { getSetting, getSettingsSnapshot, setSetting } from './settings'
+import { getSecretSetting, getSetting, getSettingsSnapshot, setSecretSetting, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
 import { approveVirtualPatch, listVirtualPatches, proposeVirtualPatchesForHost, rollbackVirtualPatch } from './virtual-patch'
 import {
@@ -1143,11 +1143,11 @@ export function listSignatureFeeds(nowMs = Date.now()) {
  * Enable or disable MalwareBazaar opt-in feed (P10.14).
  * Strictly enforces that enabling requires an API key AND explicit acceptance of non-commercial terms.
  */
-export function configureMalwareBazaar(
+export async function configureMalwareBazaar(
   input: { enabled: boolean, apiKey?: string, termsAccepted?: boolean },
   actor: string,
 ) {
-  const currentKey = getSetting('malwarebazaar_api_key')
+  const currentKey = await getSecretSetting('malwarebazaar_api_key')
   const nextKey = input.apiKey !== undefined ? input.apiKey.trim() : currentKey
   const termsAccepted = input.termsAccepted ?? getSetting('malwarebazaar_terms_accepted')
 
@@ -1160,7 +1160,7 @@ export function configureMalwareBazaar(
 
   setSetting('malwarebazaar_enabled', input.enabled, actor)
   if (input.apiKey !== undefined)
-    setSetting('malwarebazaar_api_key', nextKey, actor)
+    await setSecretSetting('malwarebazaar_api_key', nextKey, actor)
   if (input.termsAccepted !== undefined)
     setSetting('malwarebazaar_terms_accepted', input.termsAccepted, actor)
 

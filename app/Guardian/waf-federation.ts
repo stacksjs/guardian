@@ -7,7 +7,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
-import { getSetting } from './settings'
+import { getSecretSetting, getSetting } from './settings'
 import { createPinnedFetch } from './outbound'
 import { validateOutboundUrl } from './url-safety'
 import {
@@ -48,12 +48,12 @@ export interface ControllerOverride {
 }
 
 /** Build a federated zig-waf client from Guardian settings or an explicit test override. */
-export function createFederatedWafClient(override: ControllerOverride = {}): ZigWafFleetClient | null {
+export async function createFederatedWafClient(override: ControllerOverride = {}): Promise<ZigWafFleetClient | null> {
   const baseUrl = (override.baseUrl ?? getSetting('waf_controller_url')).trim()
   if (!baseUrl)
     return null
   validateOutboundUrl(baseUrl, { allowPrivateNetworks: true, fieldName: 'zig-waf controller URL' })
-  const token = (override.token ?? getSetting('waf_controller_token')).trim() || undefined
+  const token = (override.token ?? await getSecretSetting('waf_controller_token')).trim() || undefined
   return new ZigWafFleetClient({
     baseUrl,
     token,
@@ -69,8 +69,8 @@ export function createFederatedWafClient(override: ControllerOverride = {}): Zig
   })
 }
 
-function requireClient(override: ControllerOverride = {}): ZigWafFleetClient {
-  const client = createFederatedWafClient(override)
+async function requireClient(override: ControllerOverride = {}): Promise<ZigWafFleetClient> {
+  const client = await createFederatedWafClient(override)
   if (!client)
     throw new HttpError(503, 'zig-waf controller URL is not configured in Guardian settings.')
   return client
@@ -109,7 +109,7 @@ export async function listFederatedNodes(override: ControllerOverride = {}): Pro
   nodes: FederatedNodeView[]
   error?: string
 }> {
-  const client = createFederatedWafClient(override)
+  const client = await createFederatedWafClient(override)
   if (!client)
     return { configured: false, nodes: [] }
   try {
@@ -122,7 +122,7 @@ export async function listFederatedNodes(override: ControllerOverride = {}): Pro
 }
 
 export async function listControllerPolicies(override: ControllerOverride = {}): Promise<WafPolicyList> {
-  return requireClient(override).listPolicies()
+  return (await requireClient(override)).listPolicies()
 }
 
 export async function publishControllerPolicy(
@@ -131,7 +131,7 @@ export async function publishControllerPolicy(
   reason: string,
   override: ControllerOverride = {},
 ): Promise<WafPolicyVersion> {
-  const result = await requireClient(override).publishPolicy(body)
+  const result = await (await requireClient(override)).publishPolicy(body)
   recordAudit({
     actor,
     action: 'waf.policy_published',
@@ -150,7 +150,7 @@ export async function createControllerExclusion(
   reason: string,
   override: ControllerOverride = {},
 ): Promise<WafExclusion> {
-  const result = await requireClient(override).addExclusion(policyName, body)
+  const result = await (await requireClient(override)).addExclusion(policyName, body)
   recordAudit({
     actor,
     action: 'waf.exclusion_created',
@@ -163,7 +163,7 @@ export async function createControllerExclusion(
 }
 
 export async function getControllerRollout(policyName: string, override: ControllerOverride = {}): Promise<WafRolloutState> {
-  return requireClient(override).getRollout(policyName)
+  return (await requireClient(override)).getRollout(policyName)
 }
 
 export async function advanceControllerRollout(
@@ -173,7 +173,7 @@ export async function advanceControllerRollout(
   payload: Record<string, unknown> = {},
   override: ControllerOverride = {},
 ): Promise<WafRolloutState> {
-  const state = await requireClient(override).advanceRollout(policyName, payload)
+  const state = await (await requireClient(override)).advanceRollout(policyName, payload)
   recordAudit({
     actor,
     action: 'waf.rollout_advanced',
@@ -186,16 +186,16 @@ export async function advanceControllerRollout(
 }
 
 export async function listControllerDrift(policyName: string, override: ControllerOverride = {}): Promise<WafDriftList> {
-  return requireClient(override).listRolloutDrift(policyName)
+  return (await requireClient(override)).listRolloutDrift(policyName)
 }
 
 export async function listControllerEvents(
   query: { limit?: number, cursor?: string, site?: string, action?: string } = {},
   override: ControllerOverride = {},
 ): Promise<WafEventPage> {
-  return requireClient(override).listEvents(query)
+  return (await requireClient(override)).listEvents(query)
 }
 
 export async function listControllerCertificatesRotationDue(override: ControllerOverride = {}): Promise<WafRotationDueList> {
-  return requireClient(override).listCertificatesRotationDue()
+  return (await requireClient(override)).listCertificatesRotationDue()
 }

@@ -59,7 +59,7 @@ import {
   updatePolicyRecord,
   updateSiteGraduationChecks,
 } from '../app/Guardian/operator-api'
-import { getSettingsSnapshot, setSetting } from '../app/Guardian/settings'
+import { getSettingsSnapshot, setSecretSetting, setSetting } from '../app/Guardian/settings'
 import { validateOutboundUrl } from '../app/Guardian/url-safety'
 
 /**
@@ -385,7 +385,7 @@ route.get('/feeds', () => {
 
 route.post('/feeds/malwarebazaar', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { enabled?: boolean, apiKey?: string, termsAccepted?: boolean }
-  return response.json(configureMalwareBazaar({
+  return response.json(await configureMalwareBazaar({
     enabled: Boolean(body.enabled),
     apiKey: body.apiKey,
     termsAccepted: body.termsAccepted,
@@ -452,7 +452,7 @@ route.patch('/settings', async (request: any) => {
     setSetting('waf_controller_url', trimmed, actor)
   }
   if (typeof body.wafControllerToken === 'string')
-    setSetting('waf_controller_token', body.wafControllerToken.trim(), actor)
+    await setSecretSetting('waf_controller_token', body.wafControllerToken.trim(), actor)
   if (typeof body.retentionWafEventsDays === 'number' && body.retentionWafEventsDays >= 1)
     setSetting('retention_waf_events_days', Math.trunc(body.retentionWafEventsDays), actor)
   if (typeof body.retentionScansDays === 'number' && body.retentionScansDays >= 1)

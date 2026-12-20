@@ -90,7 +90,7 @@ async function probeWafController(wafUrl: string, options: HealthCheckOptions, n
   try {
     // The generated client owns the contract's path (/api/v1/health) and
     // the pinned transport; a hand-built URL here had drifted from both.
-    const client = createFederatedWafClient({ baseUrl: wafUrl, fetchImpl: options.fetchImpl, timeoutMs: options.wafTimeoutMs ?? 2_000 })
+    const client = await createFederatedWafClient({ baseUrl: wafUrl, fetchImpl: options.fetchImpl, timeoutMs: options.wafTimeoutMs ?? 2_000 })
     if (!client)
       return { configured: false, reachable: null, status: 'unconfigured' }
     await client.health()

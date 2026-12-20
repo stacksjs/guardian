@@ -293,8 +293,8 @@ function rolledOutOnSite(site: string): VirtualPatchDto[] {
   return rows.map(rowToPatch)
 }
 
-function requireController(override: ControllerOverride): ZigWafFleetClient {
-  const client = createFederatedWafClient(override)
+async function requireController(override: ControllerOverride): Promise<ZigWafFleetClient> {
+  const client = await createFederatedWafClient(override)
   if (!client)
     throw new HttpError(503, 'No zig-waf controller is configured, so a virtual patch cannot be rolled out or back.')
   return client
@@ -336,7 +336,7 @@ export async function approveVirtualPatch(
 
   // The site's policy carries every patch rolled out to it: publishing this one alone would
   // replace the others.
-  const client = requireController(override)
+  const client = await requireController(override)
   const policyVersion = String(await publishSiteBundle(client, patch.site, [...rolledOutOnSite(patch.site), patch], patch.hostId))
 
   const now = new Date().toISOString()
@@ -382,7 +382,7 @@ export async function rollbackVirtualPatch(
 
   // Rolling back one patch republishes the site's bundle without it, so the site's other
   // patches stay in force.
-  const client = requireController(override)
+  const client = await requireController(override)
   const remaining = rolledOutOnSite(patch.site).filter(p => p.id !== patch.id)
   const policyVersion = String(await publishSiteBundle(client, patch.site, remaining, patch.hostId))
 
