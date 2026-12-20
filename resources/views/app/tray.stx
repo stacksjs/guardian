@@ -46,16 +46,35 @@ const signatureAgeLabel = derived(() => {
   return `${Math.floor(mins / 60)}h ago`
 })
 
+// The status is read every five seconds while the popover shows, and not at all while it is
+// hidden. After a failed reading the next waits twice as long, up to a minute, so an agent that
+// has stopped is not asked every five seconds; opening the popover or Refresh reads it at once.
+const POLL_MS = 5000
+const MAX_BACKOFF_MS = 60_000
+const failedReadings = state(0)
+const nextReadingAt = state(0)
+const reading = state(false)
+
 async function refreshStatus(): Promise<void> {
+  if (reading()) return
+  reading.set(true)
   try {
     const res = await fetch('/api/desktop/status', { cache: 'no-store' })
     if (!res.ok) throw new Error('Agent unavailable')
     const data = await res.json() as DesktopStatus
     status.set(data)
     statusError.set('')
+    failedReadings.set(0)
+    nextReadingAt.set(0)
   }
   catch {
     statusError.set(status() ? 'Connection lost. Showing last reading.' : 'Guardian agent is unreachable.')
+    const failures = failedReadings() + 1
+    failedReadings.set(failures)
+    nextReadingAt.set(Date.now() + Math.min(MAX_BACKOFF_MS, POLL_MS * 2 ** failures))
+  }
+  finally {
+    reading.set(false)
   }
 }
 
@@ -80,12 +99,18 @@ async function runQuickScan(): Promise<void> {
   }
 }
 
-const pollTimer = useInterval(refreshStatus, 5000)
+useInterval(refreshStatus, POLL_MS, { whileVisible: true, enabled: () => Date.now() >= nextReadingAt() })
 
 onMount(() => {
   void refreshStatus()
 })
 
+// Shown again, or focused: read now rather than at the next tick or after a backoff.
+const visibility = useDocumentVisibility()
+useEventListener('visibilitychange', () => {
+  if (visibility() === 'visible')
+    void refreshStatus()
+})
 useEventListener('focus', () => {
   void refreshStatus()
 })
