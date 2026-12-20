@@ -248,7 +248,8 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
       expect(me.isViewer).toBe(true)
       expect(me.canMutate).toBe(false)
 
-      // ...and are refused (403) on enrolment token inventory and every mutation route.
+      // ...and are refused (403) on enrolment token inventory and on changes. route-authorization.test.ts
+      // checks every route that changes something; these are the ones the dashboard uses most.
       expect((await http.get('/api/operator/hosts/enrolment-tokens', { actingAs: roUser })).status).toBe(403)
       expect((await http.post('/api/operator/quarantine/restore', { actingAs: roUser, body: { ids: [1], confirmed: true, expectedCount: 1 } })).status).toBe(403)
       expect((await http.post('/api/operator/quarantine/delete', { actingAs: roUser, body: { ids: [1], confirmed: true, expectedCount: 1 } })).status).toBe(403)
