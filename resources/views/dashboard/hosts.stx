@@ -161,16 +161,12 @@ async function unsuppressFindingById(fid: number): Promise<void> {
 }
 </script>
 @if(!loadError)
-<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-  <div>
-    <h1 class="font-semibold text-2xl tracking-tight">Hosts and findings</h1>
-    <p class="mt-1 text-sm gd-muted">Enrolled servers and desktops, liveness state, categorized host findings, and explainable risk scores.</p>
-  </div>
+<PageHeader title="Hosts and findings" description="Enrolled servers and desktops, liveness state, categorized host findings, and explainable risk scores.">
   <form class="flex gap-2 items-center" @submit.prevent="mintToken()">
     <input type="text" maxlength="120" class="max-w-44 gd-input" placeholder="Token label" :value="tokenLabel()" @input="tokenLabel.set($event.target.value)" aria-label="Enrolment token label">
     <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Mint enrolment token</button>
   </form>
-</div>
+</PageHeader>
 
 <div role="status" :if="mintedToken()" class="mb-6 p-4 gd-panel">
   <div class="font-semibold text-xs">Single-use enrolment token (shown once)</div>

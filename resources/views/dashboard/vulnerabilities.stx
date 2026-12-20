@@ -111,11 +111,7 @@ async function rollbackPatch(id: number): Promise<void> {
 }
 </script>
 @if(cveData)
-<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-  <div>
-    <h1 class="font-semibold text-2xl tracking-tight">CVE exposure</h1>
-    <p class="mt-1 text-sm gd-muted">Ordered with CISA KEV vulnerabilities first, then by CVSS score. Virtual patches always start in detection mode and require operator approval.</p>
-  </div>
+<PageHeader title="CVE exposure" description="Ordered with CISA KEV vulnerabilities first, then by CVSS score. Virtual patches always start in detection mode and require operator approval.">
   <form class="flex flex-wrap gap-2 items-center" @submit.prevent="proposePatches()">
     <a href="/api/operator/cves?format=cyclonedx" class="gd-btn gd-btn-secondary">Export CycloneDX VEX</a>
     <select required class="max-w-48 gd-input" :value="selectedHostId()" @change="selectedHostId.set($event.target.value)" aria-label="Select host for virtual patch proposals">
@@ -126,7 +122,7 @@ async function rollbackPatch(id: number): Promise<void> {
     </select>
     <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate || busy() || !selectedHostId()">Propose virtual patches</button>
   </form>
-</div>
+</PageHeader>
 
 <div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>

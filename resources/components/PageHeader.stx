@@ -1,0 +1,14 @@
+{{-- The heading every dashboard page opens with: its title, one line on what the page is for, and
+  the page's own actions, passed as the slot, on the right. --}}
+<script server>
+export const title = String($props.title ?? '')
+export const description = String($props.description ?? '')
+</script>
+
+<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
+  <div>
+    <h1 class="font-semibold text-2xl tracking-tight">{{ title }}</h1>
+    <p class="mt-1 text-sm gd-muted">{{ description }}</p>
+  </div>
+  <slot />
+</div>

@@ -226,10 +226,7 @@ async function saveSettings(): Promise<void> {
 }
 </script>
 @if(settings && alertConfig)
-<div class="mb-6">
-  <h1 class="font-semibold text-2xl tracking-tight">Settings and audit log</h1>
-  <p class="mt-1 text-sm gd-muted">Configure stale host detection, correlation windows, and federated zig-waf controller credentials.</p>
-</div>
+<PageHeader title="Settings and audit log" description="Configure stale host detection, correlation windows, and federated zig-waf controller credentials." />
 
 <div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>

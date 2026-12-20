@@ -215,11 +215,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
 @if(page)
 <style>{!! page.sharedConsole.tokensCss !!}</style>
 
-<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-  <div>
-    <h1 class="font-semibold text-2xl tracking-tight">Web firewall (zig-waf)</h1>
-    <p class="mt-1 text-sm gd-muted">Take each site from detection to blocking: review what its rules caught, exclude false positives, and graduate it.</p>
-  </div>
+<PageHeader title="Web firewall (zig-waf)" description="Take each site from detection to blocking: review what its rules caught, exclude false positives, and graduate it.">
   <div class="flex flex-wrap gap-2" role="tablist" aria-label="WAF sections">
     <button type="button" role="tab" id="waf-tab-sites" data-tab="sites" aria-controls="waf-panel-sites" class="gd-btn" :class="activeTab() === 'sites' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'sites' ? 'true' : 'false'" :tabindex="activeTab() === 'sites' ? '0' : '-1'" @click="activeTab.set('sites')" @keydown="moveBetweenTabs($event)">Sites and graduation</button>
     <button type="button" role="tab" id="waf-tab-events" data-tab="events" aria-controls="waf-panel-events" class="gd-btn" :class="activeTab() === 'events' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-selected="activeTab() === 'events' ? 'true' : 'false'" :tabindex="activeTab() === 'events' ? '0' : '-1'" @click="activeTab.set('events')" @keydown="moveBetweenTabs($event)">Recent events</button>
@@ -231,7 +227,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
       <a href="{{ fleetHref }}" role="tab" id="waf-tab-fleet" aria-selected="false" tabindex="-1" class="gd-btn gd-btn-secondary" @keydown="moveBetweenTabs($event)">Federated fleet</a>
     @endif
   </div>
-</div>
+</PageHeader>
 
 <div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>

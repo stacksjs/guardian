@@ -51,11 +51,7 @@ async function refreshOverview(): Promise<void> {
 }
 </script>
 
-<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-  <div>
-    <h1 class="font-semibold text-2xl tracking-tight">Fleet overview</h1>
-    <p class="mt-1 text-sm gd-muted">Combined security posture across file scanning, host checks, CVE exposure, and web firewall.</p>
-  </div>
+<PageHeader title="Fleet overview" description="Combined security posture across file scanning, host checks, CVE exposure, and web firewall.">
   <div class="flex flex-wrap gap-2 items-center">
     <a href="/api/operator/health" class="gd-badge" :class="healthStatus() === 'ok' ? 'gd-badge-ok' : (healthStatus() === 'degraded' ? 'gd-badge-warn' : 'gd-badge-neutral')" x-text="'Health: ' + healthStatus()">Health: checking</a>
     <a href="/api/operator/reports/posture?format=markdown" class="gd-btn gd-btn-secondary">Posture report</a>
@@ -65,7 +61,7 @@ async function refreshOverview(): Promise<void> {
     </button>
     <a href="/dashboard/hosts" class="gd-btn gd-btn-primary">Enrol host</a>
   </div>
-</div>
+</PageHeader>
 
 <div role="alert" :if="clientError()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="clientError()"></div>
 

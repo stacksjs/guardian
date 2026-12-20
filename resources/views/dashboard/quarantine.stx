@@ -137,16 +137,12 @@ async function confirmQuarantineAction(): Promise<void> {
 }
 </script>
 @if(!loadError)
-<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-  <div>
-    <h1 class="font-semibold text-2xl tracking-tight">Quarantine</h1>
-    <p class="mt-1 text-sm gd-muted">Held files stay on each host. Restore and delete commands are sent to the host and confirmed on the next report.</p>
-  </div>
+<PageHeader title="Quarantine" description="Held files stay on each host. Restore and delete commands are sent to the host and confirmed on the next report.">
   <div class="flex gap-2 items-center">
     <button type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore', undefined, $event)" :disabled="!canMutate || selectedIds().length === 0">Restore selected</button>
     <button type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete', undefined, $event)" :disabled="!canMutate || selectedIds().length === 0">Delete selected permanently</button>
   </div>
-</div>
+</PageHeader>
 
 <div role="status" :if="feedback()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="feedback()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>

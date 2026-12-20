@@ -139,17 +139,13 @@ function closeDetail(): void {
 }
 </script>
 @if(initial)
-<div class="flex flex-wrap gap-4 items-center justify-between mb-6">
-  <div>
-    <h1 class="font-semibold text-2xl tracking-tight">Detections</h1>
-    <p class="mt-1 text-sm gd-muted">Malware detections reported across all enrolled hosts.</p>
-  </div>
+<PageHeader title="Detections" description="Malware detections reported across all enrolled hosts.">
   <div class="flex flex-wrap gap-2 items-center">
     <a href="/api/operator/detections?format=csv" class="gd-btn gd-btn-secondary">Export CSV</a>
     <a href="/api/operator/detections?format=sarif" class="gd-btn gd-btn-secondary">Export SARIF</a>
     <a href="/dashboard/quarantine" class="gd-btn gd-btn-primary">Open Quarantine</a>
   </div>
-</div>
+</PageHeader>
 
 <section class="mb-6 p-4 gd-panel">
   <form role="search" aria-label="Filter detections" class="grid gap-3 grid-cols-1 items-end sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="loadDetections()">
