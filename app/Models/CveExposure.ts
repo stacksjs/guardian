@@ -13,7 +13,8 @@ export default defineModel({
     useTimestamps: true,
     useSeeder: { count: 25 },
   },
-  indexes: [{ name: 'cve_exposures_host_cve_package', columns: ['host_id', 'cve_id', 'package'], unique: true }],
+  // The same package can be installed from two ecosystems, or in two versions, on one host.
+  indexes: [{ name: 'cve_exposures_host_cve_installed', columns: ['host_id', 'cve_id', 'ecosystem', 'package', 'installed_version'], unique: true }],
   attributes: {
     /** The inventory run that reported this exposure; each run replaces the host's whole set. */
     inventoryRun: { required: true, fillable: true, validation: { rule: schema.string().max(64) }, factory: faker => faker.string.uuid() },

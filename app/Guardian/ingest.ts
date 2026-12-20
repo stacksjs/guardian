@@ -589,8 +589,16 @@ export function ingestFindings(host: HostRow, findings: unknown): { created: num
   return { created, updated }
 }
 
-/** Replace the host's CVE exposure with this inventory run's set. */
-export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown, exposures?: unknown }): { stored: number } {
+/** The identity of one exposure: a CVE in one installed package version from one ecosystem. */
+function exposureKey(row: { cve_id: unknown, ecosystem: unknown, package: unknown, installed_version: unknown }): string {
+  return JSON.stringify([row.cve_id, row.ecosystem, row.package, row.installed_version])
+}
+
+/**
+ * Replace the host's CVE exposure with this inventory run's set. `stored` counts the exposures
+ * kept; `duplicates` the entries that repeated one already in the run.
+ */
+export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown, exposures?: unknown }): { stored: number, duplicates: number } {
   const run = text(body.inventoryRun, 'inventoryRun', 64)!
   const items = list(body.exposures, 'exposures') as Record<string, unknown>[]
   const rows = items.map(raw => ({
@@ -609,20 +617,32 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
     uuid: crypto.randomUUID(),
     created_at: now(),
   }))
+  let stored = 0
+  let known = new Set<string>()
   db.transaction(() => {
+    const previous = db.selectFrom('cve_exposures')
+      .select(['cve_id', 'ecosystem', 'package', 'installed_version'])
+      .where('host_id', '=', host.id)
+      .get() as Array<{ cve_id: unknown, ecosystem: unknown, package: unknown, installed_version: unknown }>
+    known = new Set(previous.map(exposureKey))
     db.deleteFrom('cve_exposures').where('host_id', '=', host.id).execute()
-    if (rows.length > 0)
-      db.insertOrIgnore('cve_exposures', rows)
+    for (let i = 0; i < rows.length; i += 500)
+      stored += db.insertOrIgnore('cve_exposures', rows.slice(i, i + 500))
   })
   host.update({ lastSeenAt: now() })
+  // A KEV exposure alerts when it first appears, not again on every inventory run that still
+  // finds it; one fixed and later reintroduced alerts again.
+  const alerted = new Set<string>()
   for (const row of rows) {
-    if (row.kev) {
+    const key = exposureKey(row)
+    if (row.kev && !known.has(key) && !alerted.has(key)) {
+      alerted.add(key)
       notifyAlertSafely({
         kind: 'kev_exposure',
         severity: 'critical',
         title: `CISA KEV ${row.cve_id} exposed on ${host.name}`,
         summary: `Known exploited vulnerability ${row.cve_id} affects ${row.package}@${row.installed_version} (${row.ecosystem}) on ${host.name}.`,
-        dedupKey: `kev:${host.id}:${row.cve_id}:${row.package}`,
+        dedupKey: `kev:${host.id}:${row.cve_id}:${row.ecosystem}:${row.package}:${row.installed_version}`,
         hostName: host.name,
         metadata: {
           cveId: row.cve_id,
@@ -634,7 +654,7 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
       })
     }
   }
-  return { stored: rows.length }
+  return { stored, duplicates: rows.length - stored }
 }
 
 export interface WafEventInput {

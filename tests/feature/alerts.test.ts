@@ -274,6 +274,21 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
       for (const r of received)
         expect(verifyAlertSignature('whsec_live_ingest', r.ts, r.body, r.sig)).toBe(true)
 
+      // The next inventory run still finds the same KEV: that is not a new alert, not even one
+      // the cooldown swallows. The same CVE in a second version of the package is.
+      const kevAttempts = () => (JSON.parse(String(db.selectFrom('guardian_settings').selectAll().where('key', '=', 'alert_deliveries').first()?.value ?? '[]')) as Array<{ eventKind: string }>)
+        .filter(d => d.eventKind === 'kev_exposure').length
+      const attemptsBefore = kevAttempts()
+      const sameKev = { cveId: 'CVE-2026-7777', ecosystem: 'dpkg', package: 'openssh-server', installedVersion: '8.9p1', fixedVersion: '9.8p1', severity: 'critical', cvss: 9.8, kev: true }
+      expect(ingestCveExposure(host, { inventoryRun: 'alert-cve-2', exposures: [sameKev, sameKev] })).toEqual({ stored: 1, duplicates: 1 })
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(kevAttempts()).toBe(attemptsBefore)
+      ingestCveExposure(host, { inventoryRun: 'alert-cve-3', exposures: [sameKev, { ...sameKev, installedVersion: '8.4p1' }] })
+      const newVersionDeadline = Date.now() + 2_000
+      while (kevAttempts() === attemptsBefore && Date.now() < newVersionDeadline)
+        await new Promise(resolve => setTimeout(resolve, 25))
+      expect(kevAttempts()).toBe(attemptsBefore + 1)
+
       // Disable and verify status via API.
       const patchRes = await http.patch(`/api/operator/alerts/channels/${created.channel.id}`, {
         actingAs: operator,

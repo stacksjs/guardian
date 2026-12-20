@@ -102,7 +102,7 @@ describe('ingest is idempotent', () => {
     const findings = FINDING_CATEGORIES.map(category => ({ findingKey: `t.${category}:x`, check: `t.${category}`, category, severity: 'low', title: `A ${category} finding` }))
     expect(ingestFindings(host, findings)).toEqual({ created: FINDING_CATEGORIES.length, updated: 0 })
     const exposures = PACKAGE_ECOSYSTEMS.map(ecosystem => ({ package: `p-${ecosystem}`, ecosystem, installedVersion: '1.0', cveId: 'CVE-2026-0100', severity: 'medium', kev: false }))
-    expect(ingestCveExposure(host, { inventoryRun: 'vocab', exposures })).toEqual({ stored: PACKAGE_ECOSYSTEMS.length })
+    expect(ingestCveExposure(host, { inventoryRun: 'vocab', exposures })).toEqual({ stored: PACKAGE_ECOSYSTEMS.length, duplicates: 0 })
   })
 
   it('replaces CVE exposure per inventory run', () => {
@@ -113,6 +113,19 @@ describe('ingest is idempotent', () => {
     expect(CveExposure.where('host_id', host.id).count()).toBe(2)
     ingestCveExposure(host, { inventoryRun: 'r2', exposures: [exposure] })
     expect(CveExposure.where('host_id', host.id).count()).toBe(1)
+  })
+
+  it('keeps one CVE in the same package from two ecosystems or in two versions, and counts what it kept', () => {
+    const host = authenticateHost(enrol('cve-twins-host').credential)!
+    const exposure = { package: 'lodash', ecosystem: 'npm', installedVersion: '4.17.20', cveId: 'CVE-2021-23337', severity: 'high', kev: false }
+    const result = ingestCveExposure(host, { inventoryRun: 'twins', exposures: [
+      exposure,
+      { ...exposure, installedVersion: '4.17.15' },
+      { ...exposure, ecosystem: 'other' },
+      exposure,
+    ] })
+    expect(result).toEqual({ stored: 3, duplicates: 1 })
+    expect(CveExposure.where('host_id', host.id).count()).toBe(3)
   })
 
   it('stores the KEV flag and a fractional CVSS score as sent', () => {
