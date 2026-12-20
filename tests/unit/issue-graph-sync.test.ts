@@ -10,7 +10,7 @@ afterEach(() => {
   for (const dir of fixtures.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function runSync(args: string[], fixture: { failRepo?: string, nullIssue?: string, available?: boolean, failEdit?: boolean } = {}) {
+function runSync(args: string[], fixture: { failRepo?: string, nullIssue?: string, available?: boolean, failEdit?: boolean | number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'guardian-issue-graph-'))
   fixtures.push(dir)
   for (const file of ['sync-ready.ts', 'lib.ts', 'outline.config.ts'])
@@ -33,7 +33,11 @@ P0.05 | zig-utils/zig-anti-virus | Remote ready | graph | infra | S | -
   writeFileSync(join(dir, 'gh'), `#!${process.execPath}
 const args = process.argv.slice(2)
 if (args[0] !== 'api') {
-  if (process.env.GRAPH_TEST_FAIL_EDIT === '1') process.exit(1)
+  const failEdit = process.env.GRAPH_TEST_FAIL_EDIT
+  if (failEdit === 'all' || (failEdit && args[2] === failEdit)) {
+    console.error('HTTP 404: Not Found')
+    process.exit(1)
+  }
   require('node:fs').appendFileSync(process.env.GH_CALLS, JSON.stringify(args) + '\\n')
   process.exit(0)
 }
@@ -62,7 +66,7 @@ console.log(JSON.stringify({ data: { repository } }))
       GRAPH_TEST_FAIL_REPO: fixture.failRepo ?? '',
       GRAPH_TEST_NULL_ISSUE: fixture.nullIssue ?? '',
       GRAPH_TEST_AVAILABLE: fixture.available ? '1' : '',
-      GRAPH_TEST_FAIL_EDIT: fixture.failEdit ? '1' : '',
+      GRAPH_TEST_FAIL_EDIT: fixture.failEdit === true ? 'all' : fixture.failEdit ? String(fixture.failEdit) : '',
     },
     timeout: 60_000,
     killSignal: 'SIGKILL',
@@ -130,6 +134,16 @@ describe('issue graph readiness CLI', () => {
   test('label write failures remain fatal during fallback', () => {
     const result = runSync(['--repo', 'stacksjs/guardian', '--allow-unavailable-blockers'], { failEdit: true })
     expect(result.exitCode).not.toBe(0)
+  })
+
+  test('a failed label write leaves the rest relabelled, names the issue, and fails the run', () => {
+    const result = runSync(['--repo', 'stacksjs/guardian', '--allow-unavailable-blockers'], { failEdit: 2 })
+    expect(result.exitCode).not.toBe(0)
+    expect(result.edits).toEqual([
+      ['issue', 'edit', '4', '-R', 'stacksjs/guardian', '--add-label', 'blocked', '--remove-label', 'ready'],
+    ])
+    expect(result.stderr).toContain('stacksjs/guardian#2 P0.02 could not be relabelled ready')
+    expect(result.stderr).toContain('1 issue(s) could not be relabelled: stacksjs/guardian#2')
   })
 
   test('unavailable blockers require an explicit write scope', () => {

@@ -66,7 +66,10 @@ for (const [repo, numbers] of wanted) {
   }
 }
 
+// One label edit that fails (a deleted issue, a transient error) leaves the rest of the graph
+// to be relabelled anyway; each failure is named, and the run still fails at the end.
 let changed = 0
+const failed: string[] = []
 for (const issue of issues) {
   const value = created[issue.key]
   if (typeof value !== 'string') continue
@@ -80,8 +83,21 @@ for (const issue of issues) {
   if (current.labels.includes(want) && !current.labels.includes(drop)) continue
   const edit = ['issue', 'edit', String(number), '-R', repo, '--add-label', want]
   if (current.labels.includes(drop)) edit.push('--remove-label', drop)
-  if (!dryRun) gh(edit)
+  if (!dryRun) {
+    try {
+      gh(edit)
+    }
+    catch (error) {
+      failed.push(value)
+      console.error(`${value} ${issue.key} could not be relabelled ${want}: ${(error as Error).message}`)
+      continue
+    }
+  }
   changed++
   console.log(`${value} ${issue.key} -> ${want}${dryRun ? ' (dry run)' : ''}`)
 }
 console.log(`${changed} issue(s) relabelled`)
+if (failed.length > 0) {
+  console.error(`${failed.length} issue(s) could not be relabelled: ${failed.join(', ')}`)
+  process.exit(1)
+}
