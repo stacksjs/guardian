@@ -6,7 +6,17 @@ import { getHostDetail, listHosts } from '../../../app/Guardian/operator-api'
 const pageTitle = 'Hosts'
 const navKey = 'hosts'
 const hosts = listHosts()
-const hostDetails = hosts.map(h => getHostDetail(h.id)).filter(Boolean)
+// On a page with a client script, stx renders a nested @foreach on the server only when its list
+// starts with a server variable or an enclosing loop variable; `detail?.x` or `Object.entries(...)`
+// is handed to the browser instead, where `detail` does not exist and the list comes out empty.
+// So each loop below walks a plain property of a panel built here.
+const hostPanels = hosts.map((h) => {
+  const detail = getHostDetail(h.id)
+  return {
+    ...detail,
+    categories: Object.entries(detail.findingsByCategory).map(([name, findings]) => ({ name, findings })),
+  }
+})
 const defaultHostId = (hosts.find(h => h.score < 100) ?? hosts[0])?.id ?? 0
 // Host names are chosen by the agent, so confirmations read them from the escaped payload.
 const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
@@ -244,28 +254,28 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   </div>
 </section>
 
-@foreach(hostDetails as detail)
-  <section :if="(selectedHostId() || {{ defaultHostId }}) === {{ detail?.host.id }}" class="p-5 gd-panel">
+@foreach(hostPanels as detail)
+  <section :if="(selectedHostId() || {{ defaultHostId }}) === {{ detail.host.id }}" class="p-5 gd-panel">
     <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
       <div>
-        <h2 class="font-semibold text-base">Host detail: {{ detail?.host.name }}</h2>
-        <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail?.risk.formula }}</p>
+        <h2 class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
+        <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail.risk.formula }}</p>
       </div>
       <div class="flex flex-wrap gap-2 items-center">
-        <span class="gd-badge {{ detail?.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail?.risk.score }}/100</span>
+        <span class="gd-badge {{ detail.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail.risk.score }}/100</span>
         <input type="text" class="max-w-36 gd-input" placeholder="/var/www" :value="scanTargetPath()" @input="scanTargetPath.set($event.target.value)" aria-label="Remote scan path">
-        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="queueHostAction({{ detail?.host.id }}, 'scan_now')">Scan now</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail?.host.id }}, 'feed_update')">Update feeds</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail?.host.id }}, 'policy_sync')">Sync policy</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail?.host.id }})">Rotate key</button>
+        <button type="button" class="text-xs gd-btn gd-btn-primary" @click="queueHostAction({{ detail.host.id }}, 'scan_now')">Scan now</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'feed_update')">Update feeds</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'policy_sync')">Sync policy</button>
+        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail.host.id }})">Rotate key</button>
       </div>
     </div>
 
-    @if((detail?.risk.penalties.length ?? 0) > 0)
+    @if(detail.risk.penalties.length > 0)
       <div class="mb-5">
         <h3 class="mb-2 font-semibold text-xs gd-muted">Score deductions</h3>
         <div class="space-y-1.5">
-          @foreach(detail?.risk.penalties ?? [] as pen)
+          @foreach(detail.risk.penalties as pen)
             <div class="flex items-center justify-between p-2 text-xs rounded gd-surface">
               <a href="{{ pen.href }}" class="gd-link">{{ pen.label }}</a>
               <span class="font-mono font-semibold">{{ pen.points }}</span>
@@ -275,21 +285,21 @@ async function unsuppressFindingById(fid: number): Promise<void> {
       </div>
     @endif
 
-    @if(Object.keys(detail?.findingsByCategory ?? {}).length === 0)
+    @if(detail.categories.length === 0)
       <p class="text-xs gd-muted">No host check findings.</p>
     @endif
     <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
-      @foreach(Object.entries(detail?.findingsByCategory ?? {}) as entry)
+      @foreach(detail.categories as category)
         <div class="p-3 border rounded-lg gd-border">
           <div class="flex items-center justify-between mb-2">
-            <h3 class="font-semibold text-xs uppercase">{{ entry[0] }}</h3>
-            <span class="text-xs gd-muted">{{ entry[1].length }}</span>
+            <h3 class="font-semibold text-xs uppercase">{{ category.name }}</h3>
+            <span class="text-xs gd-muted">{{ category.findings.length }}</span>
           </div>
-          @if(entry[1].length === 0)
+          @if(category.findings.length === 0)
             <p class="text-xs gd-muted">No findings in this category.</p>
           @else
             <div class="space-y-2">
-              @foreach(entry[1] as f)
+              @foreach(category.findings as f)
                 <div class="p-2 text-xs rounded gd-surface">
                   <div class="flex gap-2 items-center justify-between">
                     <span class="font-medium">{{ f.title }}</span>
@@ -313,7 +323,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
       @endforeach
     </div>
 
-    @if((detail?.recentCommands.length ?? 0) > 0)
+    @if(detail.recentCommands.length > 0)
       <div class="mt-5 pt-4 border-t gd-border">
         <h3 class="mb-2 font-semibold text-xs gd-muted">Recent remote commands</h3>
         <div class="overflow-x-auto">
@@ -327,7 +337,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
               </tr>
             </thead>
             <tbody>
-              @foreach(detail?.recentCommands ?? [] as cmd)
+              @foreach(detail.recentCommands as cmd)
                 <tr>
                   <td class="font-mono text-xs">{{ cmd.kind }}</td>
                   <td><span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' || cmd.status === 'expired' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span></td>
