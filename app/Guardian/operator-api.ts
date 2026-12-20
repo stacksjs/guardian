@@ -853,13 +853,12 @@ export function removeHost(hostId: number, actor: string, reason?: string) {
     throw new HttpError(404, 'Host not found')
 
   db.transaction(() => {
-    const scanIds = (db.selectFrom('scans').select(['id']).where('host_id', '=', hostId).get() as Array<{ id: number }>).map(s => Number(s.id))
-    if (scanIds.length > 0) {
-      const detIds = (db.selectFrom('detections').select(['id']).where('scan_id', 'in', scanIds).get() as Array<{ id: number }>).map(d => Number(d.id))
-      if (detIds.length > 0)
-        db.deleteFrom('quarantine_items').where('detection_id', 'in', detIds).execute()
-      db.deleteFrom('detections').where('scan_id', 'in', scanIds).execute()
-    }
+    // Subqueries rather than lists of ids: a busy host's scans and detections would pass the
+    // database's limit on bound variables.
+    db.deleteFrom('quarantine_items')
+      .where(db.raw('detection_id IN (SELECT detections.id FROM detections INNER JOIN scans ON scans.id = detections.scan_id WHERE scans.host_id = ?)', [hostId]))
+      .execute()
+    db.deleteFrom('detections').where(db.raw('scan_id IN (SELECT id FROM scans WHERE host_id = ?)', [hostId])).execute()
     db.deleteFrom('quarantine_items').where('host_id', '=', hostId).execute()
     db.deleteFrom('scans').where('host_id', '=', hostId).execute()
     db.deleteFrom('findings').where('host_id', '=', hostId).execute()
