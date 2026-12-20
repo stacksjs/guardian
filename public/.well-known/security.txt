@@ -1,0 +1,7 @@
+# Security contact for Guardian by Stacks.js, Inc. (RFC 9116).
+# Renew Expires before it passes: tests/unit/security-txt.test.ts fails within 30 days of it.
+Contact: mailto:hello@stacksjs.com
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: en
+Policy: https://guardian.stacksjs.com/privacy#security
+Canonical: https://guardian.stacksjs.com/.well-known/security.txt
