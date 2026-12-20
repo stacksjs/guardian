@@ -1,7 +1,7 @@
 export * from './api-client'
 export * from './engine'
 export * from './export'
-export { updateFeed } from './feeds/client'
+export { installedFeedVersion, updateFeed } from './feeds/client'
 export type { FeedUpdateOptions, FeedUpdateResult } from './feeds/client'
 export { FeedError } from './feeds/format'
 export type { FeedErrorCode, FeedKind } from './feeds/format'

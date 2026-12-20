@@ -114,6 +114,10 @@ describe.skipIf(onPostgres)('autonomous guardian daemon loop and offline report 
       expect(tick.commandsExecuted.length).toBe(2)
       expect(tick.commandsExecuted.every(c => c.status === 'completed')).toBe(true)
 
+      // The daemon scans on command and schedule only, and says so.
+      const hosts = await (await http.get('/api/operator/hosts', { actingAs: operator })).json() as { hosts: Array<{ name: string, protection: { realtime: boolean } }> }
+      expect(hosts.hosts.find(h => h.name === 'daemon-box-1')?.protection.realtime).toBe(false)
+
       // File A was restored intact to disk; File B remains gone
       expect(fs.existsSync(fileA)).toBe(true)
       expect(fs.readFileSync(fileA, 'utf8')).toBe(EICAR_TEST_STRING)
@@ -168,6 +172,77 @@ describe.skipIf(onPostgres)('autonomous guardian daemon loop and offline report 
       expect((fgRes.data as { stoppedGracefully?: boolean }).stoppedGracefully).toBe(true)
       expect(fs.existsSync(path.join(dataDir, 'daemon.pid'))).toBe(false)
 
+      await agent.stop()
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+  it('acknowledges a restore again after a lost ack instead of running it twice', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-daemon-ack-'))
+    const dataDir = path.join(tmpDir, 'data')
+    const workDir = path.join(tmpDir, 'work')
+    fs.mkdirSync(workDir, { recursive: true })
+    try {
+      const inProcess = createInProcessFetch(() => true)
+      let dropAcks = false
+      let acksSent = 0
+      const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input)
+        if (/\/api\/hosts\/commands\/\d+\/ack$/.test(url)) {
+          acksSent++
+          if (dropAcks)
+            throw new Error('connection reset while acknowledging')
+        }
+        return inProcess(input, init)
+      }) as unknown as typeof fetch
+
+      const enrolRes = await runEnrolCommand('http://guardian.local', createEnrolmentToken('daemon-ack-host', 2), { name: 'daemon-ack-box', role: 'server' }, { dataDir, fetchImpl })
+      expect(enrolRes.exitCode).toBe(0)
+      const file = path.join(workDir, 'restore-once.com')
+      fs.writeFileSync(file, EICAR_TEST_STRING)
+      expect((await runScanCommand([file], { quarantine: true, report: true }, { dataDir, fetchImpl })).exitCode).toBe(2)
+
+      const qList = await (await http.get('/api/operator/quarantine', { actingAs: operator })).json() as { items: Array<{ id: number, originalPath: string }> }
+      const item = qList.items.find(i => i.originalPath === file)!
+      expect((await http.post('/api/operator/quarantine/restore', {
+        actingAs: operator,
+        body: { ids: [item.id], confirmed: true, expectedCount: 1, overrideSignature: true, reason: 'Lost ack drill' },
+      })).status).toBe(200)
+
+      const agent = new GuardianDaemonAgent({ dataDir, fetchImpl, spoolBaseBackoffMs: 0 })
+      dropAcks = true
+      const first = await agent.runTick()
+      expect(first.commandsExecuted.map(c => c.status)).toEqual(['completed'])
+      expect(first.error).toContain('connection reset')
+      expect(fs.readFileSync(file, 'utf8')).toBe(EICAR_TEST_STRING)
+      expect(fs.existsSync(path.join(dataDir, 'pending-acks.json'))).toBe(true)
+
+      // The next tick sends the recorded outcome; the restore is not attempted again, which
+      // would now fail because the file is back in place.
+      dropAcks = false
+      const acksBefore = acksSent
+      const second = await agent.runTick()
+      expect(second.error).toBeUndefined()
+      expect(acksSent).toBe(acksBefore + 1)
+      const after = await (await http.get('/api/operator/quarantine', { actingAs: operator })).json() as { items: Array<{ id: number, state: string }> }
+      expect(after.items.find(i => i.id === item.id)?.state).toBe('restored')
+      expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'pending-acks.json'), 'utf8'))).toEqual({})
+      await agent.stop()
+    }
+    finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a tick that cannot even start instead of throwing', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-daemon-corrupt-'))
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'enrolment.json'), '{ not json')
+      const agent = new GuardianDaemonAgent({ dataDir: tmpDir })
+      const tick = await agent.runTick()
+      expect(tick.heartbeatOk).toBe(false)
+      expect(tick.error).toBeString()
       await agent.stop()
     }
     finally {

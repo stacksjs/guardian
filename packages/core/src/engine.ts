@@ -647,6 +647,11 @@ export class EngineClient {
     }
   }
 
+  /** The signature database file in use, by name, or null when none is configured. */
+  databaseLabel(): string | null {
+    return this.options.dbPath ? path.basename(this.options.dbPath) : null
+  }
+
   /** Whether an in-process native `@zig-utils/anti-virus` FFI engine handle is active. */
   hasNativeFfi(): boolean {
     return this.ffiEngine !== null

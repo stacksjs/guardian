@@ -88,6 +88,10 @@ function readState(path: string, kind: FeedKind): FeedState | null {
 }
 
 /** The version in the installed file's header, or 0 when there is no readable installed file. */
+export function installedFeedVersion(kind: FeedKind, path: string): number {
+  return installedHeaderVersion(kind, path)
+}
+
 function installedHeaderVersion(kind: FeedKind, path: string): number {
   if (!existsSync(path))
     return 0

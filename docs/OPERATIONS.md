@@ -61,6 +61,14 @@ guardian daemon start --once --json
 guardian doctor --json
 ```
 
+### The host daemon
+
+The daemon ticks every 30 seconds by default, give or take 10% so a fleet does not poll in step.
+A tick never stops the loop: a failure is logged in that tick's summary and the next one runs.
+Requests to the server time out after 30 seconds, and a feed update after five minutes. An
+operator command's outcome is kept in `pending-acks.json` until the server has it, so a lost
+acknowledgement is sent again instead of the command running twice.
+
 ### Scanning engine and fail-closed policy
 
 The CLI, the daemon and the desktop agent scan in process with the zav engine and a compiled
