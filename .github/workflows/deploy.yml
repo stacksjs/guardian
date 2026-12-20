@@ -21,6 +21,10 @@ on:
         options: [production, staging, development]
         default: production
 
+# Read-only token for every job. A deploy needs the commit, not write access to the repository.
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-${{ github.event.inputs.environment || 'production' }}
   # Never cancel a deploy in flight. Half of one is a release uploaded but not
@@ -66,11 +70,12 @@ jobs:
     # branch called `main` that passed CI would deploy the fork's commit with
     # the production secrets. Only a push to this repository ships.
     #
-    # `always()` because `current` is skipped for a manual dispatch, which
-    # ships whatever it was pointed at.
+    # `always()` because `current` is skipped for a manual dispatch. A manual
+    # dispatch ships only main: the branch picker would otherwise send any
+    # pushed branch, reviewed or not, to production with these secrets.
     if: >-
       always() && (
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -79,6 +84,10 @@ jobs:
     # Attach a GitHub Environment to get required reviewers and to scope these
     # secrets to it.
     environment: ${{ github.event.inputs.environment || 'production' }}
+    env:
+      # The commit this run ships. On workflow_run, GITHUB_SHA is main's tip when
+      # the run started, which need not be the commit CI approved.
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
     steps:
       # A fresh app has nowhere to deploy to, and a red X on day one is worse
@@ -106,7 +115,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # The exact commit CI approved, not whatever main points at now.
-          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+          ref: ${{ env.DEPLOY_SHA }}
 
       - name: Setup Bun
         if: steps.check.outputs.configured == 'true'
@@ -126,21 +135,13 @@ jobs:
         run: bun install --frozen-lockfile
 
       # The deploy talks to the server as root over SSH with BatchMode on, so
-      # the key has to be in an agent before it runs — there is no prompt to
-      # fall back to.
+      # the key has to be in an agent before it runs: there is no prompt to
+      # fall back to. ts-cloud also reads the PUBLIC key off disk to register
+      # it on the server, so the key is written out as well. The public half
+      # is derived from the private one rather than carried as a second
+      # secret, so the two can never disagree. This is done here rather than
+      # by a third-party action, which would be handed the root key.
       - name: Load the deploy key
-        if: steps.check.outputs.configured == 'true'
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
-
-      # An agent is not enough on its own. ts-cloud reads the PUBLIC key off
-      # disk to register it on the server, and an agent holds keys in memory
-      # and exposes no path, so the deploy died on "SSH public key not found
-      # at ~/.ssh/id_ed25519.pub" with the agent perfectly loaded. The public
-      # half is derived from the private one rather than carried as a second
-      # secret, so the two can never disagree.
-      - name: Write the deploy key to disk
         if: steps.check.outputs.configured == 'true'
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -151,6 +152,10 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub
           chmod 644 ~/.ssh/id_ed25519.pub
+          eval "$(ssh-agent -s)" >/dev/null
+          ssh-add ~/.ssh/id_ed25519
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
+          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
 
       - name: Deploy
         id: deploy
@@ -186,8 +191,8 @@ jobs:
       - name: Roll back what this deploy made live
         if: failure() && steps.deploy.outcome == 'failure'
         run: |
-          ./buddy deploy:rollback --env ${{ github.event.inputs.environment || 'production' }} --all --only-if-live "$GITHUB_SHA" || echo "::error::The rollback did not complete; check which release each site serves."
-          echo "::error::Deploy of ${GITHUB_SHA::7} failed; sites it had switched were rolled back."
+          ./buddy deploy:rollback --env ${{ github.event.inputs.environment || 'production' }} --all --only-if-live "$DEPLOY_SHA" || echo "::error::The rollback did not complete; check which release each site serves."
+          echo "::error::Deploy of ${DEPLOY_SHA::7} failed; sites it had switched were rolled back."
           exit 1
         env:
           DOTENV_PRIVATE_KEY_PRODUCTION: ${{ secrets.DOTENV_PRIVATE_KEY_PRODUCTION }}
