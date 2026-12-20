@@ -136,6 +136,11 @@ jobs:
       - name: Test Suite
         run: bun run test
 
+      # The engine and CLI packages carry their own suites, which the app's
+      # test root (tests/) never reaches.
+      - name: Package Tests
+        run: bun run test:packages
+
       # This upload is reached only after lint, types and the actual tests pass.
       - name: Retain Tested Library Candidate
         if: steps.library.outputs.prepared == 'true' && steps.library.outputs.source_eligible == 'true' && github.event_name != 'pull_request'
