@@ -1,6 +1,7 @@
 {
   "package": "@zig-utils/waf-console",
   "upstreamDir": "zig-utils/zig-waf/console",
+  "upstreamCommit": "f86ef24266fe0ca8dce1d3ac858fa1318870198c",
   "files": {
     "tokensCss": {
       "upstream": "src/styles/tokens.css",

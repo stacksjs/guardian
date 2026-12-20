@@ -6,20 +6,14 @@ import {
   renderWafConsoleComponent,
   renderWafConsoleSections,
 } from '../../app/Guardian/waf-console-adapter'
-import { resolveUpstreamWafConsoleDir, SHARED_WAF_CONSOLE_FILES } from '../../scripts/sync-waf-console'
+import { checkWafConsole, SHARED_WAF_CONSOLE_FILES } from '../../scripts/sync-waf-console'
 
 describe('zig-waf/console shared component adoption (stacksjs/guardian#52)', () => {
-  test('synced zig-waf/console components stay byte-for-byte identical with upstream when present', () => {
-    const upstream = resolveUpstreamWafConsoleDir()
+  test('synced zig-waf/console components match their digests, and zig-waf at the recorded commit when present', () => {
     const localDir = path.resolve(import.meta.dir, '..', '..', 'resources', 'components', 'waf-console')
-    for (const file of SHARED_WAF_CONSOLE_FILES) {
-      const localBytes = fs.readFileSync(path.join(localDir, file.local))
-      expect(localBytes.byteLength).toBeGreaterThan(0)
-      if (upstream) {
-        const upstreamBytes = fs.readFileSync(path.join(upstream, file.upstream))
-        expect(Buffer.compare(localBytes, upstreamBytes)).toBe(0)
-      }
-    }
+    for (const file of SHARED_WAF_CONSOLE_FILES)
+      expect(fs.readFileSync(path.join(localDir, file.local)).byteLength).toBeGreaterThan(0)
+    expect(checkWafConsole().problems).toEqual([])
   })
 
   test('renders the fleet through the shared FleetOverview, and only what Guardian knows', async () => {

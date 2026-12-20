@@ -5,12 +5,18 @@
  * Fails with a non-zero exit code if the OpenAPI document removes or breaks any endpoint or field
  * that Guardian relies on. Run with `--check` in CI to verify contract compatibility and freshness.
  *
+ * The spec is vendored at app/Guardian/waf-api-v1.json, and waf-api-v1.source.json records the
+ * zig-waf commit it was copied from. `--check` also verifies the copy against that commit when a
+ * zig-waf checkout is at hand (scripts/lib/zig-waf-upstream.ts).
+ *
  * Usage:
- *   bun scripts/generate-waf-client.ts [--spec path/to/api-v1.json] [--check]
+ *   bun scripts/generate-waf-client.ts [--sync] [--spec path/to/api-v1.json] [--check]
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
+import { cleanHeadCommit, resolveZigWafRepo, upstreamFileAt, ZIG_WAF_REPOSITORY } from './lib/zig-waf-upstream'
 
 export interface OpenApiSpec {
   info?: { title?: string, version?: string }
@@ -358,26 +364,75 @@ export class ZigWafFleetClient {
 `
 }
 
+/** Where app/Guardian/waf-api-v1.json came from: the zig-waf commit and file, and its digest. */
+export interface WafSpecSource {
+  repository: string
+  path: string
+  commit: string
+  sha256: string
+}
+
+const UPSTREAM_SPEC = 'src/api-v1.json'
+
+function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+/**
+ * What is wrong with the vendored spec: it must match its recorded digest and, when a zig-waf
+ * checkout is at hand, be byte for byte zig-waf's spec at the recorded commit.
+ */
+export function checkSpecSource(specBytes: Uint8Array, source: WafSpecSource): string[] {
+  const problems: string[] = []
+  if (sha256(specBytes) !== source.sha256)
+    problems.push('app/Guardian/waf-api-v1.json does not match the digest in waf-api-v1.source.json. Run `bun scripts/generate-waf-client.ts --sync`.')
+  const repo = resolveZigWafRepo()
+  if (repo && Buffer.compare(Buffer.from(specBytes), upstreamFileAt(repo, source.commit, source.path)) !== 0)
+    problems.push(`app/Guardian/waf-api-v1.json differs from ${source.path} at zig-waf ${source.commit.slice(0, 12)}. Run \`bun scripts/generate-waf-client.ts --sync\`.`)
+  return problems
+}
+
 if (import.meta.main) {
   const root = path.resolve(import.meta.dir, '..')
   const args = process.argv.slice(2)
   const checkOnly = args.includes('--check')
+  const sync = args.includes('--sync')
   const specIdx = args.indexOf('--spec')
+  const vendoredSpec = path.join(root, 'app', 'Guardian', 'waf-api-v1.json')
+  const sourcePath = path.join(root, 'app', 'Guardian', 'waf-api-v1.source.json')
   const specPath = specIdx >= 0 && args[specIdx + 1]
     ? path.resolve(args[specIdx + 1]!)
-    : path.join(root, 'app', 'Guardian', 'waf-api-v1.json')
+    : vendoredSpec
   const outPath = path.join(root, 'app', 'Guardian', 'waf-client.generated.ts')
 
-  const spec = JSON.parse(fs.readFileSync(specPath, 'utf8')) as OpenApiSpec
+  // --sync copies zig-waf's spec from a clean checkout and records the commit it came from.
+  if (sync) {
+    const repo = resolveZigWafRepo()
+    if (!repo)
+      throw new Error('Unable to locate a zig-waf checkout. Set GUARDIAN_ZIG_WAF=/path/to/zig-waf.')
+    const commit = cleanHeadCommit(repo, [UPSTREAM_SPEC])
+    const bytes = upstreamFileAt(repo, commit, UPSTREAM_SPEC)
+    fs.writeFileSync(vendoredSpec, bytes)
+    const source: WafSpecSource = { repository: ZIG_WAF_REPOSITORY, path: UPSTREAM_SPEC, commit, sha256: sha256(bytes) }
+    fs.writeFileSync(sourcePath, `${JSON.stringify(source, null, 2)}\n`, 'utf8')
+    console.log(`Copied ${UPSTREAM_SPEC} from zig-waf ${commit.slice(0, 12)}.`)
+  }
+
+  const specBytes = fs.readFileSync(specPath)
+  const spec = JSON.parse(specBytes.toString('utf8')) as OpenApiSpec
   const generated = generateClientSource(spec)
 
   if (checkOnly) {
+    const source = JSON.parse(fs.readFileSync(sourcePath, 'utf8')) as WafSpecSource
+    const problems = checkSpecSource(fs.readFileSync(vendoredSpec), source)
     const current = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : ''
-    if (current !== generated) {
-      console.error('app/Guardian/waf-client.generated.ts is out of date with app/Guardian/waf-api-v1.json. Run `bun scripts/generate-waf-client.ts`.')
+    if (current !== generated)
+      problems.push('app/Guardian/waf-client.generated.ts is out of date with app/Guardian/waf-api-v1.json. Run `bun scripts/generate-waf-client.ts`.')
+    if (problems.length > 0) {
+      console.error(problems.join('\n'))
       process.exit(1)
     }
-    console.log('zig-waf OpenAPI v1 contract and generated client are up to date.')
+    console.log(`zig-waf OpenAPI v1 contract and generated client are up to date (zig-waf ${source.commit.slice(0, 12)}, upstream=${resolveZigWafRepo() ? 'verified' : 'digest-only'}).`)
     process.exit(0)
   }
 

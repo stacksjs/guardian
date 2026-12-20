@@ -1,0 +1,6 @@
+{
+  "repository": "zig-utils/zig-waf",
+  "path": "src/api-v1.json",
+  "commit": "f86ef24266fe0ca8dce1d3ac858fa1318870198c",
+  "sha256": "127bc29885af3d25a1560242712860a0775113e66407732eeb273ac0d1d6fae4"
+}

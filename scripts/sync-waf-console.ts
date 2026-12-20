@@ -3,13 +3,15 @@
  * Sync and verify upstream zig-waf/console shared STX components and CSS tokens (stacksjs/guardian#52).
  *
  * Keeps Guardian's Web Firewall workspace backed by the exact same STX components and
- * design tokens embedded in zig-wafd. Run with `--check` in CI to verify integrity
- * against manifest.json (and byte-for-byte parity with upstream zig-waf/console when present).
+ * design tokens embedded in zig-wafd. A sync copies them from a clean zig-waf checkout and records
+ * its commit in manifest.json; `--check` verifies them against the recorded digests and, with a
+ * checkout at hand, against zig-waf at that commit (scripts/lib/zig-waf-upstream.ts).
  */
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
+import { cleanHeadCommit, resolveZigWafRepo, upstreamFileAt, ZIG_WAF_REPOSITORY } from './lib/zig-waf-upstream'
 
 const root = path.resolve(import.meta.dir, '..')
 const DEST_DIR = path.join(root, 'resources', 'components', 'waf-console')
@@ -31,6 +33,8 @@ export const SHARED_WAF_CONSOLE_FILES: ReadonlyArray<{ key: string, upstream: st
 export interface WafConsoleManifest {
   package: string
   upstreamDir: string
+  /** The zig-waf commit the files were copied from. */
+  upstreamCommit: string
   files: Record<string, { upstream: string, local: string, sha256: string }>
 }
 
@@ -38,61 +42,60 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-export function resolveUpstreamWafConsoleDir(): string | null {
-  const candidates = [
-    process.env.GUARDIAN_ZIG_WAF_CONSOLE,
-    path.resolve(root, '..', '..', 'Libraries', 'zig-waf', 'console'),
-    path.resolve(root, '..', 'zig-waf', 'console'),
-  ].filter((p): p is string => Boolean(p))
+/** A shared file's path in the zig-waf repository. */
+function repoPath(entry: { upstream: string }): string {
+  return `console/${entry.upstream}`
+}
 
-  for (const candidate of candidates) {
-    if (fs.existsSync(path.join(candidate, 'package.json')) && fs.existsSync(path.join(candidate, 'src', 'index.ts')))
-      return candidate
+export function readWafConsoleManifest(): WafConsoleManifest {
+  if (!fs.existsSync(MANIFEST_PATH))
+    throw new Error(`Missing ${MANIFEST_PATH}. Run 'bun scripts/sync-waf-console.ts'.`)
+  return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as WafConsoleManifest
+}
+
+/**
+ * What is wrong with the synced files: each must match its recorded digest and, when a zig-waf
+ * checkout is at hand, be byte for byte the upstream file at the recorded commit.
+ */
+export function checkWafConsole(): { problems: string[], upstream: 'verified' | 'manifest-only' } {
+  const manifest = readWafConsoleManifest()
+  const repo = resolveZigWafRepo()
+  const problems: string[] = []
+  for (const entry of SHARED_WAF_CONSOLE_FILES) {
+    const localPath = path.join(DEST_DIR, entry.local)
+    if (!fs.existsSync(localPath)) {
+      problems.push(`Missing synced zig-waf/console file: ${localPath}`)
+      continue
+    }
+    const localBytes = fs.readFileSync(localPath)
+    if (sha256(localBytes) !== manifest.files[entry.key]?.sha256)
+      problems.push(`Digest mismatch for ${entry.local}. Re-run 'bun scripts/sync-waf-console.ts'.`)
+    if (repo && Buffer.compare(localBytes, upstreamFileAt(repo, manifest.upstreamCommit, repoPath(entry))) !== 0)
+      problems.push(`${entry.local} differs from ${repoPath(entry)} at zig-waf ${manifest.upstreamCommit.slice(0, 12)}. Re-run 'bun scripts/sync-waf-console.ts'.`)
   }
-  return null
+  return { problems, upstream: repo ? 'verified' : 'manifest-only' }
 }
 
 function runSync(checkOnly: boolean): void {
-  const upstreamDir = resolveUpstreamWafConsoleDir()
-
   if (checkOnly) {
-    if (!fs.existsSync(MANIFEST_PATH))
-      throw new Error(`Missing ${MANIFEST_PATH}. Run 'bun scripts/sync-waf-console.ts'.`)
-    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8')) as WafConsoleManifest
-    for (const entry of SHARED_WAF_CONSOLE_FILES) {
-      const localPath = path.join(DEST_DIR, entry.local)
-      if (!fs.existsSync(localPath))
-        throw new Error(`Missing synced zig-waf/console file: ${localPath}`)
-      const localBytes = fs.readFileSync(localPath)
-      const recorded = manifest.files[entry.key]?.sha256
-      if (sha256(localBytes) !== recorded)
-        throw new Error(`Digest mismatch for ${entry.local}. Re-run 'bun scripts/sync-waf-console.ts'.`)
-      if (upstreamDir) {
-        const upPath = path.join(upstreamDir, entry.upstream)
-        const upBytes = fs.readFileSync(upPath)
-        if (Buffer.compare(localBytes, upBytes) !== 0)
-          throw new Error(`Synced ${entry.local} drifted from upstream ${upPath}. Re-run 'bun scripts/sync-waf-console.ts'.`)
-      }
-    }
-    console.log(
-      `zig-waf/console sync check passed (${SHARED_WAF_CONSOLE_FILES.length} files, upstream=${upstreamDir ? 'verified' : 'manifest-only'}).`,
-    )
+    const { problems, upstream } = checkWafConsole()
+    if (problems.length > 0)
+      throw new Error(problems.join('\n'))
+    const { upstreamCommit } = readWafConsoleManifest()
+    console.log(`zig-waf/console sync check passed (${SHARED_WAF_CONSOLE_FILES.length} files, zig-waf ${upstreamCommit.slice(0, 12)}, upstream=${upstream}).`)
     return
   }
 
-  if (!upstreamDir) {
-    throw new Error(
-      'Unable to locate upstream zig-waf/console checkout. Set GUARDIAN_ZIG_WAF_CONSOLE=/path/to/zig-waf/console.',
-    )
-  }
+  const repo = resolveZigWafRepo()
+  if (!repo)
+    throw new Error('Unable to locate a zig-waf checkout. Set GUARDIAN_ZIG_WAF=/path/to/zig-waf.')
+  const commit = cleanHeadCommit(repo, SHARED_WAF_CONSOLE_FILES.map(repoPath))
 
   fs.mkdirSync(DEST_DIR, { recursive: true })
   const files: WafConsoleManifest['files'] = {}
   for (const entry of SHARED_WAF_CONSOLE_FILES) {
-    const srcPath = path.join(upstreamDir, entry.upstream)
-    const dstPath = path.join(DEST_DIR, entry.local)
-    const bytes = fs.readFileSync(srcPath)
-    fs.writeFileSync(dstPath, bytes)
+    const bytes = upstreamFileAt(repo, commit, repoPath(entry))
+    fs.writeFileSync(path.join(DEST_DIR, entry.local), bytes)
     files[entry.key] = {
       upstream: entry.upstream,
       local: entry.local,
@@ -102,11 +105,12 @@ function runSync(checkOnly: boolean): void {
 
   const manifest: WafConsoleManifest = {
     package: '@zig-utils/waf-console',
-    upstreamDir: 'zig-utils/zig-waf/console',
+    upstreamDir: `${ZIG_WAF_REPOSITORY}/console`,
+    upstreamCommit: commit,
     files,
   }
   fs.writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
-  console.log(`Synced ${SHARED_WAF_CONSOLE_FILES.length} files from ${upstreamDir} to ${DEST_DIR}.`)
+  console.log(`Synced ${SHARED_WAF_CONSOLE_FILES.length} files from zig-waf ${commit.slice(0, 12)} to ${DEST_DIR}.`)
 }
 
 if (import.meta.main) {
