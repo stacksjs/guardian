@@ -206,7 +206,7 @@ async function createIssue(key: string, repo: string, title: string, body: strin
   if (created[key]) return
   const cmd = ['issue', 'create', '-R', repo, '--title', title, '--body-file', '-', '--label', issueLabels.join(',')]
   if (milestone) cmd.push('--milestone', milestone)
-  const url = await withRetry(key, () => gh(cmd, body))
+  const url = await withRetry(key, () => gh(cmd, body), { idempotent: false })
   const number = Number(url.trim().split('/').pop())
   if (!Number.isInteger(number)) throw new Error(`Could not read the issue number for ${key} from: ${url}`)
   created[key] = ref(repo, number)
@@ -223,7 +223,7 @@ async function linkExisting(issue: Issue): Promise<void> {
   if (created[`__linked:${issue.key}`]) return
   const number = String(issue.existing)
   await withRetry(`label ${issue.key}`, () => gh(['issue', 'edit', number, '-R', issue.repo, '--add-label', leafLabels(issue).join(',')]))
-  await withRetry(`comment ${issue.key}`, () => gh(['issue', 'comment', number, '-R', issue.repo, '--body-file', '-'], existingComment(issue)))
+  await withRetry(`comment ${issue.key}`, () => gh(['issue', 'comment', number, '-R', issue.repo, '--body-file', '-'], existingComment(issue)), { idempotent: false })
   created[`__linked:${issue.key}`] = 1
   save()
   console.log(`${created[issue.key]} ${issue.key} linked`)

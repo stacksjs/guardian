@@ -95,22 +95,61 @@ export function splitRef(value: Ref): { repo: string, number: number } {
   return { repo: value.slice(0, at), number: Number(value.slice(at + 1)) }
 }
 
-export function gh(args: string[], input?: string): string {
-  const result = Bun.spawnSync(['gh', ...args], { stdin: input === undefined ? undefined : new TextEncoder().encode(input) })
-  const out = result.stdout.toString()
-  if (result.exitCode !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${result.stderr.toString().trim()}`)
-  return out
+/** How long one gh call may take before it is killed: a hung call fails instead of stalling the run. */
+export const GH_TIMEOUT_MS = 120_000
+
+/** A failed gh call: its HTTP status when gh printed one, and whether it was killed for taking too long. */
+export class GhError extends Error {
+  constructor(message: string, readonly status: number | null, readonly timedOut: boolean) {
+    super(message)
+  }
+}
+
+export function gh(args: string[], input?: string, timeoutMs = GH_TIMEOUT_MS): string {
+  const result = Bun.spawnSync(['gh', ...args], {
+    stdin: input === undefined ? undefined : new TextEncoder().encode(input),
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+  })
+  if (result.success)
+    return result.stdout.toString()
+  const command = `gh ${args.slice(0, 3).join(' ')}`
+  if (result.exitedDueToTimeout)
+    throw new GhError(`${command} timed out after ${timeoutMs / 1000}s`, null, true)
+  const stderr = result.stderr.toString().trim()
+  const status = Number(stderr.match(/\bHTTP (\d{3})\b/)?.[1]) || null
+  throw new GhError(`${command} failed: ${stderr}`, status, false)
+}
+
+/**
+ * Whether a failed call can succeed if it is made again later. A rate limit refused the call
+ * before doing anything, so it always can. Any other client error (a 422 for a name already
+ * taken, a 404) will fail the same way every time. A server error, a timeout or a lost
+ * connection may still have done the work, so only a call that is safe to repeat is retried.
+ */
+export function retryable(error: unknown, idempotent: boolean): boolean {
+  if (!(error instanceof GhError))
+    return false
+  if (error.status === 429 || (error.status === 403 && /rate limit/i.test(error.message)))
+    return true
+  if (error.status !== null && error.status < 500)
+    return false
+  return idempotent
 }
 
 export const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-export async function withRetry<T>(what: string, run: () => T): Promise<T> {
+/**
+ * Run a gh call, waiting and trying again while its failure is one that can pass. Pass
+ * `idempotent: false` for a call that must not happen twice (creating an issue or a comment).
+ */
+export async function withRetry<T>(what: string, run: () => T, { idempotent = true }: { idempotent?: boolean } = {}): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return run()
     }
     catch (error) {
-      if (attempt >= 6) throw error
+      if (attempt >= 6 || !retryable(error, idempotent)) throw error
       const wait = 60_000 * attempt
       console.error(`${what}: ${(error as Error).message}. Waiting ${wait / 1000}s (attempt ${attempt}).`)
       await sleep(wait)
