@@ -17,6 +17,9 @@ declare global {
   const isDark: typeof autoImports.isDark
   const preferredDark: typeof autoImports.preferredDark
   const toggleDark: typeof autoImports.toggleDark
+  const operatorApi: typeof autoImports.operatorApi
+  const errorText: typeof autoImports.errorText
+  const OperatorApiError: typeof autoImports.OperatorApiError
 }
 
 export {}
