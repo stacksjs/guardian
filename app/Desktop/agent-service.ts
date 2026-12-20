@@ -316,6 +316,7 @@ export class DesktopAgentService {
   getEndpointSecurity(): EndpointSecurityView & {
     blocked: number
     deadlineMisses: { total: number, recent: HelperEvent[] }
+    closeScansDropped: number
   } {
     const helper = readHelperStatus(this.esOptions.statusFile ?? ES_STATUS_FILE)
     const view = describeEndpointSecurity({
@@ -331,6 +332,8 @@ export class DesktopAgentService {
         total: Math.max(this.esDeadlineMissCount, helper?.deadline_fallbacks ?? 0),
         recent: this.esDeadlineMisses.slice(0, 10),
       },
+      // Written files the helper could not scan at close; each is still checked at its next open.
+      closeScansDropped: helper?.notify_dropped ?? 0,
     }
   }
 
@@ -634,6 +637,7 @@ export class DesktopAgentService {
           needsApproval: es.needsApproval,
           blocked: es.blocked,
           deadlineMisses: es.deadlineMisses.total,
+          closeScansDropped: es.closeScansDropped,
         },
       },
       signatures: {

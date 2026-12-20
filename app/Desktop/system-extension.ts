@@ -111,6 +111,12 @@ export interface HelperStatus {
   muted: number
   notify_events: number
   notify_infected: number
+  /** Modified-file closes not scanned because the close queue was full (older helpers omit it). */
+  notify_dropped?: number
+  /** Closes merged into a queued close of the same path. */
+  notify_coalesced?: number
+  /** AUTH events answered from the helper's own verdict cache. */
+  verdict_cache_hits?: number
 }
 
 export function readHelperStatus(file: string = ES_STATUS_FILE): HelperStatus | null {

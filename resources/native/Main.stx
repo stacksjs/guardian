@@ -245,6 +245,7 @@ onMount(() => {
       <Button :if="esInfo().needsApproval" :title="'Open Login Items & Extensions'" @click="openSettings('endpoint-security')" testID="es-open-settings" />
       <Text :if="(esInfo().blocked || 0) > 0" class="text-[13px]" :text="`${esInfo().blocked} file(s) blocked before they could run or open.`" testID="es-blocked" />
       <Text :if="(esInfo().deadlineMisses || 0) > 0" class="text-[13px]" :text="`${esInfo().deadlineMisses} scan(s) could not finish before the Endpoint Security deadline and were allowed, so the Mac never stalls.`" testID="es-deadline-misses" />
+      <Text :if="(esInfo().closeScansDropped || 0) > 0" class="text-[13px]" :text="`${esInfo().closeScansDropped} written file(s) were not scanned when closed because the scan queue was full. Each is still checked the next time it opens or runs.`" testID="es-close-scans-dropped" />
     </View>
   </View>
 </View>

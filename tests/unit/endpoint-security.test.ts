@@ -137,7 +137,7 @@ describe('helper status and event log (P11.09)', () => {
     const log = path.join(dir, 'es.jsonl')
     const statusFile = path.join(dir, 'status.json')
     fs.writeFileSync(log, '')
-    fs.writeFileSync(statusFile, `${JSON.stringify(helper({ updated_at: Date.now(), denied: 0, deadline_fallbacks: 0 }))}\n`)
+    fs.writeFileSync(statusFile, `${JSON.stringify(helper({ updated_at: Date.now(), denied: 0, deadline_fallbacks: 0, notify_dropped: 3 }))}\n`)
     const notifications: string[] = []
     const agent = new DesktopAgentService({
       dataDir: path.join(dir, 'data'),
@@ -170,10 +170,11 @@ describe('helper status and event log (P11.09)', () => {
       expect(es.blocked).toBe(1)
       expect(es.deadlineMisses.total).toBe(1)
       expect(es.deadlineMisses.recent[0]!.path).toBe('/Users/x/huge.iso')
+      expect(es.closeScansDropped).toBe(3)
 
       const status = await agent.getStatus()
       expect(status.protection.blockingMode).toBe('endpoint-security')
-      expect(status.protection.endpointSecurity).toMatchObject({ extensionState: 'enabled', helperState: 'running', deadlineMisses: 1 })
+      expect(status.protection.endpointSecurity).toMatchObject({ extensionState: 'enabled', helperState: 'running', deadlineMisses: 1, closeScansDropped: 3 })
       expect(agent.getSettings().settings.endpointSecurityApproved).toBe(true)
     }
     finally {
