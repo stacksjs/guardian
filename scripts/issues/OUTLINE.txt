@@ -179,7 +179,8 @@ P7.13 | zav | Inventory collectors: dpkg, rpm, apk, Homebrew, pantry, lockfiles,
 P7.14 | zav | zav audit and zav host commands with JSON output and severity exit codes | cli | new | S | P7.02 P7.13
 P7.15 | zav | fanotify real-time protection with ignore marks and a deadline policy | watch | new | M | P6.03
 P7.16 | zav | FSEvents watcher for macOS | watch | new | S | P6.03
-P7.17 | zav | Endpoint Security helper for blocking protection on macOS | watch | new | M | P7.16 | needs-human
+P7.20 | guardian | Apple entitlements and Developer ID profiles for Endpoint Security blocking | build | infra | S | - | needs-human
+P7.17 | zav | Endpoint Security helper for blocking protection on macOS | watch | new | M | P7.16 P7.20 | needs-human
 P7.18 | zav | E11: fanotify permission-event latency | watch | experiment | S | P7.15
 P7.19 | zav | Phase gate: host, CVE and watch layers verified on Linux and macOS | host | gate | S | P7.03 P7.04 P7.05 P7.06 P7.07 P7.08 P7.09 P7.10 P7.14 P7.18
 

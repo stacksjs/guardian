@@ -715,5 +715,30 @@
    "A digest mismatch is never recorded as integrity ok, and a delta that would disagree with a full scan is not built",
    "P6.05 delta parity, host and malware flag isolation, and `scanFile`'s results without a cache all still pass"
   ]
+ },
+ {
+  "key": "P7.20",
+  "goal": "Get the restricted entitlements and provisioning profiles that macOS requires before Guardian's Endpoint Security extension can load, so blocking mode can be verified live.",
+  "refs": [
+   "https://developer.apple.com/documentation/endpointsecurity",
+   "https://developer.apple.com/documentation/systemextensions/installing-system-extensions-and-drivers"
+  ],
+  "scope": [
+   "Request com.apple.developer.endpoint-security.client from Apple for the extension, com.stacksjs.guardian.endpoint-security",
+   "Enable com.apple.developer.system-extension.install for the app, com.stacksjs.guardian",
+   "Create Developer ID provisioning profiles for both identifiers and store them where the release build can read them, never in a repository",
+   "Record the build inputs: GUARDIAN_TEAM_ID, GUARDIAN_ES_PROFILE, GUARDIAN_APP_PROFILE, GUARDIAN_SIGNING_IDENTITY (scripts/build-desktop-app.ts)"
+  ],
+  "out_of_scope": [
+   "The extension, activation tool and signing order, which are implemented (zig-utils/zig-anti-virus#98, stacksjs/guardian#43)"
+  ],
+  "notes": [
+   "Only the maintainer can apply; Apple reviews the Endpoint Security request by hand",
+   "Without these, the build still embeds the extension but macOS refuses it, and the app reports FSEvents detection"
+  ],
+  "accept": [
+   "Apple has granted both entitlements for the team",
+   "A signed build made with both profiles shows the extension as awaiting approval after Turn on blocking mode"
+  ]
  }
 ]
