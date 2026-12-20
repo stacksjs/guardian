@@ -133,7 +133,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       targetType: String(a.target_type),
       targetId: String(a.target_id),
       createdAt: String(a.created_at ?? ''),
-      href: '/dashboard/settings',
+      href: '/dashboard/settings#audit-log',
     }))
 
   const totalHits = hosts.length + detections.length + cves.length + findings.length + wafEvents.length + auditLogs.length

@@ -20,6 +20,7 @@ declare global {
   const operatorApi: typeof autoImports.operatorApi
   const errorText: typeof autoImports.errorText
   const OperatorApiError: typeof autoImports.OperatorApiError
+  const quickSearchHits: typeof autoImports.quickSearchHits
   const severityBadgeClass: typeof autoImports.severityBadgeClass
 }
 

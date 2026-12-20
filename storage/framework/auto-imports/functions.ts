@@ -4,6 +4,8 @@ export { increment, decrement, reset, count } from '../../../resources/functions
 export { isDark, preferredDark, toggleDark } from '../../../resources/functions/dark'
 export { operatorApi, errorText, OperatorApiError } from '../../../resources/functions/operator-api'
 export type { OperatorRequest } from '../../../resources/functions/operator-api'
+export { quickSearchHits } from '../../../resources/functions/quick-search'
+export type { QuickSearchHit } from '../../../resources/functions/quick-search'
 export { severityBadgeClass } from '../../../resources/functions/severity'
 export { fetchWebAnalytics, fetchSalesAnalytics, fetchCampaignAnalytics, fetchEventAnalytics, recordAnalyticsEvent, useAnalytics } from '@stacksjs/defaults/functions/analytics.ts'
 export type { AnalyticsOverview, TrafficDataPoint, AnalyticsMetricPoint, PageData, ReferrerData, DeviceData, BrowserData, CountryData, AnalyticsRange, AnalyticsScope, WebAnalyticsResponse, SalesAnalyticsResponse, CampaignAnalyticsResponse, EventAnalyticsResponse, RecordAnalyticsEventInput } from '@stacksjs/defaults/functions/analytics.ts'

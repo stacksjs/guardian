@@ -28,26 +28,32 @@ const navItems = [
 ]
 </script>
 <script client>
-import { operatorApi } from '../../functions/operator-api'
+import { errorText, operatorApi } from '../../functions/operator-api'
+import { quickSearchHits } from '../../functions/quick-search'
 
 const mobileNavOpen = state(false)
 const colorMode = useColorMode()
 const quickQuery = state('')
 const quickResults = state<Record<string, any> | null>(null)
+const quickHits = derived(() => quickSearchHits(quickResults()))
+const quickError = state('')
 const quickSearching = state(false)
 
 async function runQuickSearch(): Promise<void> {
   const q = quickQuery().trim()
+  quickError.set('')
   if (q.length < 2) {
     quickResults.set(null)
+    quickError.set('Type at least 2 characters to search.')
     return
   }
   quickSearching.set(true)
   try {
     quickResults.set(await operatorApi<Record<string, any>>(`/api/operator/search?q=${encodeURIComponent(q)}&limit=5`))
   }
-  catch {
+  catch (err) {
     quickResults.set(null)
+    quickError.set(errorText(err, 'The search could not be run.'))
   }
   finally {
     quickSearching.set(false)
@@ -100,27 +106,18 @@ function toggleTheme(): void {
             <input type="search" class="text-xs gd-input" placeholder="Search IP, CVE, hash..." :value="quickQuery()" @input="quickQuery.set($event.target.value)" @keydown.enter="runQuickSearch()" aria-label="Search fleet telemetry">
             <button type="button" class="px-2.5 text-xs gd-btn gd-btn-secondary" @click="runQuickSearch()" :disabled="quickSearching()">Go</button>
           </div>
+          <p :if="quickError()" role="alert" class="mt-2 text-xs gd-danger" x-text="quickError()"></p>
           <div :if="quickResults()" class="mt-2 p-2.5 space-y-1.5 text-xs border rounded-lg gd-border gd-panel">
             <div class="flex items-center justify-between">
-              <span class="font-semibold" x-text="(quickResults()?.totalHits || 0) + ' hit(s)'"></span>
+              <span role="status" class="font-semibold" x-text="quickHits().length === 0 ? 'No matches' : (quickHits().length + (quickHits().length === 1 ? ' match' : ' matches'))"></span>
               <button type="button" class="gd-link" @click="quickResults.set(null)">Close</button>
             </div>
-            <div :if="(quickResults()?.hosts || []).length > 0">
-              <span class="gd-muted">Hosts:</span>
-              <span class="ml-1" x-text="(quickResults()?.hosts || []).map((h: any) => h.name).join(', ')"></span>
-            </div>
-            <div :if="(quickResults()?.detections || []).length > 0">
-              <span class="gd-muted">Detections:</span>
-              <span class="ml-1" x-text="(quickResults()?.detections || []).map((d: any) => d.signature).join(', ')"></span>
-            </div>
-            <div :if="(quickResults()?.cves || []).length > 0">
-              <span class="gd-muted">CVEs:</span>
-              <span class="ml-1 font-mono" x-text="(quickResults()?.cves || []).map((c: any) => c.cveId).join(', ')"></span>
-            </div>
-            <div :if="(quickResults()?.wafEvents || []).length > 0">
-              <span class="gd-muted">WAF:</span>
-              <span class="ml-1" x-text="(quickResults()?.wafEvents || []).length + ' event(s)'"></span>
-            </div>
+            <ul class="space-y-1">
+              <li x-for="hit in quickHits()" class="min-w-0">
+                <span class="gd-muted" x-text="hit.kind"></span>
+                <a class="ml-1 break-all gd-link" :href="hit.href" x-text="hit.text"></a>
+              </li>
+            </ul>
           </div>
         </div>
         <nav aria-label="Guardian navigation" class="flex-1 p-3 space-y-1">
@@ -140,7 +137,7 @@ function toggleTheme(): void {
       <main id="dashboard-main" tabindex="-1" class="flex-1 min-w-0">
         <div class="mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 max-w-7xl">
           @if(readOnly)
-            <div class="flex items-center justify-between gap-3 mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
+            <div class="flex gap-3 items-center justify-between mb-4 px-4 py-2.5 text-xs rounded-lg gd-panel">
               <span>Signed in with read-only access. Controls that change something are turned off; only a Guardian operator can use them.</span>
               <span class="gd-badge gd-badge-neutral">Read-only</span>
             </div>
@@ -219,6 +216,7 @@ function toggleTheme(): void {
   .gd-panel { background: var(--surface-raised); border: 1px solid var(--border); border-radius: 10px; }
   .gd-border { border-color: var(--border); }
   .gd-muted { color: var(--muted); }
+  .gd-danger { color: var(--danger); }
   .gd-brand-mark { background: var(--accent-soft); color: var(--accent); }
   .gd-nav-item { color: var(--muted); transition: background 140ms ease, color 140ms ease; }
   .gd-nav-item:hover { background: var(--accent-soft); color: var(--text); }

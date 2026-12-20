@@ -372,7 +372,7 @@ async function saveSettings(): Promise<void> {
   </div>
 </section>
 
-<section class="overflow-hidden gd-panel">
+<section id="audit-log" class="overflow-hidden gd-panel">
   <div class="flex flex-wrap gap-2 items-center justify-between p-5 border-b gd-border">
     <h2 class="font-semibold text-base">Operator audit log</h2>
     <div class="flex gap-2 items-center">
