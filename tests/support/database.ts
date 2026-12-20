@@ -1,6 +1,8 @@
 import { flushRbacCache } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
 import { db, migrateAuthTables, runDatabaseMigration } from '@stacksjs/database'
+import { resetThrottle } from '@stacksjs/defaults/app/Middleware/Throttle'
+import { resetRateLimiters } from '@stacksjs/router'
 import { refreshDatabase } from '@stacksjs/testing/database'
 
 const state = globalThis as typeof globalThis & { __guardianSchemaReady?: Promise<void> }
@@ -40,6 +42,10 @@ export async function freshDatabase(): Promise<void> {
   // The rows behind the process-local role cache are gone, and ids restart, so a cached
   // answer for user 1 would describe the previous file's user 1.
   flushRbacCache()
+  // So would the rate limiters' counts: a budget is keyed by user or host id, and the
+  // previous file's user 1 may have spent this file's user 1's.
+  resetRateLimiters()
+  resetThrottle()
 }
 
 async function sqliteTables(): Promise<Set<string>> {

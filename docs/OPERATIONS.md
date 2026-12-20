@@ -22,6 +22,10 @@ Guardian separates operator mutations from read-only analyst and auditor visibil
 | `auditor` | `web` | Read-only access to all `GET /api/operator/*` views, compliance posture reports, audit log archive, integrity verification, and Prometheus metrics; refused (`403`) on all mutations and enrolment token inventory |
 | `viewer` | `web` | Same read-only visibility as `auditor`; mutating UI controls are automatically disabled |
 
+Each host credential has its own request budget on every host route (heartbeat, command poll,
+policy, ingest and feeds), so a fleet behind one address is never limited as a whole; a coarse
+per-address flood guard sits in front of them.
+
 Provision an operator or read-only analyst using the CLI:
 
 ```bash
