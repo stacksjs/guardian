@@ -76,6 +76,24 @@ describe('host enrolment', () => {
     expect(() => enrolHost({ token: createEnrolmentToken(), name: 'box-reborn', platform: 'linux' })).toThrow('already enrolled')
   })
 
+  it('gives a host enrolled before node ids existed a node id of its own when it enrols again', () => {
+    const legacy = ['box-legacy-1', 'box-legacy-2'].map((name) => {
+      const { hostId } = enrol(name)
+      revokeHost(hostId)
+      // As a host enrolled before the node_id column was added has it.
+      db.updateTable('hosts').set({ node_id: null }).where('id', '=', hostId).execute()
+      return hostId
+    })
+    const nodeIds = legacy.map((hostId) => {
+      const again = enrolHost({ token: createEnrolmentToken(), name: String(Host.find(hostId)!.name), platform: 'linux' })
+      expect(again.hostId).toBe(hostId)
+      return again.nodeId
+    })
+    // Not the text "null", which the second host would then be refused as already taken.
+    expect(nodeIds.every(id => /^[0-9a-f-]{36}$/.test(id))).toBe(true)
+    expect(new Set(nodeIds).size).toBe(2)
+  })
+
   it('checks what an operator asks of an enrolment token', () => {
     expect(parseEnrolmentTokenRequest({})).toEqual({ label: null, ttlHours: 24 })
     expect(parseEnrolmentTokenRequest({ label: 'rack-4', ttlHours: 720 })).toEqual({ label: 'rack-4', ttlHours: 720 })

@@ -204,7 +204,8 @@ export function enrolHost(input: EnrolInput): Enrolment {
     const previous = Host.where('name', name).first()
     if (previous && previous.enrolmentState !== 'revoked')
       fail(409, `A host named ${name} is already enrolled`)
-    const nodeId = requestedNodeId ?? (previous ? String(previous.nodeId) : crypto.randomUUID())
+    // A host enrolled before node ids existed has none to keep, and gets one now.
+    const nodeId = requestedNodeId ?? (previous?.nodeId ? String(previous.nodeId) : crypto.randomUUID())
     const nodeOwner = Host.where('node_id', nodeId).first()
     if (nodeOwner && nodeOwner.id !== previous?.id)
       fail(409, `Node id ${nodeId} already belongs to host ${String(nodeOwner.name)}`)
