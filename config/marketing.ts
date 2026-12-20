@@ -1,14 +1,10 @@
 import type { MarketingConfig } from '@stacksjs/types'
 
 /**
- * **Marketing Configuration**
- *
- * Controls the marketing feature bundle (`/api/email/subscribe`,
- * `/api/contact`, Campaign / EmailList / SocialPost). Flip `enabled` to
- * `false` to leave the bundle inert at boot. Manage via
- * `./buddy marketing:install` / `./buddy marketing:uninstall` rather than
- * editing this file by hand.
+ * Off. The marketing bundle brings campaigns, email lists, social posts and their dashboard
+ * routes, none of which an operator console needs. Guardian keeps no mailing list either, which
+ * config/email.ts says by leaving out the newsletter signup.
  */
 export default {
-  enabled: true,
+  enabled: false,
 } satisfies MarketingConfig
