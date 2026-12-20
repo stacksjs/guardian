@@ -219,3 +219,6 @@ docs/erd.md
 
 # Published feed blobs and the CVE feed mirror (app/Guardian/feed.ts, docs/FEEDS.md).
 storage/guardian/
+
+# The zav engine checkout the CI engine job builds into (.github/workflows/ci.yml).
+.engine/

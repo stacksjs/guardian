@@ -150,3 +150,71 @@ jobs:
           path: storage/framework/runtime/library-release/
           if-no-files-found: error
           retention-days: 30
+
+  # The feed and native FFI suites drive the real zav engine, and skip on a
+  # machine that has none, so the test job above never runs them. This job
+  # builds zav and libzav from a pinned zig-anti-virus commit and runs those
+  # suites with GUARDIAN_REQUIRE_ZAV=1, which makes a missing engine fail the
+  # run instead of passing it with the engine's tests quietly skipped.
+  # Bump ZAV_REF to test against a newer engine; ZIG_VERSION is the toolchain
+  # zig-anti-virus pins in its own CI.
+  engine:
+    name: Engine Integration
+    needs: [lint, typecheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ZIG_VERSION: '0.17.0-dev.1857+3c46da14d'
+      ZAV_REF: 900d799b360db200a1b514b11cf1bb3f6c197064
+      ZAV_DIR: ${{ github.workspace }}/.engine/zig-anti-virus
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Checkout zig-anti-virus
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: zig-utils/zig-anti-virus
+          ref: ${{ env.ZAV_REF }}
+          path: .engine/zig-anti-virus
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Build zav and libzav
+        working-directory: .engine/zig-anti-virus
+        run: zig build && zig build lib -Doptimize=fast
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@cdb82193cb344c2b881a88ea79f88243f5522e0f # v0.11.75
+        with:
+          install: 'false'
+
+      - name: Use cached node_modules
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules
+          # Only this repository's lockfile: the engine checkout has its own.
+          key: node-modules-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            node-modules-
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Set Application Key
+        run: bun buddy key:generate
+
+      - name: Migrate the database
+        run: bun buddy migrate
+
+      - name: Engine-backed suites
+        env:
+          GUARDIAN_REQUIRE_ZAV: '1'
+          GUARDIAN_ZAV_REPO: ${{ env.ZAV_DIR }}
+          GUARDIAN_ZAV_BIN: ${{ env.ZAV_DIR }}/zig-out/bin/zav
+          GUARDIAN_ZAV_FFI_MODULE: ${{ env.ZAV_DIR }}/ts/index.ts
+        run: bun test ./tests/feature/feed.test.ts ./tests/feature/native-ffi-and-fsevents.test.ts
