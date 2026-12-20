@@ -58,6 +58,55 @@ describe('the dashboard\'s operator API client', () => {
     expect(await operatorApi('/api/operator/x')).toBeNull()
   })
 
+  it('gives the reason an HttpError carries, not its status name', async () => {
+    answer(422, '{"error":"Unprocessable Entity","message":"paths must be an array","status":422}')
+    expect((await failure()).message).toBe('paths must be an array')
+  })
+
+  it('echoes the CSRF cookie on a change, and not on a read', async () => {
+    const page = globalThis as { document?: { cookie: string } }
+    page.document = { cookie: 'auth-token=x; X-CSRF-Token=t0ken' }
+    try {
+      const sent: Array<{ method: string, csrf: string | null }> = []
+      globalThis.fetch = (async (_url: string, init: RequestInit) => {
+        sent.push({ method: String(init.method ?? 'GET'), csrf: new Headers(init.headers).get('X-CSRF-Token') })
+        return new Response('{}', { status: 200 })
+      }) as unknown as typeof fetch
+      await operatorApi('/api/operator/x')
+      await operatorApi('/api/operator/x', { method: 'POST', json: {} })
+      expect(sent).toEqual([{ method: 'GET', csrf: null }, { method: 'POST', csrf: 't0ken' }])
+    }
+    finally {
+      delete page.document
+    }
+  })
+
+  it('refreshes an expired CSRF token once and sends the change again', async () => {
+    const calls: string[] = []
+    let refused = 1
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      calls.push(`${init.method ?? 'GET'} ${url}`)
+      if (url === '/')
+        return new Response(null, { status: 200 })
+      if (refused-- > 0)
+        return new Response('{"error":"Forbidden","message":"CSRF token mismatch"}', { status: 403 })
+      return new Response('{"ok":true}', { status: 200 })
+    }) as unknown as typeof fetch
+    expect(await operatorApi('/api/operator/x', { method: 'POST', json: {} })).toEqual({ ok: true })
+    expect(calls).toEqual(['POST /api/operator/x', 'HEAD /', 'POST /api/operator/x'])
+
+    refused = 5
+    calls.length = 0
+    try {
+      await operatorApi('/api/operator/x', { method: 'POST', json: {} })
+      throw new Error('expected the call to fail')
+    }
+    catch (err) {
+      expect((err as OperatorApiError).message).toBe('This page was open too long to send changes safely. Reload it and try again.')
+    }
+    expect(calls).toEqual(['POST /api/operator/x', 'HEAD /', 'POST /api/operator/x'])
+  })
+
   it('shows a caught error\'s message, or the fallback', () => {
     expect(errorText(new OperatorApiError('nope', 400), 'fallback')).toBe('nope')
     expect(errorText('thrown string', 'fallback')).toBe('fallback')
