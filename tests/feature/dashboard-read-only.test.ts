@@ -53,7 +53,7 @@ describe.skipIf(onPostgres)('the dashboard for a read-only visitor', () => {
     for (const tab of controls(waf, /^activeTab\.set\(/))
       expect(tab).not.toContain('canMutate')
     const quarantine = await renderAs('quarantine', tokens.viewer)
-    for (const filter of controls(quarantine, /^stateFilter\.set\(/))
+    for (const filter of controls(quarantine, /^showState\(/))
       expect(filter).not.toContain('canMutate')
     const policies = await renderAs('policies', tokens.viewer)
     expect(controls(policies, /^runPolicySimulation\(/)[0]).not.toContain('canMutate')

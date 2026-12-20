@@ -13,13 +13,25 @@ const navKey = 'quarantine'
 const { data, loadError } = loadPageData('quarantined files', () => listQuarantineItems())
 const items = data ?? []
 // Which controls to offer: the API still decides, on every request.
+// Only a held file can be restored or deleted, so only those can be selected.
+const heldIds = items.filter(i => i.state === 'held').map(i => i.id)
+// Counted here: stx does not run an arrow function inside a {{ }} expression, so a count written
+// as items.filter(...) there came out empty.
+const stateCounts = {
+  held: heldIds.length,
+  restored: items.filter(i => i.state === 'restored').length,
+  deleted: items.filter(i => i.state === 'deleted').length,
+}
 const { canMutate } = await pageAccess()
-defineClientPayload({ canMutate })
+defineClientPayload({ canMutate, heldIds })
 </script>
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 
+// The held files ticked for a bulk action, and, apart from them, the files the action being
+// confirmed applies to: one row's own Restore or Delete must not replace what is ticked.
 const selectedIds = state<number[]>([])
+const actionIds = state<number[]>([])
 const stateFilter = state<string>('all')
 const pendingAction = state<'restore' | 'delete' | null>(null)
 const overrideSignature = state(false)
@@ -36,13 +48,37 @@ function toggleSelection(id: number, checked: boolean): void {
     selectedIds.set(current.filter(x => x !== id))
 }
 
+/** Whether every held file is ticked. */
+function allHeldSelected(): boolean {
+  return heldIds.length > 0 && heldIds.every((id: number) => selectedIds().includes(id))
+}
+
+function toggleAllHeld(checked: boolean): void {
+  selectedIds.set(checked ? [...heldIds] : [])
+}
+
+/** Whether the filter shows held files, the only ones that can be ticked. */
+function heldShown(): boolean {
+  return stateFilter() === 'all' || stateFilter() === 'held'
+}
+
+/** Show the files in one state. A filter that hides the held files drops what was ticked, so a bulk action never reaches rows that are not on screen. */
+function showState(next: string): void {
+  stateFilter.set(next)
+  if (!heldShown()) {
+    selectedIds.set([])
+    if (pendingAction() && actionIds().length > 1)
+      cancelAction()
+  }
+}
+
 function beginAction(action: 'restore' | 'delete', singleId?: number): void {
-  if (singleId !== undefined)
-    selectedIds.set([singleId])
-  if (selectedIds().length === 0) {
+  const ids = singleId !== undefined ? [singleId] : selectedIds()
+  if (ids.length === 0) {
     errorMsg.set('Select at least one held quarantine item first.')
     return
   }
+  actionIds.set(ids)
   errorMsg.set('')
   feedback.set('')
   overrideSignature.set(false)
@@ -50,9 +86,14 @@ function beginAction(action: 'restore' | 'delete', singleId?: number): void {
   pendingAction.set(action)
 }
 
+function cancelAction(): void {
+  pendingAction.set(null)
+  actionIds.set([])
+}
+
 async function confirmQuarantineAction(): Promise<void> {
   const action = pendingAction()
-  const ids = selectedIds()
+  const ids = actionIds()
   if (!action || ids.length === 0)
     return
   submitting.set(true)
@@ -71,7 +112,8 @@ async function confirmQuarantineAction(): Promise<void> {
     })
     feedback.set(`Queued ${data.queuedCommands} command(s) for ${data.affectedFiles} file(s) across ${data.affectedHosts} host(s).`)
     pendingAction.set(null)
-    selectedIds.set([])
+    actionIds.set([])
+    selectedIds.set(selectedIds().filter(id => !ids.includes(id)))
     await refresh()
   }
   catch (err) {
@@ -99,7 +141,7 @@ async function confirmQuarantineAction(): Promise<void> {
 
 <section :if="pendingAction()" class="mb-6 p-5 border-2 gd-panel" role="dialog" aria-label="Confirm quarantine action">
   <h2 class="font-semibold text-base" x-text="pendingAction() === 'delete' ? 'Confirm permanent deletion' : 'Confirm file restore'"></h2>
-  <p class="mt-1 text-sm gd-muted" x-text="pendingAction() === 'delete' ? 'Permanent delete cannot be undone. This queues deletion for ' + selectedIds().length + ' file(s).' : 'This queues restore for ' + selectedIds().length + ' file(s) back to their original path.'"></p>
+  <p class="mt-1 text-sm gd-muted" x-text="pendingAction() === 'delete' ? 'Permanent delete cannot be undone. This queues deletion for ' + actionIds().length + ' file(s).' : 'This queues restore for ' + actionIds().length + ' file(s) back to their original path.'"></p>
   <div class="mt-4 space-y-3 max-w-lg">
     <label :if="pendingAction() === 'restore'" class="flex gap-2 items-start text-sm cursor-pointer">
       <input type="checkbox" class="mt-1" :checked="overrideSignature()" @change="overrideSignature.set($event.target.checked)">
@@ -113,16 +155,16 @@ async function confirmQuarantineAction(): Promise<void> {
       <button type="button" class="gd-btn" :class="pendingAction() === 'delete' ? 'gd-btn-danger' : 'gd-btn-primary'" @click="confirmQuarantineAction()" :disabled="!canMutate || submitting()">
         <span x-text="submitting() ? 'Queueing...' : (pendingAction() === 'delete' ? 'Confirm permanent delete' : 'Confirm restore')"></span>
       </button>
-      <button type="button" class="gd-btn gd-btn-secondary" @click="pendingAction.set(null)">Cancel</button>
+      <button type="button" class="gd-btn gd-btn-secondary" @click="cancelAction()">Cancel</button>
     </div>
   </div>
 </section>
 
 <div class="flex flex-wrap gap-2 mb-4" role="tablist" aria-label="Quarantine state filter">
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('all')">All ({{ items.length }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('held')">Held ({{ items.filter(i => i.state === 'held').length }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('restored')">Restored ({{ items.filter(i => i.state === 'restored').length }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="stateFilter.set('deleted')">Deleted ({{ items.filter(i => i.state === 'deleted').length }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('all')">All ({{ items.length }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('held')">Held ({{ stateCounts.held }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('restored')">Restored ({{ stateCounts.restored }})</button>
+  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'" @click="showState('deleted')">Deleted ({{ stateCounts.deleted }})</button>
 </div>
 
 <section class="overflow-hidden gd-panel">
@@ -136,7 +178,9 @@ async function confirmQuarantineAction(): Promise<void> {
       <table class="gd-table">
         <thead>
           <tr>
-            <th>Select</th>
+            <th>
+              <input type="checkbox" aria-label="Select every held file" :checked="allHeldSelected()" :disabled="!heldShown() || heldIds.length === 0" @change="toggleAllHeld($event.target.checked)">
+            </th>
             <th>Original path</th>
             <th>Signature</th>
             <th>Host</th>
@@ -150,7 +194,7 @@ async function confirmQuarantineAction(): Promise<void> {
             <tr x-show="stateFilter() === 'all' || stateFilter() === '{{ item.state }}'">
               <td>
                 @if(item.state === 'held')
-                  <input type="checkbox" aria-label="Select {{ item.originalPath }}" @change="toggleSelection({{ item.id }}, $event.target.checked)">
+                  <input type="checkbox" aria-label="Select {{ item.originalPath }}" :checked="selectedIds().includes({{ item.id }})" @change="toggleSelection({{ item.id }}, $event.target.checked)">
                 @endif
               </td>
               <td class="font-mono text-xs">{{ item.originalPath }}</td>
