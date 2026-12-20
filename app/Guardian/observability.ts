@@ -8,6 +8,7 @@
  *   with host counts, feed key state and the WAF controller probe.
  * - `GET /api/operator/metrics`: Prometheus text exposition.
  */
+import { raw } from '@stacksjs/query-builder'
 import { getOverviewData } from './operator-api'
 import { isHostStale, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
@@ -225,9 +226,10 @@ function promLabels(labels: Record<string, string>): string {
  */
 export function renderPrometheusMetrics(nowMs = Date.now()): string {
   const overview = getOverviewData(nowMs)
-  const detections = db.selectFrom('detections').select(['severity', 'source']).get() as Array<{ severity?: string, source?: string }>
-  const exposures = db.selectFrom('cve_exposures').select(['kev']).get() as Array<{ kev?: boolean | number }>
-  const wafEvents = db.selectFrom('waf_events').select(['action']).get() as Array<{ action?: string }>
+  // Counted by the database, so a scrape costs one row per label set, not one per event.
+  const detections = db.selectFrom('detections').selectRaw(raw`severity, source, count(*) AS n`).groupBy('severity', 'source').get() as Array<{ severity?: string | null, source?: string | null, n: number | string }>
+  const exposures = db.selectFrom('cve_exposures').selectRaw(raw`kev, count(*) AS n`).groupBy('kev').get() as Array<{ kev?: boolean | number | null, n: number | string }>
+  const wafEvents = db.selectFrom('waf_events').selectRaw(raw`action, count(*) AS n`).groupBy('action').get() as Array<{ action?: string | null, n: number | string }>
   const feeds = db.selectFrom('signature_feeds').selectAll().get() as Array<Record<string, unknown>>
 
   const lines: string[] = []
@@ -250,9 +252,9 @@ export function renderPrometheusMetrics(nowMs = Date.now()): string {
     const key = `${severity}\u0000${source}`
     const existing = detCounts.get(key)
     if (existing)
-      existing.count++
+      existing.count += Number(d.n)
     else
-      detCounts.set(key, { severity, source, count: 1 })
+      detCounts.set(key, { severity, source, count: Number(d.n) })
   }
   if (detCounts.size === 0) {
     lines.push(`guardian_detections_total${promLabels({ severity: 'none', source: 'none' })} 0`)
@@ -268,8 +270,14 @@ export function renderPrometheusMetrics(nowMs = Date.now()): string {
 
   lines.push('# HELP guardian_cve_exposures_total Open CVE exposures partitioned by CISA KEV membership.')
   lines.push('# TYPE guardian_cve_exposures_total gauge')
-  const kevTrue = exposures.filter(e => e.kev === true || e.kev === 1).length
-  const kevFalse = exposures.length - kevTrue
+  let kevTrue = 0
+  let kevFalse = 0
+  for (const e of exposures) {
+    if (e.kev === true || e.kev === 1)
+      kevTrue += Number(e.n)
+    else
+      kevFalse += Number(e.n)
+  }
   lines.push(`guardian_cve_exposures_total${promLabels({ kev: 'true' })} ${kevTrue}`)
   lines.push(`guardian_cve_exposures_total${promLabels({ kev: 'false' })} ${kevFalse}`)
 
@@ -278,7 +286,7 @@ export function renderPrometheusMetrics(nowMs = Date.now()): string {
   const wafCounts = new Map<string, number>([['blocked', 0], ['logged', 0]])
   for (const w of wafEvents) {
     const action = String(w.action ?? 'logged')
-    wafCounts.set(action, (wafCounts.get(action) ?? 0) + 1)
+    wafCounts.set(action, (wafCounts.get(action) ?? 0) + Number(w.n))
   }
   for (const [action, count] of wafCounts.entries())
     lines.push(`guardian_waf_events_total${promLabels({ action })} ${count}`)

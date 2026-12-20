@@ -60,6 +60,12 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
         sha256: '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f',
         action: 'quarantined',
         quarantine: { storedAt: '/var/lib/guardian/quarantine/eicar.quar', size: 68 },
+      }, {
+        path: '/var/tmp/eicar-copy.com',
+        signature: 'Eicar-Test-Signature',
+        source: 'clamav',
+        severity: 'high',
+        action: 'reported',
       }],
     }])
     ingestCveExposure(host, {
@@ -67,11 +73,15 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
       exposures: [
         { cveId: 'CVE-2026-9901', ecosystem: 'dpkg', package: 'openssl', installedVersion: '3.0.1', severity: 'critical', kev: true },
         { cveId: 'CVE-2026-9902', ecosystem: 'dpkg', package: 'curl', installedVersion: '8.5.0', severity: 'medium', kev: false },
+        { cveId: 'CVE-2026-9903', ecosystem: 'dpkg', package: 'zlib', installedVersion: '1.2.11', severity: 'low', kev: false },
       ],
     })
     ingestWafEvents(host, [
       { eventId: 'obs-waf-1', site: 'api.example', ruleId: 942100, anomalyScore: 10, action: 'blocked', clientIp: '198.51.100.10', method: 'GET', path: '/items', messages: ['SQLi attempt'], occurredAt: new Date().toISOString() },
       { eventId: 'obs-waf-2', site: 'api.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.11', method: 'POST', path: '/search', messages: ['XSS probe'], occurredAt: new Date().toISOString() },
+      { eventId: 'obs-waf-3', site: 'api.example', ruleId: 941100, anomalyScore: 3, action: 'logged', clientIp: '198.51.100.12', method: 'GET', path: '/', messages: [], occurredAt: new Date().toISOString() },
+      { eventId: 'obs-waf-4', site: 'api.example', ruleId: 942100, anomalyScore: 12, action: 'blocked', clientIp: '198.51.100.13', method: 'GET', path: '/admin', messages: [], occurredAt: new Date().toISOString() },
+      { eventId: 'obs-waf-5', site: 'api.example', ruleId: 942100, anomalyScore: 12, action: 'blocked', clientIp: '198.51.100.14', method: 'GET', path: '/admin', messages: [], occurredAt: new Date().toISOString() },
     ])
     db.insertInto('signature_feeds').values({
       name: 'ClamAV Main',
@@ -183,6 +193,16 @@ describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Audito
     expect(text).toMatch(/guardian_waf_events_total\{action="blocked"\} [1-9]\d*/)
     expect(text).toMatch(/guardian_waf_events_total\{action="logged"\} [1-9]\d*/)
     expect(text).toContain('guardian_feed_age_seconds{kind="clamav",name="ClamAV Main"}')
+
+    // Every count is the number of rows it labels.
+    const count = (table: 'detections' | 'cve_exposures' | 'waf_events', column: string, value: unknown) =>
+      Number(db.selectFrom(table).where(column, '=', value).count())
+    const metric = (name: string) => Number(text.split('\n').find(line => line.startsWith(`${name} `))!.slice(name.length + 1))
+    expect(metric('guardian_detections_total{severity="high",source="clamav"}')).toBe(Number(db.selectFrom('detections').where('severity', '=', 'high').where('source', '=', 'clamav').count()))
+    expect(metric('guardian_cve_exposures_total{kev="true"}')).toBe(count('cve_exposures', 'kev', true))
+    expect(metric('guardian_cve_exposures_total{kev="false"}')).toBe(count('cve_exposures', 'kev', false))
+    expect(metric('guardian_waf_events_total{action="blocked"}')).toBe(count('waf_events', 'action', 'blocked'))
+    expect(metric('guardian_waf_events_total{action="logged"}')).toBe(count('waf_events', 'action', 'logged'))
 
     // Direct helper matches HTTP output structure.
     expect(renderPrometheusMetrics()).toContain('guardian_fleet_score ')
