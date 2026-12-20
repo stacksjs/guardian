@@ -26,6 +26,7 @@ import {
   type Severity,
   createScanReport,
 } from './report'
+import { CVE_INVENTORY_CHECK, ZavToolError, cveAuditReportFromZav, hostCheckReportFromZav, readZavReport, runZav } from './zav-tool'
 
 /** Standard EICAR Anti-Virus Test File string (68 bytes). */
 export const EICAR_TEST_STRING = 'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*'
@@ -835,91 +836,41 @@ export class EngineClient {
     })
   }
 
-  /**
-   * Run host security checks by invoking `zav host --json` when available, or reporting platform
-   * skip notices cleanly on macOS/environments without a built `zav` binary.
-   */
-  async runHostChecks(options: { deep?: boolean } = {}): Promise<HostCheckReport> {
-    const platform = currentPlatform()
-    const zavBin = this.options.zavBinary ?? process.env.GUARDIAN_ZAV_BIN ?? 'zav'
-    const args = [zavBin, 'host', '--json']
-    if (options.deep)
-      args.push('--deep')
-
-    try {
-      const proc = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'pipe' })
-      const out = proc.stdout.toString('utf8').trim()
-      if (out.startsWith('{')) {
-        const parsed = JSON.parse(out) as Partial<HostCheckReport>
-        return {
-          platform: parsed.platform ?? platform,
-          score: typeof parsed.score === 'number' ? parsed.score : 100,
-          deep: Boolean(options.deep),
-          scannedAt: parsed.scannedAt ?? new Date().toISOString(),
-          skippedChecks: Array.isArray(parsed.skippedChecks) ? parsed.skippedChecks : [],
-          findings: Array.isArray(parsed.findings) ? parsed.findings : [],
-        }
-      }
-    }
-    catch {
-      // Fall through to structured platform report when zav is unavailable.
-    }
-
-    const skippedChecks: Array<{ check: string, reason: string }> = []
-    if (platform === 'macos') {
-      skippedChecks.push(
-        { check: 'linux.proc_processes', reason: 'Linux-only (/proc is not present on macOS)' },
-        { check: 'linux.kernel_modules', reason: 'Linux-only (/sys/module is not present on macOS)' },
-        { check: 'linux.proc_net', reason: 'Linux-only (/proc/net is not present on macOS)' },
-        { check: 'linux.dpkg_rpm_integrity', reason: 'Linux-only package manager check' },
-      )
-    }
-
-    return {
-      platform,
-      score: 100,
-      deep: Boolean(options.deep),
-      scannedAt: new Date().toISOString(),
-      skippedChecks,
-      findings: [],
-    }
+  private zavCommand(): string {
+    return this.options.zavBinary ?? process.env.GUARDIAN_ZAV_BIN ?? 'zav'
   }
 
   /**
-   * Run CVE inventory audit via `zav audit --json` when available, or return an empty structured
-   * inventory report ready for Guardian ingest.
+   * Run zav's host checks (`zav host --json`). Throws `ZavToolError` when zav is missing, fails,
+   * times out or prints something other than a host report: a check that did not run is never
+   * reported as a clean host.
    */
-  async runCveAudit(options: { cveIndexPath?: string, cveKeyHex?: string } = {}): Promise<CveAuditReport> {
-    const zavBin = this.options.zavBinary ?? process.env.GUARDIAN_ZAV_BIN ?? 'zav'
-    const args = [zavBin, 'audit', '--json']
+  async runHostChecks(options: { deep?: boolean, timeoutMs?: number } = {}): Promise<HostCheckReport> {
+    const argv = [this.zavCommand(), 'host', '--json']
+    if (options.deep)
+      argv.push('--deep')
+    const run = await runZav(argv, { timeoutMs: options.timeoutMs })
+    return hostCheckReportFromZav(readZavReport(run, 'host'))
+  }
+
+  /**
+   * Audit installed software (OS packages, Homebrew, pantry, apps) against the CVE index, with
+   * zav's `vulnerability.packages` host check. Throws `ZavToolError` on the same terms as
+   * `runHostChecks`, and when the check could not run, as without an index: an audit that
+   * looked at nothing is not a clean audit.
+   */
+  async runCveAudit(options: { cveIndexPath?: string, cveKeyHex?: string, timeoutMs?: number } = {}): Promise<CveAuditReport> {
+    const argv = [this.zavCommand(), 'host', '--json', '--check', CVE_INVENTORY_CHECK]
     if (options.cveIndexPath)
-      args.push('--cve-index', options.cveIndexPath)
+      argv.push('--cve-index', options.cveIndexPath)
     if (options.cveKeyHex)
-      args.push('--cve-key', options.cveKeyHex)
-
-    try {
-      const proc = Bun.spawnSync(args, { stdout: 'pipe', stderr: 'pipe' })
-      const out = proc.stdout.toString('utf8').trim()
-      if (out.startsWith('{')) {
-        const parsed = JSON.parse(out) as Partial<CveAuditReport>
-        return {
-          inventoryRun: parsed.inventoryRun ?? crypto.randomUUID(),
-          scannedAt: parsed.scannedAt ?? new Date().toISOString(),
-          packagesScanned: typeof parsed.packagesScanned === 'number' ? parsed.packagesScanned : 0,
-          exposures: Array.isArray(parsed.exposures) ? parsed.exposures : [],
-        }
-      }
-    }
-    catch {
-      // Fall through when zav binary is not installed.
-    }
-
-    return {
-      inventoryRun: crypto.randomUUID(),
-      scannedAt: new Date().toISOString(),
-      packagesScanned: 0,
-      exposures: [],
-    }
+      argv.push('--cve-key', options.cveKeyHex)
+    const run = await runZav(argv, { timeoutMs: options.timeoutMs })
+    const report = readZavReport(run, 'audit')
+    const skipped = report.skipped.find(s => s.check === CVE_INVENTORY_CHECK)
+    if (skipped || !report.checks.includes(CVE_INVENTORY_CHECK))
+      throw new ZavToolError(`the CVE audit did not run: ${skipped?.reason ?? 'zav has no installed-software check on this platform'}`, 'failed')
+    return cveAuditReportFromZav(report)
   }
 }
 

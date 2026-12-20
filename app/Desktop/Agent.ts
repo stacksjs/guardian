@@ -1,5 +1,7 @@
+import { HttpError } from '@stacksjs/error-handling'
 import { response, route } from '@stacksjs/router'
 import { readJsonBody } from '@stacksjs/router/body'
+import { ZavToolError } from '../../packages/core/src/index'
 import { DesktopAgentService } from './agent-service'
 
 /**
@@ -74,13 +76,25 @@ route.post('/api/desktop/quarantine/delete', async (request: any) => {
   return response.json({ record })
 }).parseBody(false)
 
+/** zav failing to run is a service problem the window shows, not a server error. */
+async function zavResult<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  }
+  catch (err) {
+    if (err instanceof ZavToolError)
+      throw new HttpError(503, err.message)
+    throw err
+  }
+}
+
 route.post('/api/desktop/host-checks', async (request: any) => {
   const body = await readJsonBody(request, SMALL).catch(() => ({})) as { deep?: boolean }
-  return response.json(await getDesktopAgent().runHostChecks(Boolean(body.deep)))
+  return response.json(await zavResult(() => getDesktopAgent().runHostChecks(Boolean(body.deep))))
 }).parseBody(false)
 
 route.post('/api/desktop/vulnerabilities', async () => {
-  return response.json(await getDesktopAgent().runVulnerabilitiesAudit())
+  return response.json(await zavResult(() => getDesktopAgent().runVulnerabilitiesAudit()))
 })
 
 route.post('/api/desktop/updates/check', async () => {

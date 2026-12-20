@@ -9,6 +9,8 @@ const watchState = state<Record<string, any> | null>(null)
 const quarantineItems = state<Array<Record<string, any>>>([])
 const hostReport = state<Record<string, any> | null>(null)
 const cveReport = state<Record<string, any> | null>(null)
+const hostError = state('')
+const cveError = state('')
 const settingsData = state<Record<string, any> | null>(null)
 const lastScanText = state('No scan run yet.')
 const bannerMessage = state('')
@@ -79,16 +81,34 @@ async function toggleRealtime(): Promise<void> {
   }
 }
 
+/** The agent's JSON body, or its `error` message as a thrown Error. */
+async function agentJson(res: Response): Promise<Record<string, any>> {
+  const body = await res.json().catch(() => ({})) as Record<string, any>
+  if (!res.ok)
+    throw new Error(typeof body.error === 'string' ? body.error : `The agent answered ${res.status}.`)
+  return body
+}
+
 async function runHostChecks(): Promise<void> {
-  const res = await fetch('/api/desktop/host-checks', { method: 'POST' })
-  if (res.ok)
-    hostReport.set(await res.json())
+  hostError.set('')
+  try {
+    hostReport.set(await agentJson(await fetch('/api/desktop/host-checks', { method: 'POST' })))
+  }
+  catch (err) {
+    hostReport.set(null)
+    hostError.set(err instanceof Error ? err.message : 'Host checks did not run.')
+  }
 }
 
 async function runVulnAudit(): Promise<void> {
-  const res = await fetch('/api/desktop/vulnerabilities', { method: 'POST' })
-  if (res.ok)
-    cveReport.set(await res.json())
+  cveError.set('')
+  try {
+    cveReport.set(await agentJson(await fetch('/api/desktop/vulnerabilities', { method: 'POST' })))
+  }
+  catch (err) {
+    cveReport.set(null)
+    cveError.set(err instanceof Error ? err.message : 'The CVE audit did not run.')
+  }
 }
 
 async function checkUpdates(): Promise<void> {
@@ -195,14 +215,16 @@ onMount(() => {
       <Text class="font-semibold text-[22px]" :text="'Host checks'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="'Runs zav host checks for macOS persistence, unsigned Library binaries, and quarantine attributes.'" />
       <Button :title="'Run host checks'" @click="runHostChecks()" testID="host-run" />
-      <Text class="text-[13px]" :text="hostReport() ? `Host score: ${hostReport()!.score}/100 (${(hostReport()!.findings || []).length} findings)` : 'Not run yet.'" />
+      <Text :if="hostError()" class="text-[13px]" :text="`Host checks did not run: ${hostError()}`" testID="host-error" />
+      <Text :if="!hostError()" class="text-[13px]" :text="hostReport() ? `Host score: ${hostReport()!.score}/100 (${(hostReport()!.findings || []).length} findings)` : 'Not run yet.'" />
     </View>
 
     <View :if="activeSection() === 'vulnerabilities'" class="flex-col gap-3" testID="section-vulnerabilities">
       <Text class="font-semibold text-[22px]" :text="'Vulnerabilities'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Runs zav audit against Homebrew, lockfiles, and installed macOS bundles.'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Checks installed Homebrew and pantry packages and macOS apps against the CVE index.'" />
       <Button :title="'Run CVE audit'" @click="runVulnAudit()" testID="vuln-run" />
-      <Text class="text-[13px]" :text="cveReport() ? `Exposures: ${(cveReport()!.exposures || []).length}` : 'Not run yet.'" />
+      <Text :if="cveError()" class="text-[13px]" :text="cveError()" testID="vuln-error" />
+      <Text :if="!cveError()" class="text-[13px]" :text="cveReport() ? `Exposures: ${(cveReport()!.exposures || []).length}` : 'Not run yet.'" />
     </View>
 
     <View :if="activeSection() === 'updates'" class="flex-col gap-3" testID="section-updates">

@@ -74,6 +74,16 @@ Requests to the server time out after 30 seconds, and a feed update after five m
 operator command's outcome is kept in `pending-acks.json` until the server has it, so a lost
 acknowledgement is sent again instead of the command running twice.
 
+### Host checks and CVE audits
+
+`guardian host` runs `zav host --json`, and `guardian audit` runs zav's `vulnerability.packages`
+check against the CVE index: the one `guardian update` installed, verified with the key pinned
+at enrolment, unless `--cve-index` and `--cve-key` name another. zav is `GUARDIAN_ZAV_BIN`, else
+`zav` on `PATH`. Each run is stopped after ten minutes, with everything zav started.
+
+A check that does not run is an error (exit 4) and nothing is reported to the server: zav missing
+or failing, a timeout, output that is not a zav host report, or an audit with no CVE index.
+
 ### Scanning engine and fail-closed policy
 
 The CLI, the daemon and the desktop agent scan in process with the zav engine and a compiled

@@ -15,6 +15,7 @@ import {
 } from '../../packages/core/src'
 import { runAuditCommand, runHostCommand, runScanCommand } from '../../packages/cli/src/commands'
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
+import { CRON_FINDING, OPENSSL_FINDING, writeFakeZav, zavHostReport } from '../../packages/core/test/support/fake-zav'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'
@@ -38,10 +39,12 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
       expect(sarif.runs[0].results[0].level).toBe('error')
       expect(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri).toContain('eicar.com')
 
-      const hostRes = await runHostCommand({ format: 'sarif' }, { dataDir: tmpDir })
+      const zavBinary = writeFakeZav(tmpDir, 'zav', JSON.stringify(zavHostReport({ score: 90, highest: 'medium', exit_code: 12, findings: [CRON_FINDING] })), 12)
+      const hostRes = await runHostCommand({ format: 'sarif' }, { dataDir: tmpDir, engineOptions: { zavBinary } })
       const hostSarif = JSON.parse(hostRes.humanText)
       expect(hostSarif.version).toBe('2.1.0')
       expect(hostSarif.runs[0].tool.driver.name).toBe('Guardian Host Audit')
+      expect(hostSarif.runs[0].results[0].ruleId).toBe('guardian/host/persistence.cron')
 
       // Direct findingsToSarif validation
       const directFindingsSarif = findingsToSarif([{
@@ -96,10 +99,18 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
     expect(vex.vulnerabilities[0].recommendation).toContain('3.0.14')
     expect(vex.vulnerabilities[1].analysis.state).toBe('in_triage')
 
-    const auditCliRes = await runAuditCommand({ format: 'cyclonedx' })
-    const auditVex = JSON.parse(auditCliRes.humanText)
-    expect(auditVex.bomFormat).toBe('CycloneDX')
-    expect(auditVex.specVersion).toBe('1.5')
+    const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-vex-'))
+    try {
+      const zavBinary = writeFakeZav(auditDir, 'zav', JSON.stringify(zavHostReport({ highest: 'critical', exit_code: 14, findings: [OPENSSL_FINDING] })), 14)
+      const auditCliRes = await runAuditCommand({ format: 'cyclonedx' }, { dataDir: auditDir, engineOptions: { zavBinary } })
+      const auditVex = JSON.parse(auditCliRes.humanText)
+      expect(auditVex.bomFormat).toBe('CycloneDX')
+      expect(auditVex.specVersion).toBe('1.5')
+      expect(auditVex.components[0].purl).toBe('pkg:deb/openssl@3.0.1')
+    }
+    finally {
+      fs.rmSync(auditDir, { recursive: true, force: true })
+    }
 
     const stix = incidentsToStixBundle([{
       id: 'inc-test-1',

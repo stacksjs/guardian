@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, QuarantineStore, validateScanReportForIngest } from '@guardian/core'
+import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
 import {
   currentCliCommand,
   installDaemonService,
@@ -159,9 +160,10 @@ describe('@guardian/cli commands', () => {
   })
 
   it('runs host checks, CVE audit, status, and enrol + report cleanly', async () => {
-    const hostRes = await runHostCommand({ json: true }, { dataDir })
+    const zavBinary = writeFakeZav(tmpDir, 'zav-clean', JSON.stringify(zavHostReport()), 0)
+    const hostRes = await runHostCommand({ json: true }, { dataDir, engineOptions: { zavBinary } })
     expect(hostRes.exitCode).toBe(0)
-    const auditRes = await runAuditCommand({ json: true }, { dataDir })
+    const auditRes = await runAuditCommand({ json: true }, { dataDir, engineOptions: { zavBinary } })
     expect(auditRes.exitCode).toBe(0)
     const statusRes = await runStatusCommand({ json: true }, { dataDir })
     expect(statusRes.exitCode).toBe(0)
@@ -398,5 +400,32 @@ describe('daemon service command line and interval', () => {
     expect(normalizeIntervalMs(Number.NaN)).toBe(30_000)
     expect(normalizeIntervalMs(undefined)).toBe(30_000)
     expect(normalizeIntervalMs(1)).toBe(50)
+  })
+})
+
+describe('host checks and audits that do not run', () => {
+  it('fail instead of reporting a clean host, and report nothing', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-zav-missing-'))
+    try {
+      let reported = 0
+      const fetchImpl = (async () => {
+        reported++
+        return new Response('{}')
+      }) as unknown as typeof fetch
+      const ctx = { dataDir: dir, fetchImpl, engineOptions: { zavBinary: path.join(dir, 'no-zav-here') } }
+
+      const host = await runHostCommand({ report: true }, ctx)
+      expect(host.exitCode).toBe(4)
+      expect(host.humanText).toContain('host checks did not run')
+
+      const broken = writeFakeZav(dir, 'zav-broken', '', 2, 'zav: cannot open CVE index: BadSignature')
+      const audit = await runAuditCommand({ report: true }, { ...ctx, engineOptions: { zavBinary: broken } })
+      expect(audit.exitCode).toBe(4)
+      expect(audit.humanText).toContain('BadSignature')
+      expect(reported).toBe(0)
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

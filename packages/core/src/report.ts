@@ -125,7 +125,10 @@ export interface CveExposureReport {
 export interface CveAuditReport {
   inventoryRun: string
   scannedAt: string
-  packagesScanned: number
+  /** The checks zav ran. */
+  checks: string[]
+  /** Checks that could not run, and why. */
+  skippedChecks: Array<{ check: string, reason: string }>
   exposures: CveExposureReport[]
 }
 

@@ -9,11 +9,13 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {
+  type CveAuditReport,
   type DetectionReport,
   EngineClient,
   type EngineClientOptions,
   EngineUnavailableError,
   GuardianApiClient,
+  type HostCheckReport,
   type HostPlatform,
   type HostRole,
   QuarantineStore,
@@ -32,9 +34,10 @@ import {
   maxSeverity,
   saveEnrolmentConfig,
   severityRank,
+  ZavToolError,
 } from '@guardian/core'
 import { GuardianDaemonAgent } from './daemon-loop'
-import { type HostFeedResult, updateHostFeeds } from './feeds'
+import { type HostFeedResult, feedInstallPath, updateHostFeeds } from './feeds'
 import { hostPolicyFiles, loadHostPolicy } from './host-policy'
 import { installDaemonService, uninstallDaemonService } from './service'
 
@@ -411,7 +414,15 @@ export async function runHostCommand(
   const paths = resolvePaths(ctx)
   const minSev = parseMinSeverity(options.minSeverity)
   const engine = new EngineClient(ctx.engineOptions)
-  const report = await engine.runHostChecks({ deep: options.deep })
+  let report: HostCheckReport
+  try {
+    report = await engine.runHostChecks({ deep: options.deep })
+  }
+  catch (err) {
+    if (err instanceof ZavToolError)
+      return { exitCode: 4, data: { error: err.message, failure: err.failure }, humanText: `Error: host checks did not run: ${err.message}` }
+    throw err
+  }
   const filtered = report.findings.filter(f => severityRank(f.severity) >= severityRank(minSev))
 
   if (options.report) {
@@ -488,7 +499,21 @@ export async function runAuditCommand(
   const paths = resolvePaths(ctx)
   const minSev = parseMinSeverity(options.minSeverity)
   const engine = new EngineClient(ctx.engineOptions)
-  const report = await engine.runCveAudit({ cveIndexPath: options.cveIndex, cveKeyHex: options.cveKey })
+  // The CVE index Guardian installed, verified against the key pinned at enrolment, unless
+  // another index or key is given.
+  const installedIndex = feedInstallPath(paths.feedsDir, 'cve')
+  const cveIndexPath = options.cveIndex ?? (fs.existsSync(installedIndex) ? installedIndex : undefined)
+  const cveKeyHex = options.cveKey
+    ?? (cveIndexPath === installedIndex ? loadEnrolmentConfig(paths.enrolmentFile)?.feedKey?.publicKey : undefined)
+  let report: CveAuditReport
+  try {
+    report = await engine.runCveAudit({ cveIndexPath, cveKeyHex })
+  }
+  catch (err) {
+    if (err instanceof ZavToolError)
+      return { exitCode: 4, data: { error: err.message, failure: err.failure }, humanText: `Error: ${err.message}` }
+    throw err
+  }
   const filtered = report.exposures
     .filter(e => severityRank(e.severity) >= severityRank(minSev))
     .sort((a, b) => Number(b.kev) - Number(a.kev) || (b.cvss ?? 0) - (a.cvss ?? 0))
@@ -519,7 +544,7 @@ export async function runAuditCommand(
   const kevCount = filtered.filter(e => e.kev).length
   const lines = [
     `CVE audit (run ${report.inventoryRun})`,
-    `Packages scanned: ${report.packagesScanned} | Exposures: ${filtered.length} (${kevCount} KEV)`,
+    `Exposures: ${filtered.length} (${kevCount} KEV)`,
   ]
   for (const e of filtered) {
     const kevTag = e.kev ? ' [KEV]' : ''
