@@ -6,7 +6,6 @@
 .env.local
 .env.keys
 *.local
-.env.keys
 
 # Encrypted, safe to commit
 !.env.production
@@ -16,6 +15,9 @@
 # Dependencies
 node_modules
 /pantry
+# Pantry's lockfile write in progress; one left behind means a run was killed.
+.pantry.lock.*.tmp
+pantry.lock.*.tmp
 # Locally packed tarballs. These are throwaway artifacts of `bun pm pack` /
 # `npm pack` used to test an unpublished dependency, and one committed by
 # accident ships to every project scaffolded from this template.
@@ -26,7 +28,9 @@ node_modules
 # QA
 test-results
 tests/unit/coverage
-dist*
+# Build output directories, wherever a package builds; anchored to directories so
+# a source file whose name starts with "dist" is never ignored with them.
+dist/
 
 # IDE files
 .fleet
@@ -42,8 +46,7 @@ dist*
 # gets one in its own directory: `bun test` in core/queue leaves
 # core/queue/database/stacks.sqlite, which the root-relative form above missed,
 # so it showed as untracked after every run.
-**/database/stacks_testing.sqlite
-**/database/stacks.sqlite
+**/database/*.sqlite
 **/database/*.sqlite-wal
 **/database/*.sqlite-shm
 # The fast test reset (`truncateSqliteFast`) keeps a migrated copy beside the
@@ -137,7 +140,6 @@ storage/backups/
 /bun-queue
 /headwind
 /bun-plugin-stx
-pantry
 
 # Build artifact directory used by docs/build steps — never tracked.
 storage/framework/cache/
