@@ -229,6 +229,10 @@ read. After rotating `APP_KEY`, list the old key in `APP_PREVIOUS_KEYS` until th
 been read once, or enter them again. The controller token is sent only over https or to this
 machine: a plain http controller URL elsewhere is refused while a token is set.
 
+With `APP_ENV=production` the server does not boot unless `APP_KEY` is a real key: set, not a
+placeholder, and at least 32 bytes (`./buddy key:generate` writes one). There is no default key,
+since a default would be the same published key on every install that forgot to set one.
+
 ## Alert Webhooks and SSRF Safety
 
 Alert webhooks sign every delivery with HMAC-SHA256 using `X-Guardian-Timestamp` and `X-Guardian-Signature: sha256=<hex>` over `${timestamp}.${rawBody}`:

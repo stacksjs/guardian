@@ -1,5 +1,6 @@
-import type { AppConfig } from '@stacksjs/types'
+import type { AppConfig, ConfigValidator } from '@stacksjs/types'
 import { env } from '@stacksjs/env'
+import { appKeyProblem, isProductionEnv } from '../app/Guardian/app-key'
 
 /**
  * **Application Configuration**
@@ -47,3 +48,14 @@ export default {
     },
   },
 } satisfies AppConfig
+
+/**
+ * A production server does not boot without a real APP_KEY: with a missing or placeholder key,
+ * anyone could forge session cookies and decrypt the secrets Guardian stores.
+ */
+export const validate: ConfigValidator<AppConfig> = (app) => {
+  if (!isProductionEnv(app.env))
+    return undefined
+  const problem = appKeyProblem(app.key)
+  return problem ? `${problem}. Run \`./buddy key:generate\` and set APP_KEY to the key it writes.` : undefined
+}

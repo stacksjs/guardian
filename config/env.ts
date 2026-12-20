@@ -25,9 +25,10 @@ const envSchema = defineEnv({
     default: 'local',
   },
 
+  // No default: a default key would be the same, published key on every install that forgot one.
   APP_KEY: {
     validation: schema.string(),
-    default: 'base64:1234567890',
+    default: '',
   },
 
   ANALYTICSHQ_SITE_ID: {
