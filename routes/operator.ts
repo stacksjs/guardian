@@ -28,6 +28,7 @@ import {
   buildCorrelatedIncidents,
   configureMalwareBazaar,
   createPolicyRecord,
+  deletePolicyRecord,
   detectionsToCsv,
   diffPolicyRecord,
   getDetectionDetail,
@@ -53,6 +54,7 @@ import {
   rollbackSiteToDetection,
   rollbackVirtualPatch,
   suppressFinding,
+  unassignPolicyRecord,
   unsuppressFinding,
   updatePolicyRecord,
   updateSiteGraduationChecks,
@@ -419,10 +421,18 @@ route.put('/policies/{id}', async (request: any) => {
   return response.json(updatePolicyRecord(Number(request.params.id), body, await resolveActor(request)))
 }).parseBody(false).middleware('auth').middleware('operator')
 
+route.delete('/policies/{id}', async (request: any) => {
+  return response.json(deletePolicyRecord(Number(request.params.id), await resolveActor(request)))
+}).middleware('auth').middleware('operator')
+
 route.post('/policies/{id}/assign', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as { targetType: 'host' | 'role' | 'platform' | 'all', targetValue: string }
+  const body = await readJsonBody(request, SMALL) as { targetType?: unknown, targetValue?: unknown }
   return response.json({ policy: assignPolicyRecord(Number(request.params.id), body, await resolveActor(request)) })
 }).parseBody(false).middleware('auth').middleware('operator')
+
+route.delete('/policies/{id}/assignments/{assignmentId}', async (request: any) => {
+  return response.json({ policy: unassignPolicyRecord(Number(request.params.id), Number(request.params.assignmentId), await resolveActor(request)) })
+}).middleware('auth').middleware('operator')
 
 route.get('/settings', () => {
   return response.json(getSettingsSnapshot())

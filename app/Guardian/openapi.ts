@@ -306,12 +306,16 @@ export function buildGuardianOpenApiSpec() {
       },
       '/api/operator/policies/{id}': {
         put: op('Update a scanning policy and queue host policy syncs', 'Operator Control Plane', OPERATOR_AUTH),
+        delete: op('Delete a scanning policy that is not assigned', 'Operator Control Plane', OPERATOR_AUTH),
       },
       '/api/operator/policies/{id}/diff': {
         post: op('Preview field-level changes before saving a policy', 'Operator Control Plane', OPERATOR_AUTH),
       },
       '/api/operator/policies/{id}/assign': {
         post: op('Assign a policy to a host, role, platform, or all hosts', 'Operator Control Plane', OPERATOR_AUTH),
+      },
+      '/api/operator/policies/{id}/assignments/{assignmentId}': {
+        delete: op('Remove a policy assignment and queue syncs for the hosts it governed', 'Operator Control Plane', OPERATOR_AUTH),
       },
       '/api/operator/settings': {
         get: op('Read public-safe Guardian operator settings (secrets redacted)', 'Operator Control Plane', VIEWER_AUTH),

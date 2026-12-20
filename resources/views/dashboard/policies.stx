@@ -6,6 +6,13 @@ import { listPoliciesWithAssignments } from '../../../app/Guardian/operator-api'
 const pageTitle = 'Policies'
 const navKey = 'policies'
 const policies = listPoliciesWithAssignments()
+
+// Policy names and assignment targets are operator text, so they never go into an event-handler
+// attribute, where the browser decodes them before the handler runs. Handlers take ids; the
+// names travel in the client payload, which stx escapes for a script context.
+const policyNames = Object.fromEntries(policies.map(p => [p.id, p.name]))
+const assignmentTargets = Object.fromEntries(policies.flatMap(p => p.assignments.map(a => [a.id, `${a.targetType} ${a.targetValue}`])))
+defineClientPayload({ policyNames, assignmentTargets })
 </script>
 <script client>
 const name = state('')
@@ -20,7 +27,6 @@ const simPathsText = state('/var/www/uploads/invoice.pdf\n/app/node_modules/pkg/
 const simFindingsText = state('ssh.password_auth')
 const simResult = state<Record<string, any> | null>(null)
 const simBusy = state(false)
-const message = state('')
 const errorMsg = state('')
 
 async function runPolicySimulation(): Promise<void> {
@@ -57,7 +63,6 @@ async function runPolicySimulation(): Promise<void> {
 
 async function createPolicy(): Promise<void> {
   errorMsg.set('')
-  message.set('')
   try {
     const exclusions = exclusionsText().split('\n').map(s => s.trim()).filter(Boolean)
     const res = await fetch('/api/operator/policies', {
@@ -74,9 +79,9 @@ async function createPolicy(): Promise<void> {
     })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error || `Failed (${res.status})`)
-    message.set(`Created policy "${data.policy.name}".`)
     name.set('')
     description.set('')
+    navigate('/dashboard/policies')
   }
   catch (err) {
     errorMsg.set(err instanceof Error ? err.message : 'Unable to create policy.')
@@ -87,7 +92,6 @@ async function assignPolicy(): Promise<void> {
   const pid = assignPolicyId()
   if (!pid) return
   errorMsg.set('')
-  message.set('')
   try {
     const res = await fetch(`/api/operator/policies/${pid}/assign`, {
       method: 'POST',
@@ -99,11 +103,51 @@ async function assignPolicy(): Promise<void> {
     })
     const data = await res.json()
     if (!res.ok) throw new Error(data.error || `Assignment failed (${res.status})`)
-    message.set(`Assigned policy #${pid} and queued host policy sync.`)
     assignPolicyId.set(null)
+    navigate('/dashboard/policies')
   }
   catch (err) {
     errorMsg.set(err instanceof Error ? err.message : 'Unable to assign policy.')
+  }
+}
+
+async function unassignPolicy(policyId: number, assignmentId: number): Promise<void> {
+  const target = assignmentTargets[assignmentId] ?? `assignment ${assignmentId}`
+  const ok = await stxConfirm(`Hosts covered by ${target} fall back to the next policy that covers them, or to none, and are told to sync.`, {
+    title: 'Remove this assignment?',
+    confirmText: 'Remove assignment',
+    type: 'warning',
+  })
+  if (!ok) return
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/policies/${policyId}/assignments/${assignmentId}`, { method: 'DELETE' })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Could not remove the assignment (${res.status})`)
+    navigate('/dashboard/policies')
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Could not remove the assignment.')
+  }
+}
+
+async function deletePolicy(policyId: number): Promise<void> {
+  const policyName = policyNames[policyId] ?? `policy ${policyId}`
+  const ok = await stxConfirm(`"${policyName}" is deleted for good. It is assigned to nothing, so no host changes.`, {
+    title: 'Delete this policy?',
+    confirmText: 'Delete policy',
+    type: 'warning',
+  })
+  if (!ok) return
+  errorMsg.set('')
+  try {
+    const res = await fetch(`/api/operator/policies/${policyId}`, { method: 'DELETE' })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || `Could not delete the policy (${res.status})`)
+    navigate('/dashboard/policies')
+  }
+  catch (err) {
+    errorMsg.set(err instanceof Error ? err.message : 'Could not delete the policy.')
   }
 }
 </script>
@@ -113,7 +157,6 @@ async function assignPolicy(): Promise<void> {
   <p class="mt-1 text-sm gd-muted">Configure scan surfaces, exclusions, fail-closed posture, and schedules, then assign policies to hosts or roles.</p>
 </div>
 
-<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
 <div class="grid gap-6 grid-cols-1 lg:grid-cols-3">
@@ -135,6 +178,9 @@ async function assignPolicy(): Promise<void> {
               <div class="flex gap-2 items-center">
                 <span class="gd-badge {{ pol.failClosed ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ pol.failClosed ? 'Fail-closed' : 'Fail-open' }}</span>
                 <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set({{ pol.id }})">Assign</button>
+                @if(pol.assignments.length === 0)
+                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="deletePolicy({{ pol.id }})">Delete</button>
+                @endif
               </div>
             </div>
             <div class="mt-2 text-xs gd-muted">
@@ -143,7 +189,10 @@ async function assignPolicy(): Promise<void> {
             @if(pol.assignments.length > 0)
               <div class="flex flex-wrap gap-1.5 mt-2">
                 @foreach(pol.assignments as a)
-                  <span class="gd-badge gd-badge-neutral">{{ a.targetType }}: {{ a.targetValue }}</span>
+                  <span class="inline-flex gap-1 items-center gd-badge gd-badge-neutral">
+                    {{ a.targetType }}: {{ a.targetValue }}
+                    <button type="button" class="gd-link" aria-label="Remove assignment {{ a.targetType }} {{ a.targetValue }}" @click="unassignPolicy({{ pol.id }}, {{ a.id }})">Remove</button>
+                  </span>
                 @endforeach
               </div>
             @endif

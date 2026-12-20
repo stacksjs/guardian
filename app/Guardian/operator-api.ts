@@ -7,9 +7,10 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { diffPolicies, parsePolicy } from '../../packages/core/src/policy'
-import { FINDING_CATEGORIES } from '../../packages/core/src/report'
+import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES } from '../../packages/core/src/report'
 import { listAuditLogs, recordAudit } from './audit'
 import { buildCorrelatedIncidents } from './correlation'
+import { POLICY_TARGET_TYPES, type PolicyTargetType, governingAssignment } from './ingest'
 import { computeHostRiskFromRecords, computeHostRiskScore, isFindingOpen, isHostStale, isSuppressionActive, parseUtcMs } from './risk-score'
 import { getSetting, getSettingsSnapshot, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
@@ -1255,103 +1256,217 @@ export function diffPolicyRecord(policyId: number, nextRaw: unknown) {
   }
 }
 
-export function updatePolicyRecord(policyId: number, nextRaw: unknown, actor: string) {
-  const { before, after, changes } = diffPolicyRecord(policyId, nextRaw)
-  const now = new Date().toISOString()
-  db.updateTable('policies')
-    .set({
-      name: after.name,
-      description: after.description ?? null,
-      surfaces: JSON.stringify(after.surfaces),
-      exclusions: JSON.stringify(after.exclusions),
-      fail_closed: after.failClosed,
-      limits: JSON.stringify(after.limits),
-      schedule: after.schedule,
-      suppressions: JSON.stringify(after.suppressions),
-      updated_at: now,
-    })
-    .where('id', '=', policyId)
-    .execute()
-
-  recordAudit({
-    actor,
-    action: 'policy.updated',
-    targetType: 'policy',
-    targetId: policyId,
-    metadata: { changedFields: changes.map(c => c.field), previousName: before.name },
-  })
-  return { policy: listPoliciesWithAssignments().find(p => p.id === policyId)!, changes }
+/** Each active host's governing policy, or null when no assignment covers it. */
+function governingPolicies(): Map<number, number | null> {
+  const assignments = db.selectFrom('policy_assignments').selectAll().get() as Array<Record<string, unknown>>
+  const hosts = db.selectFrom('hosts').selectAll().where('enrolment_state', '=', 'active').get() as Array<Record<string, unknown>>
+  return new Map(hosts.map((h) => {
+    const match = governingAssignment(h, assignments)
+    return [Number(h.id), match ? Number(match.policy_id) : null]
+  }))
 }
 
-export function assignPolicyRecord(
-  policyId: number,
-  input: { targetType: 'host' | 'role' | 'platform' | 'all', targetValue: string },
-  actor: string,
-) {
-  const policy = db.selectFrom('policies').selectAll().where('id', '=', policyId).first()
+/**
+ * Queue a `policy_sync` for each host, so it fetches its policy again. A host that already has one
+ * waiting gets no second: it fetches the policy as it stands when that one is delivered.
+ */
+function queuePolicySync(hostIds: Iterable<number>, actor: string, payload: Record<string, unknown>): number[] {
+  const waiting = new Set((db.selectFrom('host_commands')
+    .select(['host_id'])
+    .where('kind', '=', 'policy_sync')
+    .where('status', '=', 'pending')
+    .get() as Array<{ host_id: unknown }>).map(r => Number(r.host_id)))
+  const queued: number[] = []
+  for (const hostId of hostIds) {
+    if (waiting.has(hostId))
+      continue
+    HostCommand.create({
+      hostId,
+      kind: 'policy_sync',
+      payload: JSON.stringify(payload),
+      status: 'pending',
+      issuedBy: actor,
+      overrideSignature: false,
+    })
+    waiting.add(hostId)
+    queued.push(hostId)
+  }
+  return queued
+}
+
+/** Run a change to assignments, then sync the hosts whose governing policy it changed. */
+function reassigning(actor: string, policyId: number, change: () => void): number[] {
+  const before = governingPolicies()
+  change()
+  const after = governingPolicies()
+  const moved = [...after].filter(([hostId, governing]) => before.get(hostId) !== governing).map(([hostId]) => hostId)
+  return queuePolicySync(moved, actor, { policyId })
+}
+
+function requirePolicy(policyId: number): Record<string, unknown> {
+  const policy = db.selectFrom('policies').selectAll().where('id', '=', policyId).first() as Record<string, unknown> | undefined
   if (!policy)
     throw new HttpError(404, 'Policy not found')
-  if (!['host', 'role', 'platform', 'all'].includes(input.targetType))
-    throw new HttpError(422, 'targetType must be host, role, platform, or all.')
-  const targetValue = input.targetType === 'all' ? '*' : String(input.targetValue ?? '').trim()
+  return policy
+}
+
+/** The target an assignment names, checked: an enrolled host's id, a role, a platform, or every host. */
+function assignmentTarget(input: { targetType?: unknown, targetValue?: unknown }): { targetType: PolicyTargetType, targetValue: string } {
+  const targetType = input.targetType as PolicyTargetType
+  if (!POLICY_TARGET_TYPES.includes(targetType))
+    throw new HttpError(422, `targetType must be one of ${POLICY_TARGET_TYPES.join(', ')}.`)
+  if (targetType === 'all')
+    return { targetType, targetValue: '*' }
+  const targetValue = typeof input.targetValue === 'string' || typeof input.targetValue === 'number' ? String(input.targetValue).trim() : ''
   if (!targetValue)
     throw new HttpError(422, 'targetValue is required.')
+  if (targetType === 'host') {
+    const host = /^\d+$/.test(targetValue) ? db.selectFrom('hosts').select(['id']).where('id', '=', Number(targetValue)).first() : undefined
+    if (!host)
+      throw new HttpError(422, `No enrolled host has id "${targetValue}".`)
+  }
+  if (targetType === 'role' && !HOST_ROLES.includes(targetValue as typeof HOST_ROLES[number]))
+    throw new HttpError(422, `role must be one of ${HOST_ROLES.join(', ')}.`)
+  if (targetType === 'platform' && !HOST_PLATFORMS.includes(targetValue as typeof HOST_PLATFORMS[number]))
+    throw new HttpError(422, `platform must be one of ${HOST_PLATFORMS.join(', ')}.`)
+  return { targetType, targetValue }
+}
+
+/**
+ * Save an edited policy and queue a sync to every host it governs. Renaming it onto another
+ * policy's name is refused; an edit that changes nothing writes and syncs nothing.
+ */
+export function updatePolicyRecord(policyId: number, nextRaw: unknown, actor: string) {
+  const { before, after, changes } = diffPolicyRecord(policyId, nextRaw)
+  if (changes.length === 0)
+    return { policy: listPoliciesWithAssignments().find(p => p.id === policyId)!, changes, syncedHosts: [] as number[] }
+  if (after.name !== before.name) {
+    const taken = db.selectFrom('policies').select(['id']).where('name', '=', after.name).first() as { id?: unknown } | undefined
+    if (taken && Number(taken.id) !== policyId)
+      throw new HttpError(409, `A policy named "${after.name}" already exists.`)
+  }
+
+  const now = new Date().toISOString()
+  let syncedHosts: number[] = []
+  db.transaction(() => {
+    db.updateTable('policies')
+      .set({
+        name: after.name,
+        description: after.description ?? null,
+        surfaces: JSON.stringify(after.surfaces),
+        exclusions: JSON.stringify(after.exclusions),
+        fail_closed: after.failClosed,
+        limits: JSON.stringify(after.limits),
+        schedule: after.schedule,
+        suppressions: JSON.stringify(after.suppressions),
+        updated_at: now,
+      })
+      .where('id', '=', policyId)
+      .execute()
+
+    const governed = [...governingPolicies()].filter(([, governing]) => governing === policyId).map(([hostId]) => hostId)
+    syncedHosts = queuePolicySync(governed, actor, { policyId })
+
+    recordAudit({
+      actor,
+      action: 'policy.updated',
+      targetType: 'policy',
+      targetId: policyId,
+      metadata: { changedFields: changes.map(c => c.field), previousName: before.name, syncedHosts: syncedHosts.length },
+    })
+  })
+  return { policy: listPoliciesWithAssignments().find(p => p.id === policyId)!, changes, syncedHosts }
+}
+
+/**
+ * Assign a policy to a host, a role, a platform or every host, replacing any policy that target
+ * had, and sync the hosts whose governing policy that changes.
+ */
+export function assignPolicyRecord(policyId: number, input: { targetType?: unknown, targetValue?: unknown }, actor: string) {
+  requirePolicy(policyId)
+  const { targetType, targetValue } = assignmentTarget(input)
 
   const now = new Date().toISOString()
   db.transaction(() => {
-    const existing = db.selectFrom('policy_assignments')
-      .selectAll()
-      .where('target_type', '=', input.targetType)
-      .where('target_value', '=', targetValue)
-      .first() as { id?: number } | undefined
-
-    if (existing?.id) {
-      db.updateTable('policy_assignments')
-        .set({ policy_id: policyId, assigned_by: actor, updated_at: now })
-        .where('id', '=', existing.id)
-        .execute()
-    }
-    else {
-      db.insertInto('policy_assignments').values({
-        policy_id: policyId,
-        target_type: input.targetType,
-        target_value: targetValue,
-        assigned_by: actor,
-        uuid: crypto.randomUUID(),
-        created_at: now,
-        updated_at: now,
-      }).execute()
-    }
-
-    // Queue policy_sync commands for affected hosts
-    const hosts = db.selectFrom('hosts').select(['id', 'role', 'platform']).where('enrolment_state', '=', 'active').get() as Array<Record<string, unknown>>
-    for (const h of hosts) {
-      const matches = input.targetType === 'all'
-        || (input.targetType === 'host' && String(h.id) === targetValue)
-        || (input.targetType === 'role' && String(h.role) === targetValue)
-        || (input.targetType === 'platform' && String(h.platform) === targetValue)
-      if (matches) {
-        HostCommand.create({
-          hostId: Number(h.id),
-          kind: 'policy_sync',
-          payload: JSON.stringify({ policyId }),
-          status: 'pending',
-          issuedBy: actor,
-          overrideSignature: false,
-        })
+    const syncedHosts = reassigning(actor, policyId, () => {
+      const existing = db.selectFrom('policy_assignments')
+        .selectAll()
+        .where('target_type', '=', targetType)
+        .where('target_value', '=', targetValue)
+        .first() as { id?: number } | undefined
+      if (existing?.id) {
+        db.updateTable('policy_assignments')
+          .set({ policy_id: policyId, assigned_by: actor, updated_at: now })
+          .where('id', '=', existing.id)
+          .execute()
       }
-    }
+      else {
+        db.insertInto('policy_assignments').values({
+          policy_id: policyId,
+          target_type: targetType,
+          target_value: targetValue,
+          assigned_by: actor,
+          uuid: crypto.randomUUID(),
+          created_at: now,
+          updated_at: now,
+        }).execute()
+      }
+    })
 
     recordAudit({
       actor,
       action: 'policy.assigned',
       targetType: 'policy',
       targetId: policyId,
-      metadata: { targetType: input.targetType, targetValue },
+      metadata: { targetType, targetValue, syncedHosts: syncedHosts.length },
     })
   })
 
   return listPoliciesWithAssignments().find(p => p.id === policyId)!
+}
+
+/** Remove one of a policy's assignments and sync the hosts that fall to another policy, or none. */
+export function unassignPolicyRecord(policyId: number, assignmentId: number, actor: string) {
+  requirePolicy(policyId)
+  const assignment = db.selectFrom('policy_assignments').selectAll().where('id', '=', assignmentId).first() as Record<string, unknown> | undefined
+  if (!assignment || Number(assignment.policy_id) !== policyId)
+    throw new HttpError(404, 'This policy has no such assignment.')
+
+  db.transaction(() => {
+    const syncedHosts = reassigning(actor, policyId, () => {
+      db.deleteFrom('policy_assignments').where('id', '=', assignmentId).execute()
+    })
+    recordAudit({
+      actor,
+      action: 'policy.unassigned',
+      targetType: 'policy',
+      targetId: policyId,
+      metadata: { targetType: String(assignment.target_type), targetValue: String(assignment.target_value), syncedHosts: syncedHosts.length },
+    })
+  })
+
+  return listPoliciesWithAssignments().find(p => p.id === policyId)!
+}
+
+/** Delete a policy that nothing is assigned to; one still assigned must be unassigned first. */
+export function deletePolicyRecord(policyId: number, actor: string): { deleted: true, policyId: number } {
+  const policy = requirePolicy(policyId)
+  const assigned = db.selectFrom('policy_assignments').selectAll().where('policy_id', '=', policyId).get() as Array<Record<string, unknown>>
+  if (assigned.length > 0) {
+    const targets = assigned.map(a => `${String(a.target_type)} ${String(a.target_value)}`).join(', ')
+    throw new HttpError(409, `Policy "${String(policy.name)}" is still assigned (${targets}); unassign it first.`)
+  }
+  db.transaction(() => {
+    db.deleteFrom('policies').where('id', '=', policyId).execute()
+    recordAudit({
+      actor,
+      action: 'policy.deleted',
+      targetType: 'policy',
+      targetId: policyId,
+      metadata: { name: String(policy.name) },
+    })
+  })
+  return { deleted: true, policyId }
 }
 
 export function listEnrolmentTokens() {

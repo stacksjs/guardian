@@ -9,8 +9,10 @@ export type Severity = typeof SEVERITIES[number]
 export type DetectionSource = 'clamav' | 'guardian' | 'malwarebazaar' | 'heuristic'
 export type DetectionAction = 'reported' | 'blocked' | 'quarantined' | 'deleted'
 export type ScanTrigger = 'manual' | 'scheduled' | 'upload' | 'realtime' | 'mail'
-export type HostPlatform = 'linux' | 'macos' | 'windows'
-export type HostRole = 'server' | 'desktop'
+export const HOST_PLATFORMS = ['linux', 'macos', 'windows'] as const
+export type HostPlatform = typeof HOST_PLATFORMS[number]
+export const HOST_ROLES = ['server', 'desktop'] as const
+export type HostRole = typeof HOST_ROLES[number]
 
 /** Host-check categories, exactly as `zav host` reports them (zav's `src/host/finding.zig`). */
 export const FINDING_CATEGORIES = ['malware', 'process', 'network', 'kernel', 'boot', 'persistence', 'access', 'credential', 'privilege', 'hardening', 'container', 'integrity', 'vulnerability'] as const

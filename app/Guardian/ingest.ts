@@ -15,7 +15,7 @@
  */
 import { createHash } from 'node:crypto'
 import { HttpError } from '@stacksjs/error-handling'
-import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
+import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { notifyAlertSafely } from './alerts'
 import { isSuppressionActive, parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
@@ -159,8 +159,8 @@ export interface Enrolment {
 export function enrolHost(input: EnrolInput): Enrolment {
   const token = text(input.token, 'token', 128)!
   const name = text(input.name, 'name', 255)!
-  const platform = oneOf(input.platform, 'platform', ['linux', 'macos', 'windows'] as const)
-  const role = oneOf(input.role, 'role', ['server', 'desktop'] as const, 'server')
+  const platform = oneOf(input.platform, 'platform', HOST_PLATFORMS)
+  const role = oneOf(input.role, 'role', HOST_ROLES, 'server')
   const agentVersion = text(input.agentVersion, 'agentVersion', 40, false)
   const nodeId = text(input.nodeId, 'nodeId', 64, false) ?? crypto.randomUUID()
 
@@ -407,6 +407,23 @@ export function ackHostCommand(
   return { id: commandId, status }
 }
 
+export const POLICY_TARGET_TYPES = ['host', 'role', 'platform', 'all'] as const
+export type PolicyTargetType = typeof POLICY_TARGET_TYPES[number]
+
+/**
+ * The assignment that governs a host: one naming the host, else its role's, its platform's, then
+ * the one for every host. Policy pages, syncs and the host's own fetch all go by this.
+ */
+export function governingAssignment<T extends { target_type?: unknown, target_value?: unknown }>(
+  host: { id?: unknown, role?: unknown, platform?: unknown },
+  assignments: readonly T[],
+): T | undefined {
+  return assignments.find(a => a.target_type === 'host' && String(a.target_value) === String(host.id))
+    ?? assignments.find(a => a.target_type === 'role' && String(a.target_value) === String(host.role))
+    ?? assignments.find(a => a.target_type === 'platform' && String(a.target_value) === String(host.platform))
+    ?? assignments.find(a => a.target_type === 'all')
+}
+
 /** Effective policy plus active (unexpired) finding suppressions assigned to an enrolled host. */
 export function resolveHostPolicy(host: HostRow): {
   policy: Record<string, unknown> | null
@@ -414,10 +431,7 @@ export function resolveHostPolicy(host: HostRow): {
 } {
   const hostId = host.id as number
   const assignments = db.selectFrom('policy_assignments').selectAll().get() as Array<Record<string, unknown>>
-  const match = assignments.find(a => a.target_type === 'host' && String(a.target_value) === String(hostId))
-    ?? assignments.find(a => a.target_type === 'role' && String(a.target_value) === String(host.role))
-    ?? assignments.find(a => a.target_type === 'platform' && String(a.target_value) === String(host.platform))
-    ?? assignments.find(a => a.target_type === 'all')
+  const match = governingAssignment({ id: hostId, role: host.role, platform: host.platform }, assignments)
 
   let policy: Record<string, unknown> | null = null
   if (match?.policy_id) {

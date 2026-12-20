@@ -68,6 +68,12 @@ policy merged over the host's own `policy.local.json`. The local exclusions and 
 kept, and every other field follows the server. Guardian never writes `policy.local.json`, and
 until the first sync it applies on its own. `guardian doctor` fails when either file is invalid.
 
+A host takes the policy assigned to it by id, else the one for its role, then its platform, then
+the one for every host. Editing a policy queues a `policy_sync` for every host it governs, and
+assigning or unassigning one queues it for the hosts whose policy that changes; a host with a sync
+already waiting gets no second one. A host no assignment covers runs on its local policy alone. A
+policy can be deleted only once nothing is assigned to it.
+
 The daemon ticks every 30 seconds by default, give or take 10% so a fleet does not poll in step.
 A tick never stops the loop: a failure is logged in that tick's summary and the next one runs.
 Requests to the server time out after 30 seconds, and a feed update after five minutes. An
