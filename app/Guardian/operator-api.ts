@@ -22,10 +22,10 @@ import {
   addSiteExclusion,
   evaluateGraduationChecklist,
   exactPathPattern,
-  getOrCreateSiteGraduation,
   graduateSiteToBlocking,
   renderExclusionConfigPatch,
   rollbackSiteToDetection,
+  siteGraduation,
   updateSiteGraduationChecks,
 } from './waf-enforcement'
 import { listFederatedNodes } from './waf-federation'
@@ -1090,7 +1090,7 @@ export function getWafOverview(filter: { site?: string } = {}) {
 
   const sites = [...siteNames].sort().map((site) => {
     const siteEvents = events.filter(e => String(e.site) === site)
-    const grad = getOrCreateSiteGraduation(site)
+    const grad = siteGraduation(site)
     const checklist = evaluateGraduationChecklist(grad)
 
     const ruleCounts = new Map<number, { ruleId: number, count: number, avgScore: number, samplePaths: Set<string>, messages: Set<string> }>()

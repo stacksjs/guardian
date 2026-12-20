@@ -362,32 +362,60 @@ export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs =
   }
 }
 
-/** Ensure a `waf_graduations` row exists for `site`, creating a detection-mode default if absent. */
-export function getOrCreateSiteGraduation(site: string, hostId: number | null = null): WafGraduationRecord {
-  const existing = db.selectFrom('waf_graduations').selectAll().where('site', '=', site).first() as Record<string, unknown> | undefined
-  if (existing)
-    return rowToGraduation(existing)
+/** When Guardian first recorded an event for `site`, by its own clock, or null if it never has. */
+function siteFirstRecordedAt(site: string): string | null {
+  const first = db.selectFrom('waf_events').select(['created_at']).where('site', '=', site).orderBy('id', 'asc').first() as { created_at?: unknown } | undefined
+  return first?.created_at ? String(first.created_at) : null
+}
 
-  const now = new Date().toISOString()
-  db.insertInto('waf_graduations').values({
+/** The detection-mode settings every site starts with, its clock running from its first event. */
+function defaultGraduationRow(site: string, hostId: number | null, detectionStartedAt: string | null, now: string): Record<string, unknown> {
+  return {
     site,
     host_id: hostId,
     mode: 'detection',
     paranoia_level: 1,
     inbound_threshold: 5,
     outbound_threshold: 4,
-    detection_started_at: now,
+    detection_started_at: detectionStartedAt,
     crs_gates_passed: false,
     fp_rate: 0,
     max_fp_rate: 0.01,
     min_detection_days: 7,
     exclusions: '[]',
     exclusions_reviewed: false,
-    uuid: crypto.randomUUID(),
     created_at: now,
     updated_at: now,
-  }).execute()
+  }
+}
 
+/**
+ * A site's graduation as it stands: its saved record, or, for a site no operator has changed yet,
+ * the detection-mode default it has until then (with id 0). Reading writes nothing, so a host's
+ * reports and an operator's page views cannot fill the table with site names.
+ */
+export function siteGraduation(site: string): WafGraduationRecord {
+  const existing = db.selectFrom('waf_graduations').selectAll().where('site', '=', site).first() as Record<string, unknown> | undefined
+  if (existing)
+    return rowToGraduation(existing)
+  const now = new Date().toISOString()
+  return rowToGraduation({ id: 0, ...defaultGraduationRow(site, null, siteFirstRecordedAt(site), now) })
+}
+
+/**
+ * A site's saved graduation record, saved from the default the first time it is changed. Only a
+ * site Guardian has recorded WAF events for can be saved this way; any other name is a 404. Two
+ * concurrent first changes save one row: the unique site index keeps the first.
+ */
+export function getOrCreateSiteGraduation(site: string, hostId: number | null = null): WafGraduationRecord {
+  const existing = db.selectFrom('waf_graduations').selectAll().where('site', '=', site).first() as Record<string, unknown> | undefined
+  if (existing)
+    return rowToGraduation(existing)
+
+  const firstRecordedAt = siteFirstRecordedAt(site)
+  if (!firstRecordedAt)
+    throw new HttpError(404, `No WAF events have been recorded for site ${site}.`)
+  db.insertOrIgnore('waf_graduations', { ...defaultGraduationRow(site, hostId, firstRecordedAt, new Date().toISOString()), uuid: crypto.randomUUID() })
   const created = db.selectFrom('waf_graduations').selectAll().where('site', '=', site).first() as Record<string, unknown>
   return rowToGraduation(created)
 }

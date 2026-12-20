@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { listAuditLogs } from '../../app/Guardian/audit'
-import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestWafEvents } from '../../app/Guardian/ingest'
+import { getWafOverview } from '../../app/Guardian/operator-api'
+import { authenticateHost, createEnrolmentToken, enrolHost, ingestCveExposure, ingestWafEvents } from '../../app/Guardian/ingest'
 import { approveVirtualPatch, proposeVirtualPatchesForHost, rollbackVirtualPatch } from '../../app/Guardian/virtual-patch'
 import {
   addSiteExclusion,
@@ -14,6 +15,7 @@ import {
   isSafePattern,
   renderWafConfig,
   rollbackSiteToDetection,
+  siteGraduation,
   updateSiteGraduationChecks,
   validateExclusion,
 } from '../../app/Guardian/waf-enforcement'
@@ -219,8 +221,26 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
 })
 
 describe('WAF detection-to-enforcement workflow (P10.11)', () => {
+  let firstEventRecordedAt = ''
+
   beforeAll(async () => {
     await freshDatabase()
+    const host = authenticateHost(enrolHost({ token: createEnrolmentToken('workflow'), name: 'waf-workflow-edge', platform: 'linux', role: 'server' }).credential)!
+    ingestWafEvents(host, [{ eventId: 'checkout-1', occurredAt: new Date().toISOString(), site: 'checkout.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.20', method: 'POST', path: '/api/editor/save', messages: [] }])
+    ingestWafEvents(host, [{ eventId: 'checkout-2', occurredAt: new Date().toISOString(), site: 'checkout.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.21', method: 'POST', path: '/api/editor/save', messages: [] }])
+    firstEventRecordedAt = String((db.selectFrom('waf_events').select(['created_at']).where('event_id', '=', 'checkout-1').first() as { created_at: string }).created_at)
+  })
+
+  it('reads a site\'s graduation without saving it, and saves one only for a site it has seen', () => {
+    const viewed = getWafOverview({ site: 'checkout.example' })
+    expect(viewed.sites.map(s => s.mode)).toEqual(['detection'])
+    getWafOverview()
+    expect(Number(db.selectFrom('waf_graduations').count())).toBe(0)
+    // The detection clock runs from the site's first recorded event, not from when it was viewed.
+    expect(siteGraduation('checkout.example')).toMatchObject({ id: 0, mode: 'detection', detectionStartedAt: firstEventRecordedAt })
+    expect(() => getOrCreateSiteGraduation('never-seen.example')).toThrow('No WAF events have been recorded for site never-seen.example.')
+    expect(() => addSiteExclusion('never-seen.example', { ruleId: 942100, reason: 'nothing to exclude' }, 'ops@example.com')).toThrow('No WAF events')
+    expect(Number(db.selectFrom('waf_graduations').count())).toBe(0)
   })
 
   it('rejects unsafe regexes and escapes SecLang injection attempts', () => {
@@ -239,6 +259,9 @@ describe('WAF detection-to-enforcement workflow (P10.11)', () => {
     const site = 'checkout.example'
     const initial = getOrCreateSiteGraduation(site)
     expect(initial.mode).toBe('detection')
+    expect(initial.id).toBeGreaterThan(0)
+    expect(initial.detectionStartedAt).toBe(firstEventRecordedAt)
+    expect(getOrCreateSiteGraduation(site).id).toBe(initial.id)
 
     // False positive on /api/editor triggered rule 941100
     expect(isEventExcluded(941100, '/api/editor/save', initial.exclusions)).toBe(false)
