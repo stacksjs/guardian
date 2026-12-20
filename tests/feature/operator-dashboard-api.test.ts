@@ -265,6 +265,27 @@ describe.skipIf(onPostgres)('operator dashboard API routes (P10.06-P10.14)', () 
     const qResult = await queued.json<{ commandIds: number[] }>()
     expect(qResult.commandIds.length).toBe(1)
 
+    // While the restore waits for the host, the item takes no second command, not even a delete.
+    const second = await http.post('/api/operator/quarantine/delete', {
+      actingAs: operator,
+      body: { ids: [qId], confirmed: true, expectedCount: 1, reason: 'Changed my mind' },
+    })
+    expect(second.status).toBe(409)
+    const doubled = await http.post('/api/operator/quarantine/restore', {
+      actingAs: operator,
+      body: { ids: [qId, qId], confirmed: true, expectedCount: 2, overrideSignature: true, reason: 'Verified EICAR drill' },
+    })
+    expect(doubled.status).toBe(422)
+    expect(HostCommand.where('host_id', hostId).where('kind', 'quarantine_delete').count()).toBe(0)
+
+    // An item no enrolled host holds would wait for an agent forever: refused, and left as it was.
+    const orphan = QuarantineItem.create({ storedAt: 'quarantine/orphan.quar', originalPath: '/tmp/orphan.bin', size: 1, state: 'held' })
+    const hostless = await http.post('/api/operator/quarantine/delete', {
+      actingAs: operator,
+      body: { ids: [Number(orphan.id)], confirmed: true, expectedCount: 1, reason: 'cleanup' },
+    })
+    expect(hostless.status).toBe(409)
+    expect(QuarantineItem.find(Number(orphan.id))!.deletedBy ?? null).toBeNull()
 
     // Host polls commands and acknowledges completion -> QuarantineItem flips to restored
     const poll = await http.get('/api/hosts/commands', { headers: { Authorization: `Bearer ${hostCredential}` } })

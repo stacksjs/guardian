@@ -363,6 +363,29 @@ export function listQuarantineItems(filter: { state?: string, hostId?: number } 
   })
 }
 
+/** Quarantine item id to the kind of its restore or delete command still waiting for the host. */
+function openQuarantineCommands(): Map<number, string> {
+  const rows = db.selectFrom('host_commands')
+    .select(['kind', 'payload'])
+    .where('kind', 'in', ['quarantine_restore', 'quarantine_delete'])
+    .where('status', 'in', ['pending', 'delivered'])
+    .get() as Array<{ kind: string, payload: unknown }>
+  const open = new Map<number, string>()
+  for (const row of rows) {
+    let payload: { quarantineItemId?: unknown } | null = null
+    try {
+      payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload as typeof payload
+    }
+    catch {
+      continue
+    }
+    const itemId = Number(payload?.quarantineItemId)
+    if (Number.isInteger(itemId) && itemId > 0)
+      open.set(itemId, String(row.kind))
+  }
+  return open
+}
+
 export interface QuarantineCommandInput {
   action: 'restore' | 'delete'
   ids: number[]
@@ -387,6 +410,8 @@ export function queueQuarantineAction(input: QuarantineCommandInput): {
 } {
   if (!Array.isArray(input.ids) || input.ids.length === 0)
     throw new HttpError(422, 'Select at least one quarantine item.')
+  if (new Set(input.ids).size !== input.ids.length)
+    throw new HttpError(422, 'Each quarantine item can be selected only once.')
   if (!input.confirmed || input.expectedCount !== input.ids.length)
     throw new HttpError(422, `Confirmation required: expectedCount must equal ${input.ids.length} and confirmed must be true.`)
 
@@ -398,6 +423,10 @@ export function queueQuarantineAction(input: QuarantineCommandInput): {
       throw new HttpError(404, `Quarantine item ${id} not found.`)
     if (item.state !== 'held')
       throw new HttpError(409, `Quarantine item ${id} is already ${item.state}.`)
+    // Only an enrolled host's agent can restore or delete the file; nothing would carry the
+    // command out, and the item would wait for it forever.
+    if (item.hostId <= 0)
+      throw new HttpError(409, `Quarantine item ${id} is not held by an enrolled host, so no agent can ${input.action} it.`)
     return item
   })
 
@@ -414,25 +443,31 @@ export function queueQuarantineAction(input: QuarantineCommandInput): {
   const affectedHosts = new Set<number>()
 
   db.transaction(() => {
+    // An item already waiting for a restore or delete gets no second command: the two could
+    // otherwise both be queued, and the host would carry out whichever it reached first.
+    const waiting = openQuarantineCommands()
     for (const item of selected) {
-      if (item.hostId > 0) {
-        affectedHosts.add(item.hostId)
-        const cmd = HostCommand.create({
-          hostId: item.hostId,
-          kind: input.action === 'restore' ? 'quarantine_restore' : 'quarantine_delete',
-          payload: JSON.stringify({
-            quarantineItemId: item.id,
-            storedAt: item.storedAt,
-            originalPath: item.originalPath,
-            sha256: item.sha256,
-          }),
-          status: 'pending',
-          issuedBy: input.actor,
-          reason: input.reason?.trim() || null,
-          overrideSignature: Boolean(input.overrideSignature),
-        })
-        commandIds.push(Number(cmd.id))
-      }
+      const open = waiting.get(item.id)
+      if (open)
+        throw new HttpError(409, `Quarantine item ${item.id} already has a ${open === 'quarantine_restore' ? 'restore' : 'delete'} waiting for its host.`)
+    }
+    for (const item of selected) {
+      affectedHosts.add(item.hostId)
+      const cmd = HostCommand.create({
+        hostId: item.hostId,
+        kind: input.action === 'restore' ? 'quarantine_restore' : 'quarantine_delete',
+        payload: JSON.stringify({
+          quarantineItemId: item.id,
+          storedAt: item.storedAt,
+          originalPath: item.originalPath,
+          sha256: item.sha256,
+        }),
+        status: 'pending',
+        issuedBy: input.actor,
+        reason: input.reason?.trim() || null,
+        overrideSignature: Boolean(input.overrideSignature),
+      })
+      commandIds.push(Number(cmd.id))
 
       if (input.action === 'restore') {
         db.updateTable('quarantine_items')
