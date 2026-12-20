@@ -852,3 +852,30 @@ describe('a policy file that will not load', () => {
     }
   })
 })
+
+describe('scan progress', () => {
+  it('is drawn in place on a terminal, cleared at the end, and never written as lines', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-progress-'))
+    for (let i = 0; i < 50; i++)
+      fs.writeFileSync(path.join(dir, `file-${i}.txt`), 'x'.repeat(1024))
+    try {
+      const lines: string[] = []
+      const drawn: Array<string | null> = []
+      const res = await runScanCommand([dir], {}, { dataDir: path.join(dir, '.guardian'), stderr: line => lines.push(line), progress: line => drawn.push(line) })
+      expect(res.data.files).toBe(50)
+      expect(lines.filter(l => l.startsWith('Scanning:'))).toEqual([])
+      // Throttled: far fewer redraws than files, the first at once, and the line cleared after.
+      expect(drawn.length).toBeGreaterThanOrEqual(2)
+      expect(drawn.length).toBeLessThan(50)
+      expect(drawn[0]).toMatch(/^Scanning: 1 file\(s\)/)
+      expect(drawn.at(-1)).toBeNull()
+
+      const quiet: Array<string | null> = []
+      await runScanCommand([dir], { json: true }, { dataDir: path.join(dir, '.guardian'), progress: line => quiet.push(line) })
+      expect(quiet).toEqual([])
+    }
+    finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

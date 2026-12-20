@@ -52,6 +52,11 @@ export interface CliContext {
   fetchImpl?: typeof fetch
   stdout?: (line: string) => void
   stderr?: (line: string) => void
+  /**
+   * Shows one line of progress in place of the last, or clears it with null. Set only when
+   * stderr is a terminal: piped or logged output gets no progress at all.
+   */
+  progress?: (line: string | null) => void
   /** The environment to read; defaults to `process.env`. */
   env?: Record<string, string | undefined>
   /** Reads standard input to its end; defaults to reading `process.stdin`. */
@@ -115,9 +120,14 @@ export function processCliContext(ctx: CliContext = {}): CliContext {
   return {
     stdout: line => process.stdout.write(`${line}\n`),
     stderr: line => process.stderr.write(`${line}\n`),
+    // Carriage return and erase-line, so each update replaces the last on the same line.
+    ...(process.stderr.isTTY ? { progress: (line: string | null) => process.stderr.write(line === null ? '\r\x1B[2K' : `\r\x1B[2K${line.slice(0, Math.max(20, (process.stderr.columns || 80) - 1))}`) } : {}),
     ...ctx,
   }
 }
+
+/** How often scan progress is redrawn: often enough to look live, rarely enough to cost nothing. */
+const PROGRESS_INTERVAL_MS = 100
 
 export function resolveDataDir(ctx: CliContext = {}): string {
   return path.resolve(ctx.dataDir ?? process.env.GUARDIAN_DATA_DIR ?? path.join(os.homedir(), '.guardian'))
@@ -301,14 +311,27 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
       })
     }
     else {
-      report = await engine.scanPaths(targets, {
-        exclude: exclusions,
-        policy,
-        onProgress: (p) => {
-          if (!options.json && ctx.stderr)
-            ctx.stderr(`Scanning: ${p.filesScanned} file(s), ${formatBytes(p.bytesScanned)} (${path.basename(p.currentPath)})`)
-        },
-      })
+      const progress = options.json ? undefined : ctx.progress
+      let drawnAt = 0
+      try {
+        report = await engine.scanPaths(targets, {
+          exclude: exclusions,
+          policy,
+          onProgress: progress
+            ? (p) => {
+                const now = Date.now()
+                if (now - drawnAt < PROGRESS_INTERVAL_MS)
+                  return
+                drawnAt = now
+                progress(`Scanning: ${p.filesScanned} file(s), ${formatBytes(p.bytesScanned)} (${path.basename(p.currentPath)})`)
+              }
+            : undefined,
+        })
+      }
+      finally {
+        if (drawnAt > 0)
+          progress?.(null)
+      }
     }
 
     if (options.quarantine && report.detections.length > 0) {
