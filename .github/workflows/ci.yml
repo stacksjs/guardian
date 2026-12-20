@@ -240,3 +240,68 @@ jobs:
           GUARDIAN_ZAV_BIN: ${{ env.ZAV_DIR }}/zig-out/bin/zav
           GUARDIAN_ZAV_FFI_MODULE: ${{ env.ZAV_DIR }}/ts/index.ts
         run: bun test ./tests/feature/feed.test.ts ./tests/feature/native-ffi-and-fsevents.test.ts
+
+  # The desktop app's native paths run only on macOS: zav's FSEvents watcher
+  # under the desktop agent, libzav through bun:ffi, the Endpoint Security
+  # launcher built with clang, and the privacy manifest read with plutil.
+  # GUARDIAN_REQUIRE_ZAV fails the run if the engine is missing, instead of
+  # letting the engine's tests skip.
+  macos:
+    name: macOS Desktop
+    needs: [lint, typecheck]
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      ZIG_VERSION: '0.17.0-dev.1857+3c46da14d'
+      ZAV_REF: 900d799b360db200a1b514b11cf1bb3f6c197064
+      ZAV_DIR: ${{ github.workspace }}/.engine/zig-anti-virus
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Checkout zig-anti-virus
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: zig-utils/zig-anti-virus
+          ref: ${{ env.ZAV_REF }}
+          path: .engine/zig-anti-virus
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Build zav and libzav
+        working-directory: .engine/zig-anti-virus
+        run: zig build && zig build lib -Doptimize=fast
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@cdb82193cb344c2b881a88ea79f88243f5522e0f # v0.11.75
+        with:
+          install: 'false'
+
+      - name: Use cached node_modules
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            node-modules-${{ runner.os }}-
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Set Application Key
+        run: bun buddy key:generate
+
+      - name: Migrate the database
+        run: bun buddy migrate
+
+      - name: Desktop and native suites
+        env:
+          GUARDIAN_REQUIRE_ZAV: '1'
+          GUARDIAN_ZAV_REPO: ${{ env.ZAV_DIR }}
+          GUARDIAN_ZAV_BIN: ${{ env.ZAV_DIR }}/zig-out/bin/zav
+          GUARDIAN_ZAV_FFI_MODULE: ${{ env.ZAV_DIR }}/ts/index.ts
+        run: bun test ./tests/feature/native-ffi-and-fsevents.test.ts ./tests/unit/desktop-agent.test.ts ./tests/unit/desktop-supervisor.test.ts ./tests/unit/endpoint-security.test.ts
