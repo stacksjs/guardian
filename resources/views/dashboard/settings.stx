@@ -225,7 +225,7 @@ async function saveSettings(): Promise<void> {
   }
 }
 </script>
-@if(!loadError)
+@if(settings && alertConfig)
 <div class="mb-6">
   <h1 class="font-semibold text-2xl tracking-tight">Settings and audit log</h1>
   <p class="mt-1 text-sm gd-muted">Configure stale host detection, correlation windows, and federated zig-waf controller credentials.</p>

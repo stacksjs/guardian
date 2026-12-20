@@ -110,7 +110,7 @@ async function rollbackPatch(id: number): Promise<void> {
   }
 }
 </script>
-@if(!loadError)
+@if(cveData)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">CVE exposure</h1>

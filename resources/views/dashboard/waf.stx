@@ -28,7 +28,6 @@ const { data: page, loadError } = await loadPageDataAsync('web firewall data', a
 const wafData = page?.wafData ?? { sites: [] as ReturnType<typeof getWafOverview>['sites'], recentEvents: [] as ReturnType<typeof getWafOverview>['recentEvents'] }
 const fleet = page?.fleet ?? { configured: true, nodes: [] }
 const exclusionSamples = page?.exclusionSamples ?? []
-const sharedConsole = page?.sharedConsole
 const recentEvents = wafData.recentEvents
 // What Guardian would deploy for each site: rendered from the site's mode, thresholds and recorded
 // exclusions. It is applied through a reviewed config change, never edited here.
@@ -213,8 +212,8 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   }
 }
 </script>
-@if(!loadError)
-<style>{!! sharedConsole.tokensCss !!}</style>
+@if(page)
+<style>{!! page.sharedConsole.tokensCss !!}</style>
 
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
@@ -424,7 +423,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
     <div role="alert" class="p-3 text-xs rounded gd-badge-danger">{{ fleet.error }}</div>
   @else
     <div class="waf-console-host" data-upstream-component="FleetOverview">
-      {!! sharedConsole.fleetOverviewHtml !!}
+      {!! page.sharedConsole.fleetOverviewHtml !!}
     </div>
   @endif
 </div>

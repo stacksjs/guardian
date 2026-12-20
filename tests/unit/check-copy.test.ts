@@ -26,8 +26,8 @@ describe('the copy and STX hygiene check', () => {
   })
 
   it('allows only the listed raw output, in the file it is listed for', () => {
-    expect(checkFile('resources/views/dashboard/waf.stx', '<style>{!! sharedConsole.tokensCss !!}</style>')).toEqual([])
-    expect(checkFile('resources/views/dashboard/hosts.stx', '<div>{!! sharedConsole.tokensCss !!}</div>')).toHaveLength(1)
+    expect(checkFile('resources/views/dashboard/waf.stx', '<style>{!! page.sharedConsole.tokensCss !!}</style>')).toEqual([])
+    expect(checkFile('resources/views/dashboard/hosts.stx', '<div>{!! page.sharedConsole.tokensCss !!}</div>')).toHaveLength(1)
     expect(checkFile('resources/views/dashboard/waf.stx', '<div>{!! host.name !!}</div>')).toHaveLength(1)
   })
 })

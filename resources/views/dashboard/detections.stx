@@ -138,7 +138,7 @@ function closeDetail(): void {
   detailOpener = null
 }
 </script>
-@if(!loadError)
+@if(initial)
 <div class="flex flex-wrap gap-4 items-center justify-between mb-6">
   <div>
     <h1 class="font-semibold text-2xl tracking-tight">Detections</h1>

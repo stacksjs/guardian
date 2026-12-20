@@ -31,8 +31,8 @@ const RAW_OUTPUT_ALLOWED: Record<string, { expression: string, reason: string }[
     { expression: 'structuredData', reason: 'JSON built in the page from its own values, with every < escaped' },
   ],
   'resources/views/dashboard/waf.stx': [
-    { expression: 'sharedConsole.tokensCss', reason: 'zig-waf console CSS, vendored and digest-checked' },
-    { expression: 'sharedConsole.fleetOverviewHtml', reason: 'HTML rendered by the escaping FleetOverview template' },
+    { expression: 'page.sharedConsole.tokensCss', reason: 'zig-waf console CSS, vendored and digest-checked' },
+    { expression: 'page.sharedConsole.fleetOverviewHtml', reason: 'HTML rendered by the escaping FleetOverview template' },
   ],
   'resources/emails/order-confirmation.stx': [
     { expression: 'itemRows', reason: 'rows the sending code renders from the order, the scaffold email\'s contract' },
