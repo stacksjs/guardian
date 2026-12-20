@@ -205,6 +205,155 @@ type PathTest = (normalizedTarget: string) => boolean
 /** Compiled exclusion patterns, so a walk over many files builds each one once. */
 const compiledPatterns = new Map<string, PathTest>()
 
+// Glob pieces: a literal character, `?` (one character but `/`), `*` (any run without `/`),
+// `**` (any run at all) and `**/` (any run of whole leading folders, or none).
+const LIT = 0
+const ONE = 1
+const STAR = 2
+const ANY = 3
+const DIRS = 4
+const SLASH = 47
+
+/** How many matcher states one pattern may cache before it stops caching and steps directly. */
+const MAX_CACHED_STATES = 2048
+
+/**
+ * A glob as a matcher that reads each character of a path once, however the pattern is built:
+ * `**` and `*` translated to a regular expression backtrack, so a pattern such as
+ * `**\/**\/**\/x` took minutes on a deep path. It accepts exactly what that expression,
+ * `^(?:.*\/)?<glob>$`, accepted. States are sets of positions in the pattern, built as paths
+ * need them and cached, so a common pattern costs a table lookup per character; past
+ * `maxCachedStates` the rest are computed as they are reached, still once per character.
+ * The pattern is taken as written, with `/` separators.
+ */
+export function compileGlob(pattern: string, maxCachedStates = MAX_CACHED_STATES): PathTest {
+  // The same order of replacement as the expression it replaces: `**/`, then `**`, then `*`.
+  const marked = pattern
+    .replace(/\*\*\//g, '\u0001')
+    .replace(/\*\*/g, '\u0002')
+    .replace(/\*/g, '\u0003')
+    .replace(/\?/g, '\u0004')
+  // A leading `**/` stands for the expression's `^(?:.*\/)?`: the glob may match any tail of
+  // the path that starts a folder.
+  const kinds: number[] = [DIRS]
+  const codes: number[] = [0]
+  for (let i = 0; i < marked.length; i++) {
+    const code = marked.charCodeAt(i)
+    const kind = code === 1 ? DIRS : code === 2 ? ANY : code === 3 ? STAR : code === 4 ? ONE : LIT
+    kinds.push(kind)
+    codes.push(kind === LIT ? code : 0)
+  }
+  const end = kinds.length
+
+  // Character classes: 0 is `/`, 1 is any character the pattern does not name, and each
+  // literal the pattern names has its own.
+  const classOf = new Map<number, number>()
+  const classCode: number[] = [SLASH, -1]
+  for (let i = 0; i < end; i++) {
+    if (kinds[i] === LIT && codes[i] !== SLASH && !classOf.has(codes[i]!)) {
+      classOf.set(codes[i]!, classCode.length)
+      classCode.push(codes[i]!)
+    }
+  }
+  const classCount = classCode.length
+  const charClass = (code: number) => code === SLASH ? 0 : (classOf.get(code) ?? 1)
+
+  // Positions 0..end-1 wait before that piece, `end` has matched it all, and `end + 1 + k`
+  // is inside the folders of the `**/` at k, which leaves it on a `/`.
+  const closure = (seed: number[]): number[] => {
+    const seen = new Set<number>()
+    const work = [...seed]
+    while (work.length > 0) {
+      const state = work.pop()!
+      if (seen.has(state))
+        continue
+      seen.add(state)
+      if (state < end) {
+        const kind = kinds[state]
+        if (kind === STAR || kind === ANY)
+          work.push(state + 1)
+        else if (kind === DIRS)
+          work.push(state + 1, end + 1 + state)
+      }
+    }
+    return [...seen].sort((x, y) => x - y)
+  }
+
+  const step = (states: number[], cls: number): number[] => {
+    const next: number[] = []
+    for (const state of states) {
+      if (state < end) {
+        const kind = kinds[state]
+        if (kind === LIT) {
+          if (codes[state] === SLASH ? cls === 0 : cls >= 2 && classCode[cls] === codes[state])
+            next.push(state + 1)
+        }
+        else if (kind === ONE) {
+          if (cls !== 0)
+            next.push(state + 1)
+        }
+        else if (kind === STAR) {
+          if (cls !== 0)
+            next.push(state)
+        }
+        else if (kind === ANY) {
+          next.push(state)
+        }
+      }
+      else if (state > end) {
+        next.push(state)
+        if (cls === 0)
+          next.push(state - end)
+      }
+    }
+    return closure(next)
+  }
+
+  interface CachedState { states: number[], accepts: boolean, next: Int32Array }
+  const cache: CachedState[] = []
+  const ids = new Map<string, number>()
+  const cached = (states: number[]): number => {
+    const key = states.join(',')
+    const known = ids.get(key)
+    if (known !== undefined)
+      return known
+    if (cache.length >= maxCachedStates)
+      return -1
+    cache.push({ states, accepts: states.includes(end), next: new Int32Array(classCount).fill(-1) })
+    ids.set(key, cache.length - 1)
+    return cache.length - 1
+  }
+  const initial = closure([0])
+  const start = cached(initial)
+
+  return (target) => {
+    let id = start
+    let states = initial
+    for (let i = 0; i < target.length; i++) {
+      if (states.length === 0)
+        return false
+      const cls = charClass(target.charCodeAt(i))
+      if (id >= 0) {
+        const known = cache[id]!.next[cls]!
+        if (known >= 0) {
+          id = known
+          states = cache[known]!.states
+          continue
+        }
+        states = step(states, cls)
+        const added = cached(states)
+        cache[id]!.next[cls] = added
+        id = added
+      }
+      else {
+        states = step(states, cls)
+        id = ids.get(states.join(',')) ?? -1
+      }
+    }
+    return states.includes(end)
+  }
+}
+
 function compilePattern(pattern: string): PathTest {
   const cached = compiledPatterns.get(pattern)
   if (cached)
@@ -218,16 +367,7 @@ function compilePattern(pattern: string): PathTest {
       || target.endsWith(`/${normalizedPattern}`)
   }
   else {
-    const escaped = normalizedPattern
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*\*\//g, '\u0001')
-      .replace(/\*\*/g, '\u0002')
-      .replace(/\*/g, '[^/]*')
-      .replace(/\?/g, '[^/]')
-      .replace(/\u0001/g, '(?:.*/)?')
-      .replace(/\u0002/g, '.*')
-    const regex = new RegExp(`^(?:.*/)?${escaped}$`)
-    test = target => regex.test(target)
+    test = compileGlob(normalizedPattern)
   }
   compiledPatterns.set(pattern, test)
   return test
