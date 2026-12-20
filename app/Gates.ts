@@ -1,4 +1,3 @@
-import type { GateUser } from '@stacksjs/auth'
 import { defineGates } from '@stacksjs/auth'
 
 /**
@@ -27,23 +26,11 @@ export default defineGates({
    *   // User can edit settings
    * }
    */
+  // Guardian authorizes with roles (operator, viewer, auditor), checked by its route middleware,
+  // not with gates. The scaffold's example gates are gone: one admitted any @stacksjs.com address
+  // as an admin and another any signed-in account, and an unused gate that says yes is a grant
+  // waiting for its first caller.
   gates: {
-    /** Check if user can access admin area */
-    'access-admin': (user: GateUser | null) => {
-      return user?.email?.endsWith('@stacksjs.com') ?? false
-    },
-
-    /** Check if user can edit application settings */
-    'edit-settings': (user: GateUser | null) => {
-      // Add your logic here
-      return user !== null
-    },
-
-    /** Check if user can view dashboard */
-    'view-dashboard': (user: GateUser | null) => {
-      return user !== null
-    },
-
     /**
      * Whether a user may run a configured operation on a configured host
      * (stacksjs/stacks#960).
