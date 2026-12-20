@@ -59,6 +59,23 @@ describe('host enrolment', () => {
     expect(() => enrolHost({ token: createEnrolmentToken(), name: 'box-1', platform: 'linux' })).toThrow('already enrolled')
   })
 
+  it('enrols a revoked host\'s name again into that host, and refuses a node id another host holds', () => {
+    const first = enrol('box-reborn')
+    const nodeId = Host.find(first.hostId)!.nodeId
+    expect(() => enrolHost({ token: createEnrolmentToken(), name: 'box-elsewhere', platform: 'linux', nodeId })).toThrow(`Node id ${nodeId} already belongs to host box-reborn`)
+
+    revokeHost(first.hostId)
+    const again = enrolHost({ token: createEnrolmentToken(), name: 'box-reborn', platform: 'macos', role: 'desktop' })
+    // The same host, active again under a new credential, with its node id kept.
+    expect(again.hostId).toBe(first.hostId)
+    expect(again.nodeId).toBe(nodeId)
+    expect(authenticateHost(first.credential)).toBeNull()
+    expect(authenticateHost(again.credential)?.id).toBe(first.hostId)
+    const host = Host.find(first.hostId)!
+    expect([host.enrolmentState, host.platform, host.role, host.revokedAt]).toEqual(['active', 'macos', 'desktop', null])
+    expect(() => enrolHost({ token: createEnrolmentToken(), name: 'box-reborn', platform: 'linux' })).toThrow('already enrolled')
+  })
+
   it('checks what an operator asks of an enrolment token', () => {
     expect(parseEnrolmentTokenRequest({})).toEqual({ label: null, ttlHours: 24 })
     expect(parseEnrolmentTokenRequest({ label: 'rack-4', ttlHours: 720 })).toEqual({ label: 'rack-4', ttlHours: 720 })

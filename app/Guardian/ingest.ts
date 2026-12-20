@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto'
 import { HttpError } from '@stacksjs/error-handling'
 import { FINDING_CATEGORIES, HOST_PLATFORMS, HOST_ROLES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { notifyAlertSafely } from './alerts'
+import { recordAudit } from './audit'
 import { isSuppressionActive, parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
@@ -176,14 +177,19 @@ export interface Enrolment {
   feedKey: FeedKeyInfo | null
 }
 
-/** Exchange an enrolment token for a host and its credential (shown once). */
+/**
+ * Exchange an enrolment token for a host and its credential (shown once). A name held by a revoked
+ * host is enrolled again into that host, which keeps its history and node id unless the agent
+ * names another; a name held by a host that is not revoked, or a node id another host holds, is a
+ * conflict.
+ */
 export function enrolHost(input: EnrolInput): Enrolment {
   const token = text(input.token, 'token', 128)!
   const name = text(input.name, 'name', 255)!
   const platform = oneOf(input.platform, 'platform', HOST_PLATFORMS)
   const role = oneOf(input.role, 'role', HOST_ROLES, 'server')
   const agentVersion = text(input.agentVersion, 'agentVersion', 40, false)
-  const nodeId = text(input.nodeId, 'nodeId', 64, false) ?? crypto.randomUUID()
+  const requestedNodeId = text(input.nodeId, 'nodeId', 64, false)
 
   // Read before the token is spent, so a misconfigured key cannot burn a single-use token.
   const feedKey = feedKeyInfo()
@@ -194,11 +200,15 @@ export function enrolHost(input: EnrolInput): Enrolment {
       fail(401, 'Enrolment token is not valid')
     if (new Date(record.expiresAt as string).getTime() < Date.now())
       fail(401, 'Enrolment token has expired')
-    if (Host.where('name', name).first())
+    const previous = Host.where('name', name).first()
+    if (previous && previous.enrolmentState !== 'revoked')
       fail(409, `A host named ${name} is already enrolled`)
+    const nodeId = requestedNodeId ?? (previous ? String(previous.nodeId) : crypto.randomUUID())
+    const nodeOwner = Host.where('node_id', nodeId).first()
+    if (nodeOwner && nodeOwner.id !== previous?.id)
+      fail(409, `Node id ${nodeId} already belongs to host ${String(nodeOwner.name)}`)
 
-    const host = Host.create({
-      name,
+    const enrolled = {
       platform,
       role,
       nodeId,
@@ -207,7 +217,23 @@ export function enrolHost(input: EnrolInput): Enrolment {
       credentialHash: hashSecret(credential),
       credentialRotatedAt: now(),
       lastSeenAt: now(),
-    })
+    } as const
+    let host
+    if (previous) {
+      const revokedAt = previous.revokedAt ? String(previous.revokedAt) : null
+      previous.update({ ...enrolled, revokedAt: null })
+      host = previous
+      recordAudit({
+        actor: 'system:enrolment',
+        action: 'host.re_enrolled',
+        targetType: 'host',
+        targetId: host.id as number,
+        metadata: { name, revokedAt, tokenId: record.id },
+      })
+    }
+    else {
+      host = Host.create({ name, ...enrolled })
+    }
     record.update({ usedAt: now(), hostId: host.id })
     return { hostId: host.id as number, nodeId, credential, feedKey }
   })

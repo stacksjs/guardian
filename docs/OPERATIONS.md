@@ -61,6 +61,13 @@ guardian daemon start --once --json
 guardian doctor --json
 ```
 
+### Enrolment
+
+An enrolment token lives from 1 to 720 hours (24 by default) and enrols one host. A host's name
+and node id are its own: enrolling a name or node id another host holds is refused. The one
+exception is a revoked host's name, which a new token enrols into that same host again, with a
+new credential; the host keeps its history and node id, and the audit log records the return.
+
 ### Host policy and the daemon
 
 A host enforces `policy.json` in its data directory, which `policy_sync` writes: the server's
