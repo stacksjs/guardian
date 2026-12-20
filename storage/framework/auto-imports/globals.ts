@@ -17,6 +17,11 @@ declare global {
   const isDark: typeof autoImports.isDark
   const preferredDark: typeof autoImports.preferredDark
   const toggleDark: typeof autoImports.toggleDark
+  const parseInstant: typeof autoImports.parseInstant
+  const formatDate: typeof autoImports.formatDate
+  const formatDateTime: typeof autoImports.formatDateTime
+  const isoInstant: typeof autoImports.isoInstant
+  const formatBytes: typeof autoImports.formatBytes
   const operatorApi: typeof autoImports.operatorApi
   const errorText: typeof autoImports.errorText
   const OperatorApiError: typeof autoImports.OperatorApiError

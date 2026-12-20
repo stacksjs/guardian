@@ -2,6 +2,7 @@
 
 export { increment, decrement, reset, count } from '../../../resources/functions/counter'
 export { isDark, preferredDark, toggleDark } from '../../../resources/functions/dark'
+export { parseInstant, formatDate, formatDateTime, isoInstant, formatBytes } from '../../../resources/functions/format'
 export { operatorApi, errorText, OperatorApiError } from '../../../resources/functions/operator-api'
 export type { OperatorRequest } from '../../../resources/functions/operator-api'
 export { quickSearchHits } from '../../../resources/functions/quick-search'
