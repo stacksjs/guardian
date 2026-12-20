@@ -27,15 +27,15 @@ All engine figures come from committed result files in `zig-utils/zig-anti-virus
 
 ## 2. Live Production Cutover Verification (`P12.07`, `P12.08`, `P12.15`)
 
-A single unprivileged `guardian-zavd.service` (`v0.5.3`, `User=zav`, `Group=zav`, `/run/zav/zavd.sock`, `LocalSocketMode 0660`, `RuntimeDirectoryMode=0750`, hourly `guardian-zav-update.timer`) serves both production services on Linux 6.8:
+A single `zavd` (`v0.5.3`), running as its own unprivileged user and updating its signatures hourly, serves both production services on one Linux 6.8 host. Its local socket is open only to that user's group, which each service joins:
 
 - **Pantry Registry (`pantry-pm/pantry#364`, closed):**
-  - `GET https://registry.pantry.dev/ready` reports `status: "ready"`, `malwareScanning.ready: true`, `version: "zav 0.1.1/1161257861633920988"`.
+  - The registry's readiness endpoint reports `status: "ready"`, `malwareScanning.ready: true`, `version: "zav 0.1.1/1161257861633920988"`.
   - Live EICAR tarball publish (`POST /publish`): rejected with **HTTP 422** `MALWARE_DETECTED` (`verdict: "blocked"`, `signature: "Eicar-Test-Signature"`, **21 ms**), zero stored metadata/tarball (`404`/`404`).
   - Live scanner-outage fail-closed rehearsal (socket temporarily hidden): rejected with **HTTP 503** `MALWARE_SCAN_UNAVAILABLE` (`retryable: true`, **5 ms**), zero writes (`404`/`404`), immediate recovery to `ready: true`.
   - `clamav-daemon.service` and `clamav-daemon.socket` stopped and disabled, reclaiming > 1.15 GiB of host memory.
 - **Mail Server (`mail-os/mail#24`, closed):**
-  - `mail.service` runs with `SupplementaryGroups=zav`, `SMTP_CLAMAV_TRANSPORT=unix:/run/zav/zavd.sock`, `SMTP_CLAMAV_FAIL_MODE=closed`.
+  - The mail server scans through zavd's local socket and refuses mail when it cannot scan (fail-closed).
   - Authenticated SMTP submission (STARTTLS 587) with EICAR attachment: rejected (`554 5.7.1 Message rejected by malware scanner: Eicar-Test-Signature`).
   - Authenticated SMTP submission (STARTTLS 587) with clean message: accepted and verified delivered to `INBOX` over IMAPS (993).
   - Authenticated IMAP `APPEND` (IMAPS 993) with EICAR attachment: refused (`NO Message rejected by malware scanner`), `INBOX` unchanged.
@@ -70,8 +70,6 @@ A single unprivileged `guardian-zavd.service` (`v0.5.3`, `User=zav`, `Group=zav`
 2. **`zig-utils/zig-mime` `v0.1.2`:**
    - Released and pinned cleanly in both `zig-anti-virus` and `mail-os/mail` with zero `zig-bench` fetch in consumer builds.
 3. **Guardian Web Dashboard, CLI (`guardian`), and Native macOS App (`Guardian.app`):**
-   - Full test suite: `149/149` passing (1,312 assertions).
-   - Lint (`./buddy lint`): 280 files, 0 errors, 0 warnings.
-   - Typecheck (`bun run typecheck`): 0 errors across app, `@stacksjs/guardian-core`, and CLI.
+   - The CI run on the release commit is the record of its checks: lint, typecheck (the app, its tests, `@guardian/core`, `@guardian/cli` and the STX views), the test suites, and the engine and macOS desktop suites. A candidate is ready only when that run is green.
    - Desktop bundle: `storage/framework/desktop/macos/Guardian.app` built via `bun scripts/build-desktop-app.ts`, signed with Developer ID Application (`TeamIdentifier=3JJRNQW6B7`, hardened runtime `flags=0x10000(runtime)`), verified via `codesign --verify --deep --strict --verbose=2`.
    - Ready for maintainer review and explicit go/no-go approval before any public 1.0 release.
