@@ -1122,6 +1122,20 @@
               "uuid"
             ],
             "type": "unique"
+          },
+          {
+            "name": "quarantine_items_detection",
+            "columns": [
+              "detection_id"
+            ],
+            "type": "index"
+          },
+          {
+            "name": "quarantine_items_state",
+            "columns": [
+              "state"
+            ],
+            "type": "index"
           }
         ]
       },
@@ -1987,6 +2001,14 @@
               "uuid"
             ],
             "type": "unique"
+          },
+          {
+            "name": "host_commands_status_kind",
+            "columns": [
+              "status",
+              "kind"
+            ],
+            "type": "index"
           }
         ]
       },
@@ -2518,7 +2540,7 @@
       }
     ]
   },
-  "hash": "388bf49b8b506817124e153ed1b37ff050afbe7f45cf910446ca97a81242cbe1",
+  "hash": "2b4ae29c86ca98a5edf869b525ecefee56c2c7a47b28aa2451774aed4efbe067",
   "dialect": "postgres",
-  "updatedAt": "2026-12-20T10:02:06.515Z"
+  "updatedAt": "2026-12-20T14:10:32.029Z"
 }

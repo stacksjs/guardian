@@ -12,6 +12,9 @@ export default defineModel({
   },
   indexes: [
     { name: 'host_commands_host_status', columns: ['host_id', 'status'] },
+    // The expiry sweep reads open commands across every host, and quarantine and policy views
+    // read them by kind.
+    { name: 'host_commands_status_kind', columns: ['status', 'kind'] },
   ],
   attributes: {
     kind: {

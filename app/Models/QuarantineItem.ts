@@ -11,6 +11,11 @@ export default defineModel({
     useTimestamps: true,
     useSeeder: { count: 6 },
   },
+  // A detection's quarantine item is looked up by detection, and retention reads the held items.
+  indexes: [
+    { name: 'quarantine_items_detection', columns: ['detection_id'] },
+    { name: 'quarantine_items_state', columns: ['state'] },
+  ],
   attributes: {
     storedAt: { required: true, fillable: true, validation: { rule: schema.string().max(4096) }, factory: faker => `quarantine/${faker.string.uuid()}` },
     originalPath: { required: true, fillable: true, validation: { rule: schema.string().max(4096) }, factory: faker => `/var/www/uploads/${faker.system.fileName()}` },
