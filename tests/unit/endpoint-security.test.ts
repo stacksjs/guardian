@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'bun:test'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { DesktopAgentService } from '../../app/Desktop/agent-service'
+import {
+  ES_EXTENSION_ID,
+  HelperEventReader,
+  type HelperStatus,
+  bundledExtensionPath,
+  describeEndpointSecurity,
+  parseActivationOutput,
+  parseSystemExtensionsList,
+  readHelperStatus,
+  requestActivation,
+} from '../../app/Desktop/system-extension'
+
+const HEADER = 'enabled\tactive\tteamID\tbundleID (version)\tname\t[state]'
+
+function listing(...rows: string[]): string {
+  return [`${rows.length} extension(s)`, '--- com.apple.system_extension.endpoint_security', HEADER, ...rows, ''].join('\n')
+}
+
+function row(enabled: boolean, active: boolean, version: string, state: string): string {
+  return [enabled ? '*' : '', active ? '*' : '', 'TEAMID1234', `${ES_EXTENSION_ID} (${version})`, 'Guardian Endpoint Security Extension', `[${state}]`].join('\t')
+}
+
+function helper(overrides: Partial<HelperStatus> = {}): HelperStatus {
+  return {
+    state: 'running',
+    detail: null,
+    pid: 321,
+    started_at: 1_000,
+    updated_at: 10_000,
+    auth_events: 40,
+    allowed_cached: 37,
+    denied: 1,
+    deadline_fallbacks: 2,
+    muted: 9,
+    notify_events: 5,
+    notify_infected: 0,
+    ...overrides,
+  }
+}
+
+function tmpDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-es-'))
+}
+
+describe('system extension state (P11.09)', () => {
+  it('parses systemextensionsctl list for each lifecycle state', () => {
+    expect(parseSystemExtensionsList('0 extension(s)\n').state).toBe('not-installed')
+
+    const enabled = parseSystemExtensionsList(listing(row(true, true, '0.1.0/1', 'activated enabled')))
+    expect(enabled).toMatchObject({ state: 'enabled', enabled: true, active: true, version: '0.1.0/1', teamId: 'TEAMID1234' })
+
+    expect(parseSystemExtensionsList(listing(row(false, true, '0.1.0/1', 'activated waiting for user'))).state).toBe('awaiting-approval')
+    expect(parseSystemExtensionsList(listing(row(false, true, '0.1.0/1', 'activated disabled'))).state).toBe('disabled')
+
+    // An update leaves the old copy terminating beside the new active one: the active one wins.
+    const updating = parseSystemExtensionsList(listing(
+      row(false, false, '0.1.0/1', 'terminated waiting to uninstall on reboot'),
+      row(true, true, '0.2.0/2', 'activated enabled'),
+    ))
+    expect(updating).toMatchObject({ state: 'enabled', version: '0.2.0/2' })
+
+    // Another vendor's extension is not ours.
+    expect(parseSystemExtensionsList(listing(row(true, true, '1/1', 'activated enabled').replace(ES_EXTENSION_ID, 'com.example.av'))).state).toBe('not-installed')
+  })
+
+  it('reports blocking only when the extension is enabled and the helper is running and fresh', () => {
+    const enabled = parseSystemExtensionsList(listing(row(true, true, '0.1.0/1', 'activated enabled')))
+    const on = describeEndpointSecurity({ extension: enabled, helper: helper(), bundled: true, now: 12_000 })
+    expect(on.mode).toBe('endpoint-security')
+    expect(on.note).toContain('Blocking mode is on')
+
+    const stale = describeEndpointSecurity({ extension: enabled, helper: helper(), bundled: true, now: 60_000 })
+    expect(stale.mode).toBe('fsevents-detection')
+    expect(stale.note).toContain('not reporting')
+
+    const refused = describeEndpointSecurity({ extension: enabled, helper: helper({ state: 'not_entitled' }), bundled: true, now: 12_000 })
+    expect(refused.mode).toBe('fsevents-detection')
+    expect(refused.note).toContain('entitlement')
+
+    const waiting = describeEndpointSecurity({ extension: parseSystemExtensionsList(listing(row(false, true, '0.1.0/1', 'activated waiting for user'))), helper: null, bundled: true })
+    expect(waiting).toMatchObject({ mode: 'fsevents-detection', needsApproval: true, canActivate: false })
+    expect(waiting.note).toContain('Login Items & Extensions')
+
+    const none = parseSystemExtensionsList('0 extension(s)\n')
+    expect(describeEndpointSecurity({ extension: none, helper: null, bundled: true })).toMatchObject({ canActivate: true, needsApproval: false })
+    const unbundled = describeEndpointSecurity({ extension: none, helper: null, bundled: false })
+    expect(unbundled.canActivate).toBe(false)
+    expect(unbundled.note).toContain('FSEvents detection is active')
+
+    for (const view of [on, stale, refused, waiting, unbundled])
+      expect(view.note).not.toMatch(/[\u2013\u2014]/)
+  })
+
+  it('locates the extension inside the app bundle', () => {
+    expect(bundledExtensionPath('/Applications/Guardian.app/Contents/MacOS/Guardian'))
+      .toBe(`/Applications/Guardian.app/Contents/Library/SystemExtensions/${ES_EXTENSION_ID}.systemextension`)
+  })
+})
+
+describe('helper status and event log (P11.09)', () => {
+  it('reads the status document and tolerates a missing or torn one', () => {
+    const dir = tmpDir()
+    const file = path.join(dir, 'status.json')
+    expect(readHelperStatus(file)).toBeNull()
+    fs.writeFileSync(file, '{"state":"runn')
+    expect(readHelperStatus(file)).toBeNull()
+    fs.writeFileSync(file, `${JSON.stringify(helper())}\n`)
+    expect(readHelperStatus(file)?.deadline_fallbacks).toBe(2)
+  })
+
+  it('reads only appended lines, waits for partial lines, and restarts after a roll', () => {
+    const dir = tmpDir()
+    const log = path.join(dir, 'es.jsonl')
+    const line = (verdict: string, p: string) => `${JSON.stringify({ ts: 1, kind: 'auth_exec', pid: 9, path: p, verdict, signature: null, elapsed_us: 5 })}\n`
+    fs.writeFileSync(log, line('denied', '/old'))
+
+    const reader = new HelperEventReader(log)
+    expect(reader.read()).toEqual([])
+
+    const next = line('deadline_allow', '/a')
+    fs.appendFileSync(log, next.slice(0, 20))
+    expect(reader.read()).toEqual([])
+    fs.appendFileSync(log, `${next.slice(20)}not json\n`)
+    expect(reader.read().map(e => e.path)).toEqual(['/a'])
+
+    fs.writeFileSync(log, line('denied', '/new'))
+    expect(reader.read().map(e => e.path)).toEqual(['/new'])
+  })
+
+  it('turns denials into blocked events and counts deadline misses in the agent', async () => {
+    const dir = tmpDir()
+    const log = path.join(dir, 'es.jsonl')
+    const statusFile = path.join(dir, 'status.json')
+    fs.writeFileSync(log, '')
+    fs.writeFileSync(statusFile, `${JSON.stringify(helper({ updated_at: Date.now(), denied: 0, deadline_fallbacks: 0 }))}\n`)
+    const notifications: string[] = []
+    const agent = new DesktopAgentService({
+      dataDir: path.join(dir, 'data'),
+      watchedFolders: [],
+      onNotification: (_title, body) => notifications.push(body),
+      endpointSecurity: {
+        eventLog: log,
+        statusFile,
+        bundled: true,
+        listExtensions: () => listing(row(true, true, '0.1.0/1', 'activated enabled')),
+        forcePolling: true,
+        pollMs: 60_000,
+      },
+    })
+    try {
+      await agent.start()
+      const events = [
+        { ts: 1, kind: 'auth_exec', pid: 77, path: '/Users/x/Downloads/eicar.command', verdict: 'denied', signature: 'Eicar-Test-Signature', elapsed_us: 900 },
+        { ts: 2, kind: 'auth_open', pid: 78, path: '/Users/x/huge.iso', verdict: 'deadline_allow', signature: null, elapsed_us: 300_000 },
+      ]
+      fs.appendFileSync(log, events.map(e => `${JSON.stringify(e)}\n`).join(''))
+      expect(agent.pollEndpointSecurity()).toHaveLength(2)
+
+      const watch = agent.getWatchState()
+      expect(watch.events[0]).toMatchObject({ path: '/Users/x/Downloads/eicar.command', action: 'blocked', signature: 'Eicar-Test-Signature' })
+      expect(notifications[0]).toContain('stopped before it could run')
+
+      const es = agent.getEndpointSecurity()
+      expect(es.mode).toBe('endpoint-security')
+      expect(es.blocked).toBe(1)
+      expect(es.deadlineMisses.total).toBe(1)
+      expect(es.deadlineMisses.recent[0].path).toBe('/Users/x/huge.iso')
+
+      const status = await agent.getStatus()
+      expect(status.protection.blockingMode).toBe('endpoint-security')
+      expect(status.protection.endpointSecurity).toMatchObject({ extensionState: 'enabled', helperState: 'running', deadlineMisses: 1 })
+      expect(agent.getSettings().settings.endpointSecurityApproved).toBe(true)
+    }
+    finally {
+      await agent.stop()
+    }
+  })
+})
+
+describe('extension activation (P11.09)', () => {
+  it('maps the activation tool output onto outcomes', () => {
+    expect(parseActivationOutput('{"status":"awaiting-approval"}\n', 0)).toEqual({ status: 'awaiting-approval' })
+    expect(parseActivationOutput('{"status":"completed"}\n', 0)).toEqual({ status: 'activated' })
+    expect(parseActivationOutput('{"status":"completed"}\n', 0, 'deactivate')).toEqual({ status: 'deactivated' })
+    expect(parseActivationOutput('{"status":"failed","code":8,"message":"bad signature"}', 1))
+      .toEqual({ status: 'failed', code: 8, reason: 'code-signature-invalid', message: 'bad signature' })
+    expect(parseActivationOutput('', 139)).toMatchObject({ status: 'failed', reason: 'tool-error' })
+  })
+
+  it('fails cleanly when this build has no activation tool', async () => {
+    const outcome = await requestActivation({ toolPath: path.join(tmpDir(), 'missing') })
+    expect(outcome.status).toBe(process.platform === 'darwin' ? 'failed' : 'unsupported')
+  })
+
+  const clang = process.platform === 'darwin' ? Bun.which('clang') : null
+  it.skipIf(!clang)('submits a real request that sysextd refuses for an unsigned tool', async () => {
+    const out = path.join(tmpDir(), 'guardian-sysext')
+    const build = Bun.spawnSync([clang!, '-fobjc-arc', '-mmacosx-version-min=13.0', '-framework', 'Foundation', '-framework', 'SystemExtensions', '-o', out, path.join(import.meta.dir, '../../app/Desktop/native/guardian-sysext.m')], { stderr: 'pipe' })
+    expect(build.exitCode).toBe(0)
+    const outcome = await requestActivation({ toolPath: out, timeoutSeconds: 15 })
+    // Not signed with com.apple.developer.system-extension.install and not inside an app bundle.
+    expect(outcome.status).toBe('failed')
+    if (outcome.status === 'failed')
+      expect(outcome.code).toBeGreaterThan(0)
+  }, 30_000)
+})

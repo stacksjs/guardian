@@ -87,6 +87,20 @@ route.post('/api/desktop/updates/check', async () => {
   return response.json(await getDesktopAgent().checkUpdates())
 })
 
+route.get('/api/desktop/endpoint-security', () => {
+  return response.json(getDesktopAgent().getEndpointSecurity())
+})
+
+route.post('/api/desktop/endpoint-security/activate', async () => {
+  return response.json(await getDesktopAgent().activateEndpointSecurity())
+})
+
+route.post('/api/desktop/open-settings', async (request: any) => {
+  const body = await readJsonBody(request, SMALL) as { target?: string }
+  const target = body.target === 'full-disk-access' ? 'full-disk-access' : 'endpoint-security'
+  return response.json(getDesktopAgent().openSystemSettings(target))
+}).parseBody(false)
+
 route.get('/api/desktop/settings', () => {
   return response.json(getDesktopAgent().getSettings())
 })

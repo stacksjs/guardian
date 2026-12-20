@@ -13,6 +13,11 @@ const settingsData = state<Record<string, any> | null>(null)
 const lastScanText = state('No scan run yet.')
 const bannerMessage = state('')
 const scanning = state(false)
+const activating = state(false)
+
+function esInfo(): Record<string, any> {
+  return status()?.protection?.endpointSecurity || {}
+}
 
 async function loadAll(): Promise<void> {
   try {
@@ -94,6 +99,48 @@ async function checkUpdates(): Promise<void> {
   }
 }
 
+async function openSettings(target: 'endpoint-security' | 'full-disk-access'): Promise<void> {
+  await fetch('/api/desktop/open-settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target }),
+  }).catch(() => null)
+}
+
+// Blocking mode (P11.09): submit the system extension activation request, then send the user to
+// System Settings, where macOS asks them to approve it.
+async function activateBlocking(): Promise<void> {
+  activating.set(true)
+  bannerMessage.set('')
+  try {
+    const res = await fetch('/api/desktop/endpoint-security/activate', { method: 'POST' })
+    const outcome = (await res.json()).outcome || {}
+    if (outcome.status === 'awaiting-approval') {
+      bannerMessage.set('Approve the Guardian extension in System Settings to finish turning on blocking mode.')
+      await openSettings('endpoint-security')
+    }
+    else if (outcome.status === 'activated') {
+      bannerMessage.set('Blocking mode is on.')
+    }
+    else if (outcome.status === 'reboot-required') {
+      bannerMessage.set('Restart your Mac to finish turning on blocking mode.')
+    }
+    else if (outcome.status === 'failed') {
+      bannerMessage.set(`macOS did not install the extension: ${outcome.message || outcome.reason}`)
+    }
+    else {
+      bannerMessage.set('macOS did not answer the request. Try again in a moment.')
+    }
+    await loadAll()
+  }
+  catch {
+    bannerMessage.set('Could not reach the Guardian agent.')
+  }
+  finally {
+    activating.set(false)
+  }
+}
+
 onMount(() => {
   void loadAll()
 })
@@ -120,6 +167,7 @@ onMount(() => {
       <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.realtimeEnabled ? 'Real-time protection is active.' : 'Real-time protection is paused.'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection active.'" />
       <Text :if="status() && !status()!.protection?.fullDiskAccessGranted" class="text-[13px]" :text="'Grant Full Disk Access in System Settings -> Privacy & Security so Guardian can scan protected folders.'" />
+      <Button :if="status() && !status()!.protection?.fullDiskAccessGranted" :title="'Open Full Disk Access'" @click="openSettings('full-disk-access')" testID="overview-open-fda" />
       <Button :title="scanning() ? 'Scanning...' : 'Run Quick Scan'" @click="triggerQuickScan()" testID="overview-quick-scan" />
       <Text class="text-[13px]" :text="lastScanText()" />
     </View>
@@ -166,7 +214,12 @@ onMount(() => {
     <View :if="activeSection() === 'settings'" class="flex-col gap-3" testID="section-settings">
       <Text class="font-semibold text-[22px]" :text="'Settings'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="`Schedule: ${settingsData()?.settings?.schedule || '0 3 * * *'} | MalwareBazaar: ${settingsData()?.settings?.malwareBazaarEnabled ? 'On' : 'Off by default'}`" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="'Blocking mode (Endpoint Security) activates once Apple grants the entitlement and the extension is approved.'" />
+      <Text class="font-semibold text-[15px]" :text="status()?.protection?.blockingMode === 'endpoint-security' ? 'Blocking mode: on' : 'Blocking mode: off'" testID="es-mode" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection is active.'" testID="es-note" />
+      <Button :if="esInfo().canActivate" :title="activating() ? 'Requesting...' : 'Turn on blocking mode'" @click="activateBlocking()" testID="es-activate" />
+      <Button :if="esInfo().needsApproval" :title="'Open Login Items & Extensions'" @click="openSettings('endpoint-security')" testID="es-open-settings" />
+      <Text :if="(esInfo().blocked || 0) > 0" class="text-[13px]" :text="`${esInfo().blocked} file(s) blocked before they could run or open.`" testID="es-blocked" />
+      <Text :if="(esInfo().deadlineMisses || 0) > 0" class="text-[13px]" :text="`${esInfo().deadlineMisses} scan(s) could not finish before the Endpoint Security deadline and were allowed, so the Mac never stalls.`" testID="es-deadline-misses" />
     </View>
   </View>
 </View>

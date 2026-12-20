@@ -56,6 +56,14 @@ async function runBundledAgent(): Promise<void> {
           return Response.json(await agent.runVulnerabilitiesAudit())
         if (url.pathname === '/api/desktop/updates/check' && req.method === 'POST')
           return Response.json(await agent.checkUpdates())
+        if (url.pathname === '/api/desktop/endpoint-security' && req.method === 'GET')
+          return Response.json(agent.getEndpointSecurity())
+        if (url.pathname === '/api/desktop/endpoint-security/activate' && req.method === 'POST')
+          return Response.json(await agent.activateEndpointSecurity())
+        if (url.pathname === '/api/desktop/open-settings' && req.method === 'POST') {
+          const body = await req.json().catch(() => ({})) as { target?: string }
+          return Response.json(agent.openSystemSettings(body.target === 'full-disk-access' ? 'full-disk-access' : 'endpoint-security'))
+        }
         if (url.pathname === '/api/desktop/settings' && req.method === 'GET')
           return Response.json(agent.getSettings())
         if (url.pathname === '/api/desktop/settings' && req.method === 'PATCH')

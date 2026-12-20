@@ -29,6 +29,22 @@ import {
   savePolicyToFile,
 } from '../../packages/core/src/index'
 import { FULL_DISK_ACCESS_SETTINGS_URL } from './bundle'
+import {
+  type ActivationOutcome,
+  type EndpointSecurityView,
+  type ExtensionStatus,
+  type HelperEvent,
+  ES_EVENT_LOG,
+  ES_STATUS_FILE,
+  EXTENSIONS_SETTINGS_URL,
+  HelperEventReader,
+  describeEndpointSecurity,
+  isDeadlineMiss,
+  isExtensionBundled,
+  querySystemExtension,
+  readHelperStatus,
+  requestActivation,
+} from './system-extension'
 
 export type TrayIconState = 'protected' | 'attention' | 'scanning'
 
@@ -38,7 +54,7 @@ export interface WatchEventEntry {
   path: string
   clean: boolean
   signature: string | null
-  action: 'clean' | 'quarantined' | 'reported'
+  action: 'clean' | 'quarantined' | 'reported' | 'blocked'
 }
 
 export interface DesktopSettings {
@@ -59,7 +75,25 @@ export interface DesktopAgentOptions {
   debounceMs?: number
   onNotification?: (title: string, body: string) => void
   fetchImpl?: typeof fetch
+  endpointSecurity?: EndpointSecurityOptions
 }
+
+/** Where the Endpoint Security helper reports, and how to probe the extension (tests override). */
+export interface EndpointSecurityOptions {
+  statusFile?: string
+  eventLog?: string
+  /** Output of `systemextensionsctl list`; the real command when omitted. */
+  listExtensions?: () => string
+  /** Whether this build carries the extension; probed from the app bundle when omitted. */
+  bundled?: boolean
+  /** Activation tool path; Contents/MacOS/guardian-sysext when omitted. */
+  toolPath?: string
+  pollMs?: number
+  /** Poll the helper's log even off macOS (tests). */
+  forcePolling?: boolean
+}
+
+const ES_EXTENSION_CACHE_MS = 5_000
 
 const TEMP_DOWNLOAD_SUFFIXES = ['.part', '.crdownload', '.download', '.tmp']
 
@@ -85,6 +119,13 @@ export class DesktopAgentService {
   private lastCveReport: CveAuditReport | null = null
   private signaturesUpdatedAt: string | null = new Date().toISOString()
   private settings: DesktopSettings
+  private readonly esOptions: EndpointSecurityOptions
+  private esReader: HelperEventReader | null = null
+  private esTimer: ReturnType<typeof setInterval> | null = null
+  private esExtensionCache: { at: number, status: ExtensionStatus } | null = null
+  private esDeadlineMisses: HelperEvent[] = []
+  private esDeadlineMissCount = 0
+  private esBlocked = 0
 
   private scanProgress: {
     state: 'idle' | 'scanning' | 'error'
@@ -112,6 +153,7 @@ export class DesktopAgentService {
     this.debounceMs = options.debounceMs ?? 120
     this.onNotification = options.onNotification
     this.fetchImpl = options.fetchImpl
+    this.esOptions = options.endpointSecurity ?? {}
 
     const defaultFolders = options.watchedFolders ?? [
       path.join(os.homedir(), 'Downloads'),
@@ -178,11 +220,105 @@ export class DesktopAgentService {
     await this.engine.open()
     if (this.settings.realtimeEnabled)
       this.startWatching()
+    this.startEndpointSecurityPolling()
   }
 
   async stop(): Promise<void> {
     this.stopWatching()
+    if (this.esTimer) {
+      clearInterval(this.esTimer)
+      this.esTimer = null
+    }
     await this.engine.close()
+  }
+
+  /** Follow the Endpoint Security helper's event log from its current end. */
+  private startEndpointSecurityPolling(): void {
+    if (process.platform !== 'darwin' && !this.esOptions.forcePolling)
+      return
+    this.esReader = new HelperEventReader(this.esOptions.eventLog ?? ES_EVENT_LOG)
+    this.esTimer = setInterval(() => this.pollEndpointSecurity(), this.esOptions.pollMs ?? 2_000)
+    this.esTimer.unref?.()
+  }
+
+  /**
+   * Fold new helper events into the app: a denial becomes a `blocked` watch event and a
+   * notification, an infected file found on close is quarantined like an FSEvents detection, and a
+   * deadline fallback is counted and kept so Settings can show it. Returns the events read.
+   */
+  pollEndpointSecurity(): HelperEvent[] {
+    if (!this.esReader)
+      this.esReader = new HelperEventReader(this.esOptions.eventLog ?? ES_EVENT_LOG)
+    const events = this.esReader.read()
+    for (const ev of events) {
+      if (isDeadlineMiss(ev)) {
+        this.esDeadlineMissCount++
+        this.esDeadlineMisses.unshift(ev)
+        if (this.esDeadlineMisses.length > 50)
+          this.esDeadlineMisses.length = 50
+      }
+      else if (ev.verdict === 'denied') {
+        this.esBlocked++
+        const signature = ev.signature ?? 'Malware'
+        this.recordWatchEvent({ path: ev.path, clean: false, signature, action: 'blocked' })
+        this.onNotification?.(
+          'Guardian blocked malware',
+          `${signature} in ${path.basename(ev.path)} was stopped before it could ${ev.kind === 'auth_exec' ? 'run' : 'open'}.`,
+        )
+      }
+      else if (ev.verdict === 'notify_infected' && ev.signature && fs.existsSync(ev.path)) {
+        // FSEvents may already have quarantined it; only act on a file that is still there.
+        this.handleWatchVerdict(ev.path, { clean: false, signature: ev.signature, source: 'clamav', severity: 'high' })
+      }
+    }
+    return events
+  }
+
+  private extensionStatus(): ExtensionStatus {
+    const now = Date.now()
+    if (this.esExtensionCache && now - this.esExtensionCache.at < ES_EXTENSION_CACHE_MS)
+      return this.esExtensionCache.status
+    const status = querySystemExtension(this.esOptions.listExtensions)
+    this.esExtensionCache = { at: now, status }
+    return status
+  }
+
+  /** The protection mode in force, why, and the helper's counters. */
+  getEndpointSecurity(): EndpointSecurityView & {
+    blocked: number
+    deadlineMisses: { total: number, recent: HelperEvent[] }
+  } {
+    const helper = readHelperStatus(this.esOptions.statusFile ?? ES_STATUS_FILE)
+    const view = describeEndpointSecurity({
+      extension: this.extensionStatus(),
+      helper,
+      bundled: this.esOptions.bundled ?? isExtensionBundled(),
+    })
+    return {
+      ...view,
+      blocked: Math.max(this.esBlocked, helper?.denied ?? 0),
+      deadlineMisses: {
+        // The helper counts every fallback since it started; the log only what this app saw.
+        total: Math.max(this.esDeadlineMissCount, helper?.deadline_fallbacks ?? 0),
+        recent: this.esDeadlineMisses.slice(0, 10),
+      },
+    }
+  }
+
+  /** Submit the activation request; macOS then asks the user to approve the extension. */
+  async activateEndpointSecurity(): Promise<{ outcome: ActivationOutcome, endpointSecurity: ReturnType<DesktopAgentService['getEndpointSecurity']> }> {
+    const outcome = await requestActivation({ toolPath: this.esOptions.toolPath })
+    this.esExtensionCache = null
+    return { outcome, endpointSecurity: this.getEndpointSecurity() }
+  }
+
+  /** Open the System Settings pane the app points the user to. */
+  openSystemSettings(target: 'endpoint-security' | 'full-disk-access'): { url: string, opened: boolean } {
+    const url = target === 'endpoint-security' ? EXTENSIONS_SETTINGS_URL : FULL_DISK_ACCESS_SETTINGS_URL
+    if (process.platform !== 'darwin')
+      return { url, opened: false }
+    const proc = Bun.spawnSync(['/usr/bin/open', url], { stdout: 'ignore', stderr: 'ignore' })
+    return { url, opened: proc.exitCode === 0 }
   }
 
   /** Probe whether the process can read a TCC-protected directory on macOS (Full Disk Access). */
@@ -317,14 +453,11 @@ export class DesktopAgentService {
       )
     }
 
-    this.watchEvents.unshift({
-      id: crypto.randomUUID(),
-      occurredAt: new Date().toISOString(),
-      path: filePath,
-      clean: verdict.clean,
-      signature: verdict.signature,
-      action,
-    })
+    this.recordWatchEvent({ path: filePath, clean: verdict.clean, signature: verdict.signature, action })
+  }
+
+  private recordWatchEvent(entry: Omit<WatchEventEntry, 'id' | 'occurredAt'>): void {
+    this.watchEvents.unshift({ id: crypto.randomUUID(), occurredAt: new Date().toISOString(), ...entry })
     if (this.watchEvents.length > 200)
       this.watchEvents.length = 200
   }
@@ -407,6 +540,7 @@ export class DesktopAgentService {
       trayState = 'attention'
 
     const enrolled = loadEnrolmentConfig(this.enrolmentFile)
+    const es = this.getEndpointSecurity()
     return {
       app: 'Guardian',
       ok: true,
@@ -418,8 +552,17 @@ export class DesktopAgentService {
         watchingCount: this.watchers.length,
         fullDiskAccessGranted: fda.granted,
         fullDiskAccessSettingsUrl: fda.settingsUrl,
-        blockingMode: this.settings.endpointSecurityApproved ? 'endpoint-security' : 'fsevents-detection',
-        endpointSecurityNote: 'FSEvents detection active. Blocking mode activates once the Endpoint Security system extension is approved.',
+        blockingMode: es.mode,
+        endpointSecurityNote: es.note,
+        endpointSecurity: {
+          extensionState: es.extension.state,
+          helperState: es.helper?.state ?? null,
+          helperFresh: es.helperFresh,
+          canActivate: es.canActivate,
+          needsApproval: es.needsApproval,
+          blocked: es.blocked,
+          deadlineMisses: es.deadlineMisses.total,
+        },
       },
       signatures: {
         updatedAt: this.signaturesUpdatedAt,
@@ -510,6 +653,7 @@ export class DesktopAgentService {
   }
 
   getSettings() {
+    this.settings.endpointSecurityApproved = this.extensionStatus().state === 'enabled'
     return {
       settings: this.settings,
       policy: this.loadPolicy(),
