@@ -52,7 +52,14 @@ export interface GuardianApiClientOptions {
   baseUrl: string
   credential?: string
   fetchImpl?: typeof fetch
+  /**
+   * Abort a request that has not answered in full within this many milliseconds (default
+   * 30 s). Without it, one connection that never answers stalls the daemon's tick forever.
+   */
+  timeoutMs?: number
 }
+
+export const DEFAULT_API_TIMEOUT_MS = 30_000
 
 export class GuardianApiError extends Error {
   readonly status: number
@@ -70,11 +77,13 @@ export class GuardianApiClient {
   readonly baseUrl: string
   private credential: string | undefined
   private readonly fetchFn: typeof fetch
+  private readonly timeoutMs: number
 
   constructor(options: GuardianApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.credential = options.credential
     this.fetchFn = options.fetchImpl ?? fetch
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS
   }
 
   setCredential(credential: string): void {
@@ -93,13 +102,24 @@ export class GuardianApiClient {
       headers.Authorization = `Bearer ${this.credential}`
     }
 
-    const res = await this.fetchFn(`${this.baseUrl}${routePath}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-
-    const text = await res.text()
+    // One signal covers the response body too, so a server that stops mid-body times out.
+    const signal = AbortSignal.timeout(this.timeoutMs)
+    let res: Response
+    let text: string
+    try {
+      res = await this.fetchFn(`${this.baseUrl}${routePath}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      })
+      text = await res.text()
+    }
+    catch (err) {
+      if (signal.aborted)
+        throw new GuardianApiError(0, `${method} ${routePath} timed out after ${this.timeoutMs} ms`)
+      throw err
+    }
     let parsed: unknown = null
     if (text) {
       try {
@@ -156,48 +176,6 @@ export class GuardianApiClient {
     suppressions: Array<{ findingKey: string, check: string, reason: string | null, expiresAt: string | null }>
   }> {
     return this.request('GET', '/api/hosts/policy')
-  }
-
-  getFeedKey(): Promise<FeedKeyInfo> {
-    return this.request('GET', '/api/feeds/key')
-  }
-
-  async getFeedManifest(kind: 'rules' | 'cve', ifNoneMatch?: string): Promise<{ status: number, etag: string | null, manifest: Record<string, unknown> | null }> {
-    if (!this.credential)
-      throw new GuardianApiError(401, 'Host is not enrolled (missing credential)')
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.credential}` }
-    if (ifNoneMatch)
-      headers['If-None-Match'] = ifNoneMatch
-    const res = await this.fetchFn(`${this.baseUrl}/api/feeds/${kind}/manifest`, { headers })
-    if (res.status === 304)
-      return { status: 304, etag: res.headers.get('etag'), manifest: null }
-    if (!res.ok)
-      throw new GuardianApiError(res.status, `Feed manifest request failed (${res.status})`)
-    return {
-      status: res.status,
-      etag: res.headers.get('etag'),
-      manifest: await res.json() as Record<string, unknown>,
-    }
-  }
-
-  async downloadFeedBlob(kind: 'rules' | 'cve', ifMatch?: string, ifNoneMatch?: string): Promise<{ status: number, bytes: Uint8Array | null, etag: string | null }> {
-    if (!this.credential)
-      throw new GuardianApiError(401, 'Host is not enrolled (missing credential)')
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.credential}` }
-    if (ifMatch)
-      headers['If-Match'] = ifMatch
-    if (ifNoneMatch)
-      headers['If-None-Match'] = ifNoneMatch
-    const res = await this.fetchFn(`${this.baseUrl}/api/feeds/${kind}/blob`, { headers })
-    if (res.status === 304)
-      return { status: 304, bytes: null, etag: res.headers.get('etag') }
-    if (!res.ok)
-      throw new GuardianApiError(res.status, `Feed blob request failed (${res.status})`)
-    return {
-      status: res.status,
-      bytes: new Uint8Array(await res.arrayBuffer()),
-      etag: res.headers.get('etag'),
-    }
   }
 }
 

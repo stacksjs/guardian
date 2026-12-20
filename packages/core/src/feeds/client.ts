@@ -56,7 +56,11 @@ export interface FeedUpdateOptions {
   statePath?: string
   /** Injectable for tests and for agents with their own HTTP stack. */
   fetch?: (input: string, init: RequestInit) => Promise<Response>
+  /** Abort the whole update, manifest and download, after this many milliseconds (default 5 min). */
+  timeoutMs?: number
 }
+
+export const DEFAULT_FEED_TIMEOUT_MS = 5 * 60_000
 
 export interface FeedUpdateResult {
   status: 'current' | 'updated'
@@ -150,6 +154,19 @@ async function readJson(response: Response): Promise<unknown> {
 
 /** Update one feed. Throws `FeedError` on any refusal; the installed file is then untouched. */
 export async function updateFeed(options: FeedUpdateOptions): Promise<FeedUpdateResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_FEED_TIMEOUT_MS
+  const signal = AbortSignal.timeout(timeoutMs)
+  try {
+    return await updateFeedWithin(options, signal)
+  }
+  catch (error) {
+    if (signal.aborted && !(error instanceof FeedError))
+      throw new FeedError('http', `the ${options.kind} feed update timed out after ${timeoutMs} ms`)
+    throw error
+  }
+}
+
+async function updateFeedWithin(options: FeedUpdateOptions, signal: AbortSignal): Promise<FeedUpdateResult> {
   if (!isFeedKind(options.kind))
     throw new FeedError('unknown-kind', `${String(options.kind)} is not a feed kind`)
   const kind = options.kind
@@ -165,6 +182,7 @@ export async function updateFeed(options: FeedUpdateOptions): Promise<FeedUpdate
 
   const manifestResponse = await doFetch(`${base}/api/feeds/${kind}/manifest`, {
     headers: { ...auth, Accept: 'application/json', ...(state && installed ? { 'If-None-Match': state.manifestEtag } : {}) },
+    signal,
   })
   if (manifestResponse.status === 304 && state && installed)
     return { status: 'current', version: state.version, sha256: state.sha256 }
@@ -195,6 +213,7 @@ export async function updateFeed(options: FeedUpdateOptions): Promise<FeedUpdate
 
   const blobResponse = await doFetch(`${base}/api/feeds/${kind}/blob`, {
     headers: { ...auth, 'Accept': 'application/octet-stream', 'If-Match': `"${manifest.sha256}"` },
+    signal,
   })
   if (blobResponse.status === 412)
     throw new FeedError('http', 'the blob changed after the manifest was read (a newer publish); the next update gets it')
