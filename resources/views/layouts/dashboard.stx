@@ -36,6 +36,10 @@ import { quickSearchHits } from '../../functions/quick-search'
 
 const mobileNavOpen = state(false)
 const colorMode = useColorMode()
+// The theme in use, kept as a signal so the toggles show it, whichever tab or setting changed it.
+const darkTheme = state(colorMode.isDark)
+const stopFollowingTheme = colorMode.subscribe(mode => darkTheme.set(mode === 'dark'))
+onDestroy(stopFollowingTheme)
 const quickQuery = state('')
 const quickResults = state<Record<string, any> | null>(null)
 const quickHits = derived(() => quickSearchHits(quickResults()))
@@ -83,16 +87,16 @@ function toggleTheme(): void {
           <span>Guardian</span>
         </a>
         <div class="flex gap-2 items-center">
-          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Toggle color theme">
-            <i aria-hidden="true" class="h-4 w-4 i-hugeicons-moon-02"></i>
+          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Dark theme" :aria-pressed="darkTheme() ? 'true' : 'false'">
+            <i aria-hidden="true" class="h-4 w-4" :class="darkTheme() ? 'i-hugeicons-sun-03' : 'i-hugeicons-moon-02'"></i>
           </button>
-          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="mobileNavOpen.set(!mobileNavOpen())" aria-label="Toggle navigation menu">
+          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="mobileNavOpen.set(!mobileNavOpen())" aria-label="Navigation menu" aria-controls="dashboard-nav" :aria-expanded="mobileNavOpen() ? 'true' : 'false'">
             <i aria-hidden="true" class="h-5 w-5 i-hugeicons-menu-01"></i>
           </button>
         </div>
       </header>
 
-      <aside class="lg:flex lg:flex-col lg:shrink-0 lg:w-60 border-b lg:border-b-0 lg:border-r gd-border gd-surface" :class="mobileNavOpen() ? 'block' : 'hidden lg:flex'">
+      <aside id="dashboard-nav" class="lg:flex lg:flex-col lg:shrink-0 lg:w-60 border-b lg:border-b-0 lg:border-r gd-border gd-surface" :class="mobileNavOpen() ? 'block' : 'hidden lg:flex'">
         <div class="hidden lg:flex items-center justify-between px-5 h-16 border-b gd-border">
           <a href="/dashboard" class="flex gap-2.5 items-center font-semibold text-base tracking-tight">
             <span aria-hidden="true" class="inline-flex items-center justify-center h-8 w-8 rounded-lg gd-brand-mark">
@@ -100,8 +104,8 @@ function toggleTheme(): void {
             </span>
             <span>Guardian</span>
           </a>
-          <button type="button" class="inline-flex items-center justify-center h-8 w-8 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Toggle color theme" title="Toggle theme">
-            <i aria-hidden="true" class="h-4 w-4 i-hugeicons-moon-02"></i>
+          <button type="button" class="inline-flex items-center justify-center h-8 w-8 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Dark theme" :aria-pressed="darkTheme() ? 'true' : 'false'" :title="darkTheme() ? 'Use the light theme' : 'Use the dark theme'">
+            <i aria-hidden="true" class="h-4 w-4" :class="darkTheme() ? 'i-hugeicons-sun-03' : 'i-hugeicons-moon-02'"></i>
           </button>
         </div>
         <div class="pt-3 px-3">
@@ -125,7 +129,7 @@ function toggleTheme(): void {
         </div>
         <nav aria-label="Guardian navigation" class="flex-1 p-3 space-y-1">
           @foreach(navItems as item)
-            <a href="{{ item.href }}" class="flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium gd-nav-item {{ activeNav === item.key ? 'gd-nav-active' : '' }}">
+            <a href="{{ item.href }}" aria-current="{{ activeNav === item.key ? 'page' : 'false' }}" class="flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium gd-nav-item {{ activeNav === item.key ? 'gd-nav-active' : '' }}">
               <i aria-hidden="true" class="h-4 w-4 shrink-0 {{ item.icon }}"></i>
               <span>{{ item.label }}</span>
             </a>

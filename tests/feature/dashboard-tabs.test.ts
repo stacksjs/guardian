@@ -37,4 +37,16 @@ describe.skipIf(onPostgres)('section switches and filters', () => {
     for (const state of ['all', 'held', 'restored', 'deleted'])
       expect(page).toContain(`:aria-pressed="stateFilter() === '${state}' ? 'true' : 'false'"`)
   }, 60_000)
+
+  it('mark the page in the navigation, and say whether the menu is open and the dark theme on', async () => {
+    const page = await render('dashboard/hosts')
+    const current = [...page.matchAll(/<a href="([^"]+)" aria-current="page"/g)].map(m => m[1])
+    expect(current).toEqual(['/dashboard/hosts'])
+    expect(page).toContain('aria-controls="dashboard-nav" :aria-expanded="mobileNavOpen() ? \'true\' : \'false\'"')
+    expect(page).toContain('<aside id="dashboard-nav"')
+    const themeToggles = page.match(/aria-label="Dark theme" :aria-pressed="darkTheme\(\) \? 'true' : 'false'"/g) ?? []
+    expect(themeToggles.length).toBe(2)
+    expect(page).not.toContain('Toggle color theme')
+  }, 60_000)
 })
+
