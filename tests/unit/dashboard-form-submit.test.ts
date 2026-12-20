@@ -47,3 +47,17 @@ describe('dashboard forms', () => {
     expect(field('dashboard/feeds.stx', 'mb-key')).toContain('minlength="8"')
   })
 })
+
+describe('dashboard labels', () => {
+  it('name the field they label, by holding it or by its id', () => {
+    for (const page of pages) {
+      const html = markup(page)
+      const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]))
+      for (const label of html.matchAll(/<label\b([^>]*)>([\s\S]*?)<\/label>/g)) {
+        const target = label[1]!.match(/\bfor="([^"]+)"/)?.[1]
+        const named = target ? ids.has(target) : /<(?:input|select|textarea)\b/.test(label[2]!)
+        expect({ page, label: label[0].slice(0, 120), named }).toEqual({ page, label: label[0].slice(0, 120), named: true })
+      }
+    }
+  })
+})
