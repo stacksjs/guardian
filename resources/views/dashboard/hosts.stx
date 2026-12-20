@@ -204,7 +204,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
           @foreach(hosts as host)
             <tr>
               <td>
-                <a href="/dashboard/hosts?host={{ host.id }}" class="font-medium text-left gd-link" aria-current="{{ host.id === openHostId ? 'true' : 'false' }}">{{ host.name }}</a>
+                <a href="/dashboard/hosts?host={{ host.id }}#host-detail" class="font-medium text-left gd-link" aria-current="{{ host.id === openHostId ? 'true' : 'false' }}">{{ host.name }}</a>
                 <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || 'version unknown' }} / db {{ host.databaseVersion || 'n/a' }}</div>
               </td>
               <td class="text-xs">{{ host.platform }}</td>
@@ -225,7 +225,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
               </td>
               <td class="whitespace-nowrap">
                 <div class="flex gap-1.5 items-center">
-                  <a href="/dashboard/hosts?host={{ host.id }}" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary">Inspect</a>
+                  <a href="/dashboard/hosts?host={{ host.id }}#host-detail" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary">Inspect</a>
                   <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})" :disabled="!canMutate">Revoke</button>
                 </div>
               </td>
@@ -257,10 +257,10 @@ async function unsuppressFindingById(fid: number): Promise<void> {
 </section>
 
 @foreach(hostPanels as detail)
-  <section id="host-detail" class="p-5 gd-panel" data-host-id="{{ detail.host.id }}">
+  <section id="host-detail" tabindex="-1" aria-labelledby="host-detail-title" class="p-5 gd-panel" data-host-id="{{ detail.host.id }}">
     <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
       <div>
-        <h2 class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
+        <h2 id="host-detail-title" class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
         <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail.risk.formula }}</p>
       </div>
       <div class="flex flex-wrap gap-2 items-center">

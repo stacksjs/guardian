@@ -43,7 +43,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       platform: String(h.platform),
       role: String(h.role),
       enrolmentState: String(h.enrolment_state ?? 'active'),
-      href: `/dashboard/hosts?host=${h.id}`,
+      href: `/dashboard/hosts?host=${h.id}#host-detail`,
     }))
 
   const detections = (db.selectFrom('detections').selectAll()

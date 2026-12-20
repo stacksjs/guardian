@@ -228,7 +228,7 @@ export function computeHostRiskFromRecords(input: {
         ? 'Host has never reported a heartbeat'
         : `Host is stale (last seen ${minutesAgo} minutes ago, threshold ${staleThreshold} min)`,
       points: -stalePenalty,
-      href: `/dashboard/hosts?host=${input.host.id}`,
+      href: `/dashboard/hosts?host=${input.host.id}#host-detail`,
     })
   }
 

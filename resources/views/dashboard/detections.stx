@@ -109,14 +109,31 @@ async function loadDetections(): Promise<void> {
   }
 }
 
-async function openDetail(id: number): Promise<void> {
+// The detail opens below the list, so focus moves to its heading, which scrolls it into view, and
+// goes back to the detection that opened it when it is closed.
+const detailHeading = useFocus('#detection-detail-title')
+let detailOpener: HTMLElement | null = null
+
+async function openDetail(id: number, event: Event): Promise<void> {
   errorMsg.set('')
+  // Read before the first await: the browser clears currentTarget once the click is handled.
+  const opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   try {
     selectedDetail.set(await operatorApi<Record<string, any>>(`/api/operator/detections/${id}`))
+    detailOpener = opener
+    await nextTick()
+    detailHeading.focus()
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to load detection detail.'))
   }
+}
+
+function closeDetail(): void {
+  selectedDetail.set(null)
+  if (detailOpener?.isConnected)
+    detailOpener.focus()
+  detailOpener = null
 }
 </script>
 @if(!loadError)
@@ -223,7 +240,7 @@ async function openDetail(id: number): Promise<void> {
       <tbody>
         <tr x-for="det in items()">
           <td class="font-medium">
-            <button type="button" class="text-left gd-link" @click="openDetail(det.id)" x-text="det.signature"></button>
+            <button type="button" class="text-left gd-link" @click="openDetail(det.id, $event)" x-text="det.signature"></button>
           </td>
           <td><span class="gd-badge" :class="severityBadgeClass(det.severity)" x-text="det.severity"></span></td>
           <td class="text-xs" x-text="det.source"></td>
@@ -264,14 +281,14 @@ async function openDetail(id: number): Promise<void> {
           @foreach(initial.items as det)
             <tr>
               <td class="font-medium">
-                <button type="button" class="text-left gd-link" @click="openDetail({{ det.id }})">{{ det.signature }}</button>
+                <button type="button" class="text-left gd-link" @click="openDetail({{ det.id }}, $event)">{{ det.signature }}</button>
                 @if(det.sha256)
                   <div class="mt-0.5 font-mono text-[11px] gd-muted">{{ det.sha256.slice(0, 16) }}...</div>
                 @endif
               </td>
               <td><span class="gd-badge {{ severityBadgeClass(det.severity) }}">{{ det.severity }}</span></td>
               <td class="text-xs">{{ det.source }}</td>
-              <td><a href="/dashboard/hosts?host={{ det.hostId }}" class="text-xs gd-link">{{ det.hostName }}</a></td>
+              <td><a href="/dashboard/hosts?host={{ det.hostId }}#host-detail" class="text-xs gd-link">{{ det.hostName }}</a></td>
               <td class="max-w-xs font-mono text-xs truncate">{{ det.path }}</td>
               <td><span class="gd-badge gd-badge-neutral">{{ det.action }}</span></td>
               <td class="text-xs gd-muted">{{ det.createdAt }}</td>
@@ -286,10 +303,10 @@ async function openDetail(id: number): Promise<void> {
   @endif
 </section>
 
-<section :if="selectedDetail()" class="p-5 gd-panel">
+<section :if="selectedDetail()" class="p-5 gd-panel" aria-labelledby="detection-detail-title" @keydown.escape="closeDetail()">
   <div class="flex items-center justify-between mb-4">
-    <h2 class="font-semibold text-base" x-text="selectedDetail()?.detection?.signature || 'Detection detail'"></h2>
-    <button type="button" class="gd-btn gd-btn-secondary" @click="selectedDetail.set(null)">Close</button>
+    <h2 id="detection-detail-title" tabindex="-1" class="font-semibold text-base" x-text="selectedDetail()?.detection?.signature || 'Detection detail'"></h2>
+    <button type="button" class="gd-btn gd-btn-secondary" @click="closeDetail()">Close</button>
   </div>
   <dl class="grid gap-3 grid-cols-1 md:grid-cols-2 text-sm">
     <div><dt class="text-xs gd-muted">Path</dt><dd class="mt-1 font-mono text-xs" x-text="selectedDetail()?.detection?.path"></dd></div>

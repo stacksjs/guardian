@@ -72,7 +72,12 @@ function showState(next: string): void {
   }
 }
 
-function beginAction(action: 'restore' | 'delete', singleId?: number): void {
+// The confirmation takes focus when it opens, at the reason it asks for, and gives it back to the
+// button that opened it when it is cancelled.
+const reasonField = useFocus('#q-reason')
+let actionOpener: HTMLElement | null = null
+
+async function beginAction(action: 'restore' | 'delete', singleId: number | undefined, event: Event): Promise<void> {
   const ids = singleId !== undefined ? [singleId] : selectedIds()
   if (ids.length === 0) {
     errorMsg.set('Select at least one held quarantine item first.')
@@ -83,12 +88,18 @@ function beginAction(action: 'restore' | 'delete', singleId?: number): void {
   feedback.set('')
   overrideSignature.set(false)
   actionReason.set('')
+  actionOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   pendingAction.set(action)
+  await nextTick()
+  reasonField.focus()
 }
 
 function cancelAction(): void {
   pendingAction.set(null)
   actionIds.set([])
+  if (actionOpener?.isConnected)
+    actionOpener.focus()
+  actionOpener = null
 }
 
 async function confirmQuarantineAction(): Promise<void> {
@@ -131,17 +142,17 @@ async function confirmQuarantineAction(): Promise<void> {
     <p class="mt-1 text-sm gd-muted">Held files stay on each host. Restore and delete commands are sent to the host and confirmed on the next report.</p>
   </div>
   <div class="flex gap-2 items-center">
-    <button type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore')" :disabled="!canMutate || selectedIds().length === 0">Restore selected</button>
-    <button type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete')" :disabled="!canMutate || selectedIds().length === 0">Delete selected permanently</button>
+    <button type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore', undefined, $event)" :disabled="!canMutate || selectedIds().length === 0">Restore selected</button>
+    <button type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete', undefined, $event)" :disabled="!canMutate || selectedIds().length === 0">Delete selected permanently</button>
   </div>
 </div>
 
 <div role="status" :if="feedback()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="feedback()"></div>
 <div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
 
-<section :if="pendingAction()" class="mb-6 p-5 border-2 gd-panel" role="dialog" aria-label="Confirm quarantine action">
-  <h2 class="font-semibold text-base" x-text="pendingAction() === 'delete' ? 'Confirm permanent deletion' : 'Confirm file restore'"></h2>
-  <p class="mt-1 text-sm gd-muted" x-text="pendingAction() === 'delete' ? 'Permanent delete cannot be undone. This queues deletion for ' + actionIds().length + ' file(s).' : 'This queues restore for ' + actionIds().length + ' file(s) back to their original path.'"></p>
+<section :if="pendingAction()" class="mb-6 p-5 border-2 gd-panel" role="dialog" aria-labelledby="q-confirm-title" aria-describedby="q-confirm-detail" @keydown.escape="cancelAction()">
+  <h2 id="q-confirm-title" class="font-semibold text-base" x-text="pendingAction() === 'delete' ? 'Confirm permanent deletion' : 'Confirm file restore'"></h2>
+  <p id="q-confirm-detail" class="mt-1 text-sm gd-muted" x-text="pendingAction() === 'delete' ? 'Permanent delete cannot be undone. This queues deletion for ' + actionIds().length + ' file(s).' : 'This queues restore for ' + actionIds().length + ' file(s) back to their original path.'"></p>
   <div class="mt-4 space-y-3 max-w-lg">
     <label :if="pendingAction() === 'restore'" class="flex gap-2 items-start text-sm cursor-pointer">
       <input type="checkbox" class="mt-1" :checked="overrideSignature()" @change="overrideSignature.set($event.target.checked)">
@@ -204,8 +215,8 @@ async function confirmQuarantineAction(): Promise<void> {
               <td><span class="gd-badge {{ item.state === 'held' ? 'gd-badge-warn' : (item.state === 'restored' ? 'gd-badge-ok' : 'gd-badge-neutral') }}">{{ item.state }}</span></td>
               <td class="space-x-2 whitespace-nowrap">
                 @if(item.state === 'held')
-                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="beginAction('restore', {{ item.id }})" :disabled="!canMutate">Restore</button>
-                  <button type="button" class="text-xs gd-btn gd-btn-danger" @click="beginAction('delete', {{ item.id }})" :disabled="!canMutate">Delete</button>
+                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="beginAction('restore', {{ item.id }}, $event)" :disabled="!canMutate">Restore</button>
+                  <button type="button" class="text-xs gd-btn gd-btn-danger" @click="beginAction('delete', {{ item.id }}, $event)" :disabled="!canMutate">Delete</button>
                 @endif
               </td>
             </tr>
