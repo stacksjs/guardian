@@ -192,7 +192,7 @@ describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializ
       }],
     })
     ingestWafEvents(host, [{
-      eventKey: 'export-waf-1',
+      eventId: 'export-waf-1',
       site: 'shop.example',
       ruleId: 933100,
       anomalyScore: 15,
