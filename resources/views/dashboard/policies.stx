@@ -209,7 +209,7 @@ async function deletePolicy(policyId: number): Promise<void> {
 @if(!loadError)
 <PageHeader title="Policies" description="Configure scan surfaces, exclusions, fail-closed posture, and schedules, then assign policies to hosts or roles." />
 
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages alert="errorMsg" />
 
 <div class="grid gap-6 grid-cols-1 lg:grid-cols-3">
   <section class="lg:col-span-2 p-5 gd-panel">

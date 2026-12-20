@@ -55,8 +55,7 @@ async function saveMalwareBazaar(): Promise<void> {
 @if(data)
 <PageHeader title="Signature feeds" description="ClamAV CVDs are compiled locally on each host and never re-hosted. Guardian serves only its signed rule pack and CVE index." />
 
-<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages status="message" alert="errorMsg" />
 
 <section class="overflow-hidden mb-6 gd-panel">
   @if(data.feeds.length === 0)

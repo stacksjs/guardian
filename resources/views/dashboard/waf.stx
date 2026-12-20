@@ -229,8 +229,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   </div>
 </PageHeader>
 
-<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages status="message" alert="errorMsg" />
 
 <div id="waf-panel-sites" role="tabpanel" aria-labelledby="waf-tab-sites" tabindex="0" :if="activeTab() === 'sites'">
   @if(sites.length === 0 && siteFilter)

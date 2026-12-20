@@ -63,7 +63,7 @@ async function refreshOverview(): Promise<void> {
   </div>
 </PageHeader>
 
-<div role="alert" :if="clientError()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="clientError()"></div>
+<FlashMessages alert="clientError" />
 
 @if(initialOverview)
   <section aria-label="Key fleet metrics" class="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 mb-6">

@@ -186,7 +186,7 @@ function closeDetail(): void {
   </form>
 </section>
 
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages alert="errorMsg" />
 
 <section :if="hasFiltered() && groupBySignature()" class="overflow-hidden mb-6 gd-panel">
   <div class="p-4 border-b gd-border">

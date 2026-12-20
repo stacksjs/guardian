@@ -144,8 +144,7 @@ async function confirmQuarantineAction(): Promise<void> {
   </div>
 </PageHeader>
 
-<div role="status" :if="feedback()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="feedback()"></div>
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages status="feedback" alert="errorMsg" />
 
 <section :if="pendingAction()" class="mb-6 p-5 border-2 gd-panel" role="dialog" aria-labelledby="q-confirm-title" aria-describedby="q-confirm-detail" @keydown.escape="cancelAction()">
   <h2 id="q-confirm-title" class="font-semibold text-base" x-text="pendingAction() === 'delete' ? 'Confirm permanent deletion' : 'Confirm file restore'"></h2>

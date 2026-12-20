@@ -177,8 +177,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
   <div class="font-semibold text-xs">Rotated host credential (shown once)</div>
   <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="rotatedCredential()"></code>
 </div>
-<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages status="message" alert="errorMsg" />
 
 <section class="overflow-hidden mb-6 gd-panel">
   @if(hosts.length === 0)

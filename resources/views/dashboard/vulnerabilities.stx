@@ -124,8 +124,7 @@ async function rollbackPatch(id: number): Promise<void> {
   </form>
 </PageHeader>
 
-<div role="status" :if="message()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="message()"></div>
-<div role="alert" :if="errorMsg()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="errorMsg()"></div>
+<FlashMessages status="message" alert="errorMsg" />
 
 @if(filtered)
   <div class="flex flex-wrap gap-3 items-center justify-between mb-4 p-3 text-sm rounded-lg gd-surface">
