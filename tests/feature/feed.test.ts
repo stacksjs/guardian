@@ -7,7 +7,7 @@ import process from 'node:process'
 import { serverResponse } from '@stacksjs/router'
 import { FEED_DIR_ENV, feedBlobResponse, feedDirectory, feedKeyInfo, loadFeedSigningKey, PUBLIC_KEY_ENV, publishedBlobPath, publishFeed, requireFeedSigningKey, SIGNING_KEY_ENV } from '../../app/Guardian/feed'
 import type { FeedLogger } from '../../app/Guardian/feed-build'
-import { DEFAULT_OSV_ECOSYSTEMS, fetchWithZav, publishRulePack, rebuildCveIndex, runScheduledCveRebuild, ZAV_BIN_ENV, zavEnvironment } from '../../app/Guardian/feed-build'
+import { DEFAULT_OSV_ECOSYSTEMS, fetchWithZav, publishRulePack, rebuildCveIndex, runCommand, runScheduledCveRebuild, ZAV_BIN_ENV, zavEnvironment } from '../../app/Guardian/feed-build'
 import { acquireLock } from '../../packages/core/src/feeds/files'
 import { updateFeed } from '../../packages/core/src/feeds/client'
 import type { FeedErrorCode, FeedKind, SignedManifest } from '../../packages/core/src/feeds/format'
@@ -1202,6 +1202,45 @@ describe('the zav environment', () => {
     expect(zavEnvironment(base)).toEqual({ PATH: '/usr/bin', HOME: '/home/guardian' })
     expect(zavEnvironment({ ...base, NVD_API_KEY: '' })).toEqual({ PATH: '/usr/bin', HOME: '/home/guardian' })
     expect(zavEnvironment({ ...base, NVD_API_KEY: ' nvd-key ' })).toEqual({ PATH: '/usr/bin', HOME: '/home/guardian', NVD_API_KEY: 'nvd-key' })
+  })
+
+  it('runs zav with only that environment, and stops it and everything it started at the deadline', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'guardian-zav-run-'))
+    const envScript = join(dir, 'prints-env')
+    writeFileSync(envScript, '#!/bin/sh\nenv\n', { mode: 0o755 })
+    process.env.GUARDIAN_TEST_SECRET = 'must-not-reach-zav'
+    try {
+      const printed = await runCommand([envScript], { timeoutMs: 10_000 })
+      expect(printed.exitCode).toBe(0)
+      expect(printed.stdout).not.toContain('must-not-reach-zav')
+    }
+    finally {
+      delete process.env.GUARDIAN_TEST_SECRET
+    }
+
+    const pidFile = join(dir, 'child.pid')
+    const hangs = join(dir, 'hangs')
+    writeFileSync(hangs, `#!/bin/sh\nsleep 30 &\necho $! > '${pidFile}'\nsleep 30\n`, { mode: 0o755 })
+    const previousKey = process.env[SIGNING_KEY_ENV]
+    process.env[SIGNING_KEY_ENV] = join(dir, 'seed')
+    const refused = await publishRulePack({
+      source: dir,
+      version: 1,
+      zav: hangs,
+      workDir: join(dir, 'work'),
+      run: (argv, options) => runCommand(argv, { ...options, timeoutMs: 300 }),
+    }).catch((e: unknown) => e)
+    if (previousKey === undefined)
+      delete process.env[SIGNING_KEY_ENV]
+    else
+      process.env[SIGNING_KEY_ENV] = previousKey
+    expect(refused).toBeInstanceOf(FeedError)
+    expect((refused as FeedError).code).toBe('artifact')
+    expect((refused as FeedError).message).toContain('did not finish')
+    const child = Number(readFileSync(pidFile, 'utf8'))
+    await Bun.sleep(100)
+    expect(() => process.kill(child, 0)).toThrow()
+    rmSync(dir, { recursive: true, force: true })
   })
 })
 

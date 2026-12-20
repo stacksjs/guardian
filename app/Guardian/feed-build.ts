@@ -26,6 +26,7 @@ import type { PublishResult } from './feed'
 import { FEED_ROW_NAME, feedDirectory, feedSigningKeyFile, publishFeed } from './feed'
 import { FeedError } from '../../packages/core/src/feeds/format'
 import { acquireLock, removeQuietly } from '../../packages/core/src/feeds/files'
+import { runZav, ZavToolError } from '../../packages/core/src/zav-tool'
 
 export const ZAV_BIN_ENV = 'GUARDIAN_ZAV_BIN'
 export const RULES_SOURCE_ENV = 'GUARDIAN_RULES_SOURCE_DIR'
@@ -37,7 +38,8 @@ export const NVD_ENV = 'GUARDIAN_CVE_NVD'
 export const DEFAULT_OSV_ECOSYSTEMS = ['npm', 'PyPI', 'Go', 'crates.io'] as const
 
 export interface CommandResult {
-  exitCode: number
+  /** Null when the command was ended by a signal rather than exiting. */
+  exitCode: number | null
   stdout: string
   stderr: string
 }
@@ -82,19 +84,12 @@ export function zavEnvironment(env: Record<string, string | undefined> = process
   return out
 }
 
-/** Run a command with `zavEnvironment()`. */
-export const runCommand: CommandRunner = async (argv, options = {}) => {
-  const child = Bun.spawn(argv, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: zavEnvironment() })
-  const timer = options.timeoutMs ? setTimeout(() => child.kill(), options.timeoutMs) : null
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
-    return { exitCode, stdout, stderr }
-  }
-  finally {
-    if (timer)
-      clearTimeout(timer)
-  }
-}
+/**
+ * Run zav with `zavEnvironment()`, as the host agent does: in its own process group, the whole
+ * group killed at the deadline and once zav exits, and its output capped. A run that cannot
+ * start, times out or writes too much throws `ZavToolError`.
+ */
+export const runCommand: CommandRunner = (argv, options = {}) => runZav(argv, { timeoutMs: options.timeoutMs, env: zavEnvironment() })
 
 /**
  * The zav binary: `GUARDIAN_ZAV_BIN`, else `zav` on PATH, else null. A configured path that is
@@ -133,9 +128,19 @@ function requireKeyFile(): string {
 }
 
 async function zavStep(run: CommandRunner, argv: string[], what: string, timeoutMs: number): Promise<CommandResult> {
-  const result = await run(argv, { timeoutMs })
-  if (result.exitCode !== 0)
-    throw new FeedError('artifact', `${what} failed (exit ${result.exitCode}): ${result.stderr.trim().slice(0, 2000)}`)
+  let result: CommandResult
+  try {
+    result = await run(argv, { timeoutMs })
+  }
+  catch (error) {
+    if (error instanceof ZavToolError)
+      throw new FeedError('artifact', `${what} failed: ${error.message}`)
+    throw error
+  }
+  if (result.exitCode !== 0) {
+    const how = result.exitCode === null ? 'was stopped by a signal' : `failed (exit ${result.exitCode})`
+    throw new FeedError('artifact', `${what} ${how}: ${result.stderr.trim().slice(0, 2000)}`)
+  }
   return result
 }
 

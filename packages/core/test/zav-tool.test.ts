@@ -41,6 +41,13 @@ describe('running zav', () => {
     expect(() => process.kill(child, 0)).toThrow()
   })
 
+  it('runs zav with the environment it is given, and only that', async () => {
+    const script = path.join(dir, 'prints-env')
+    fs.writeFileSync(script, '#!/bin/sh\nenv\n', { mode: 0o755 })
+    const { stdout } = await runZav([script], { env: { PATH: '/usr/bin:/bin', ZAV_TEST_ONLY: 'given' } })
+    expect(stdout.trim().split('\n').filter(line => !line.startsWith('PWD=') && !line.startsWith('SHLVL=') && !line.startsWith('_=')).sort()).toEqual(['PATH=/usr/bin:/bin', 'ZAV_TEST_ONLY=given'])
+  })
+
   it('says when zav is not installed', async () => {
     const error = await runZav([path.join(dir, 'no-such-zav'), 'host']).catch(e => e)
     expect(error).toBeInstanceOf(ZavToolError)

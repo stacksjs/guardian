@@ -47,8 +47,11 @@ export interface ZavRunResult {
   stderr: string
 }
 
-/** Run zav to completion or until the deadline, when its whole process group is killed. */
-export function runZav(argv: string[], options: { timeoutMs?: number } = {}): Promise<ZavRunResult> {
+/**
+ * Run zav to completion or until the deadline, when its whole process group is killed. `env`
+ * replaces the environment zav runs with; without it zav inherits this process's.
+ */
+export function runZav(argv: string[], options: { timeoutMs?: number, env?: Record<string, string> } = {}): Promise<ZavRunResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_ZAV_TIMEOUT_MS
   const [command, ...args] = argv
   if (!command)
@@ -56,7 +59,7 @@ export function runZav(argv: string[], options: { timeoutMs?: number } = {}): Pr
 
   return new Promise((resolve, reject) => {
     // detached: zav leads a new process group, so killing the group also kills its children.
-    const child = spawn(command, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'], ...(options.env ? { env: options.env } : {}) })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     let bytes = 0
