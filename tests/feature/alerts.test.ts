@@ -136,6 +136,10 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
   })
 
   it('dispatches live signed webhooks on critical detection and KEV ingest and exposes operator API', async () => {
+    // The receiver listens on loopback, which outbound delivery refuses unless
+    // the deployment opts in to private webhook destinations.
+    const previousAllowPrivate = process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS
+    process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS = 'true'
     const received: Array<{ event: string, sig: string, ts: string, body: string }> = []
     const receiver = Bun.serve({
       port: 0,
@@ -258,6 +262,31 @@ describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, an
     }
     finally {
       receiver.stop(true)
+      if (previousAllowPrivate === undefined)
+        delete process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS
+      else
+        process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS = previousAllowPrivate
     }
+  })
+
+  it('refuses loopback webhook destinations unless private destinations are enabled', () => {
+    expect(process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS).toBeUndefined()
+    expect(() => upsertAlertChannel({ name: 'Loopback', kind: 'webhook', url: 'http://127.0.0.1:9/hook' }, 'alert-op@example.test')).toThrow(/private or loopback/)
+    expect(() => upsertAlertChannel({ name: 'Metadata', kind: 'webhook', url: 'http://169.254.169.254/' }, 'alert-op@example.test')).toThrow(/metadata/)
+  })
+
+  it('treats a redirecting receiver as a failed delivery without following it', async () => {
+    let followed = false
+    const redirecting = (async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.redirect !== 'manual')
+        followed = true
+      return new Response(null, { status: 307, headers: { Location: 'http://169.254.169.254/' } })
+    }) as unknown as typeof fetch
+    const ch = upsertAlertChannel({ name: 'Redirector', kind: 'webhook', url: 'https://hooks.example.com/r' }, 'alert-op@example.test')
+    const delivery = await sendTestAlert(ch.id, 'alert-op@example.test', { fetchImpl: redirecting, maxRetries: 3, baseDelayMs: 0 })
+    expect(followed).toBe(false)
+    expect(delivery.status).toBe('failed')
+    expect(delivery.attempts).toBe(1)
+    expect(delivery.error).toContain('redirects are not followed')
   })
 })

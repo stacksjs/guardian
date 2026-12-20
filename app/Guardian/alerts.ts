@@ -11,7 +11,8 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { getSettingRaw, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
-import { validateOutboundUrl } from './url-safety'
+import { createPinnedFetch, OutboundBlockedError } from './outbound'
+import { outboundPolicy, validateOutboundUrl } from './url-safety'
 
 export type AlertChannelKind = 'webhook' | 'slack' | 'email'
 export type AlertEventKind = 'detection' | 'kev_exposure' | 'incident' | 'stale_host' | 'test'
@@ -81,7 +82,14 @@ export interface AlertDeliveryRecord {
 
 export interface DispatchOptions {
   nowMs?: number
+  /**
+   * Replaces the default transport, which pins each connection to an address
+   * the outbound policy allows. Requests still go out with `redirect: 'manual'`
+   * and a deadline.
+   */
   fetchImpl?: typeof fetch
+  /** Deadline for one delivery attempt. */
+  timeoutMs?: number
   emailTransport?: (mail: { to: string, subject: string, text: string }) => Promise<void> | void
   maxRetries?: number
   baseDelayMs?: number
@@ -376,7 +384,12 @@ async function deliverToChannel(
   const safeMeta = sanitizeAlertMetadata(event.metadata)
   const maxRetries = Math.max(1, options.maxRetries ?? 3)
   const baseDelayMs = options.baseDelayMs ?? 150
-  const fetchFn = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? 5_000
+  const fetchFn = options.fetchImpl ?? createPinnedFetch({
+    policy: outboundPolicy(),
+    timeoutMs,
+    maxResponseBytes: 64 * 1024,
+  })
 
   const payload = {
     source: 'guardian',
@@ -441,7 +454,16 @@ async function deliverToChannel(
         headers['X-Guardian-Signature'] = signAlertPayload(channel.secret, timestamp, body)
 
       const validatedUrl = validateOutboundUrl(channel.url!, { fieldName: 'Alert webhook URL' }).toString()
-      const res = await fetchFn(validatedUrl, { method: 'POST', headers, body })
+      const res = await fetchFn(validatedUrl, {
+        method: 'POST',
+        headers,
+        body,
+        // A receiver that redirects could point delivery at an internal
+        // address after the destination was checked, so redirects are a
+        // failed delivery, never followed.
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      })
       lastStatus = res.status
       if (res.ok) {
         return {
@@ -459,6 +481,10 @@ async function deliverToChannel(
         }
       }
 
+      if (res.status >= 300 && res.status < 400) {
+        lastError = `HTTP ${res.status}: redirects are not followed`
+        break
+      }
       lastError = `HTTP ${res.status}`
       // Do not retry 4xx client errors (except 429 rate-limit)
       if (res.status >= 400 && res.status < 500 && res.status !== 429)
@@ -466,6 +492,10 @@ async function deliverToChannel(
     }
     catch (err) {
       lastError = err instanceof Error ? err.message : 'Network error'
+      // A destination the policy refuses, or one whose URL no longer
+      // validates, will not change on retry.
+      if (err instanceof OutboundBlockedError || err instanceof HttpError)
+        break
     }
 
     if (attempt < maxRetries && baseDelayMs > 0)

@@ -8,6 +8,7 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
 import { getSetting } from './settings'
+import { createPinnedFetch } from './outbound'
 import { validateOutboundUrl } from './url-safety'
 import {
   type WafDriftList,
@@ -54,7 +55,14 @@ export function createFederatedWafClient(override: ControllerOverride = {}): Zig
   return new ZigWafFleetClient({
     baseUrl,
     token,
-    fetchImpl: override.fetchImpl,
+    // The controller is usually on an internal network, so private ranges are
+    // allowed; link-local and metadata addresses are not, whatever the
+    // controller's name resolves to, and redirects are never followed.
+    fetchImpl: override.fetchImpl ?? createPinnedFetch({
+      policy: { allowPrivateNetworks: true },
+      timeoutMs: 15_000,
+      maxResponseBytes: 8 * 1024 * 1024,
+    }),
   })
 }
 
