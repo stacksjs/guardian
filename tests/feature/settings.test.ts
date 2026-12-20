@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { configureMalwareBazaar } from '../../app/Guardian/operator-api'
-import { getSecretSetting, getSettingRaw, setSecretSetting, setSetting } from '../../app/Guardian/settings'
+import { getSecretSetting, getSetting, getSettingRaw, getSettingsSnapshot, setSetting, updateSettings } from '../../app/Guardian/settings'
+import { createFederatedWafClient } from '../../app/Guardian/waf-federation'
 import { freshDatabase } from '../support/database'
 
 const actor = 'ops@example.test'
@@ -9,7 +10,46 @@ beforeAll(async () => {
   await freshDatabase()
 })
 
-describe('secret settings', () => {
+describe('settings', () => {
+  it('saves all of a change or none of it, naming every problem', async () => {
+    await updateSettings({ staleHostMinutes: 45 }, actor)
+
+    const refused = await updateSettings({
+      staleHostMinutes: 20,
+      correlationWindowMinutes: 2.5,
+      retentionBatchSize: 6000,
+      retentionScansDays: '90',
+      colour: 'blue',
+    }, actor).catch(e => e)
+    expect(refused.status).toBe(422)
+    expect(refused.message).toContain('unknown setting colour')
+    expect(refused.message).toContain('correlationWindowMinutes must be a whole number from 1 to 1440')
+    expect(refused.message).toContain('retentionBatchSize must be a whole number from 1 to 5000')
+    expect(refused.message).toContain('retentionScansDays must be a whole number from 1 to 3650')
+    // The valid part of a refused change is not applied either.
+    expect(getSetting('stale_host_minutes')).toBe(45)
+
+    expect((await updateSettings({ staleHostMinutes: 1 }, actor).catch(e => e)).message).toContain('staleHostMinutes must be a whole number from 2 to 10080')
+    expect((await updateSettings({ retentionDetectionsDays: 3650, retentionBatchSize: 5000 }, actor)).changed).toEqual(['retention_detections_days', 'retention_batch_size'])
+  })
+
+  it('never lets the controller token go over plain http to another machine', async () => {
+    await expect(updateSettings({ wafControllerUrl: 'http://waf.internal.example:9443', wafControllerToken: 'ctl-token-1' }, actor)).rejects.toThrow('must use https://')
+    await updateSettings({ wafControllerUrl: 'https://waf.internal.example:9443', wafControllerToken: 'ctl-token-1' }, actor)
+    // With the token stored, moving the controller to plain http is refused too.
+    await expect(updateSettings({ wafControllerUrl: 'http://waf.internal.example:9443' }, actor)).rejects.toThrow('must use https://')
+    // This machine is fine, and so is plain http once the token is cleared.
+    await updateSettings({ wafControllerUrl: 'http://127.0.0.1:9443' }, actor)
+    await updateSettings({ wafControllerUrl: 'http://waf.internal.example:9443', wafControllerToken: '' }, actor)
+    expect(getSettingsSnapshot().wafControllerTokenConfigured).toBe(false)
+  })
+
+  it('refuses to send a token stored before the rule over plain http', async () => {
+    setSetting('waf_controller_url', 'http://waf.internal.example:9443', 'legacy')
+    setSetting('waf_controller_token', 'legacy-token', 'legacy')
+    await expect(createFederatedWafClient()).rejects.toThrow('must use https://')
+  })
+
   it('keeps secrets encrypted at rest and upgrades one stored in plaintext as it is read', async () => {
     setSetting('waf_controller_token', 'stored-before-encryption', 'legacy')
     expect(await getSecretSetting('waf_controller_token')).toBe('stored-before-encryption')
@@ -18,7 +58,7 @@ describe('secret settings', () => {
     expect(upgraded).not.toContain('stored-before-encryption')
     expect(await getSecretSetting('waf_controller_token')).toBe('stored-before-encryption')
 
-    await setSecretSetting('waf_controller_token', 'ctl-token-2', actor)
+    await updateSettings({ wafControllerUrl: 'https://waf.internal.example:9443', wafControllerToken: 'ctl-token-2' }, actor)
     expect(getSettingRaw('waf_controller_token')).not.toContain('ctl-token-2')
     expect(await getSecretSetting('waf_controller_token')).toBe('ctl-token-2')
 

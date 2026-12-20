@@ -7,6 +7,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { decrypt, encrypt, needsReencryption } from '@stacksjs/security'
+import { isLoopbackHost, validateOutboundUrl } from './url-safety'
 
 export const SETTING_DEFAULTS = {
   stale_host_minutes: 30,
@@ -102,6 +103,101 @@ export async function getSecretSetting(key: SecretSettingKey): Promise<string> {
   if (await needsReencryption(ciphertext))
     await setSecretSetting(key, plaintext, 'system:encrypt-secrets')
   return plaintext
+}
+
+/** Whether a bearer token may go to this URL: over https, or to this machine. */
+export function tokenTravelsSafely(url: string): boolean {
+  if (!URL.canParse(url))
+    return false
+  const parsed = new URL(url)
+  return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))
+}
+
+/** The numeric settings an operator can change, with the range each must fall in. */
+const NUMERIC_SETTINGS = {
+  staleHostMinutes: { key: 'stale_host_minutes', min: 2, max: 10_080 },
+  correlationWindowMinutes: { key: 'correlation_window_minutes', min: 1, max: 1_440 },
+  retentionWafEventsDays: { key: 'retention_waf_events_days', min: 1, max: 3_650 },
+  retentionScansDays: { key: 'retention_scans_days', min: 1, max: 3_650 },
+  retentionDetectionsDays: { key: 'retention_detections_days', min: 1, max: 3_650 },
+  retentionHostCommandsDays: { key: 'retention_host_commands_days', min: 1, max: 3_650 },
+  retentionBatchSize: { key: 'retention_batch_size', min: 1, max: 5_000 },
+} as const satisfies Record<string, { key: PlainSettingKey, min: number, max: number }>
+
+const UPDATABLE = new Set<string>([...Object.keys(NUMERIC_SETTINGS), 'wafControllerUrl', 'wafControllerToken'])
+
+/**
+ * Apply an operator's settings change: all of it or, when any value is unknown, of the wrong type
+ * or out of range, none of it, with every problem named. The controller token is only ever sent
+ * over https (or to this machine), so a token with a plain http controller elsewhere is refused.
+ */
+export async function updateSettings(body: Record<string, unknown>, actor: string): Promise<{ snapshot: GuardianSettingsSnapshot, changed: string[] }> {
+  const problems: string[] = []
+  const unknown = Object.keys(body).filter(k => !UPDATABLE.has(k))
+  if (unknown.length > 0)
+    problems.push(`unknown setting${unknown.length === 1 ? '' : 's'} ${unknown.join(', ')}`)
+
+  const numbers: Array<[PlainSettingKey, number]> = []
+  for (const [field, { key, min, max }] of Object.entries(NUMERIC_SETTINGS)) {
+    const value = body[field]
+    if (value === undefined)
+      continue
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
+      problems.push(`${field} must be a whole number from ${min} to ${max}`)
+    else
+      numbers.push([key, value])
+  }
+
+  let url: string | undefined
+  if (body.wafControllerUrl !== undefined) {
+    if (typeof body.wafControllerUrl !== 'string') {
+      problems.push('wafControllerUrl must be a string')
+    }
+    else {
+      url = body.wafControllerUrl.trim()
+      if (url) {
+        try {
+          validateOutboundUrl(url, { allowPrivateNetworks: true, fieldName: 'wafControllerUrl' })
+        }
+        catch (err) {
+          problems.push(err instanceof HttpError ? err.message : 'wafControllerUrl is not a valid URL')
+          url = undefined
+        }
+      }
+    }
+  }
+  let token: string | undefined
+  if (body.wafControllerToken !== undefined) {
+    if (typeof body.wafControllerToken !== 'string')
+      problems.push('wafControllerToken must be a string')
+    else
+      token = body.wafControllerToken.trim()
+  }
+
+  if (url !== undefined || token !== undefined) {
+    const nextUrl = url ?? getSetting('waf_controller_url')
+    const tokenSet = token !== undefined ? token.length > 0 : isSecretConfigured('waf_controller_token')
+    if (nextUrl && tokenSet && !tokenTravelsSafely(nextUrl))
+      problems.push('wafControllerUrl must use https:// while a controller token is set, so the token is never sent in the clear')
+  }
+
+  if (problems.length > 0)
+    throw new HttpError(422, `Settings not saved: ${problems.join('; ')}.`)
+
+  const changed: string[] = []
+  for (const [key, value] of numbers) {
+    setSetting(key, value, actor)
+    changed.push(key)
+  }
+  if (url !== undefined) {
+    setSetting('waf_controller_url', url, actor)
+    changed.push('waf_controller_url')
+  }
+  if (token !== undefined) {
+    await setSecretSetting('waf_controller_token', token, actor)
+    changed.push('waf_controller_token')
+  }
+  return { snapshot: getSettingsSnapshot(), changed }
 }
 
 export interface GuardianSettingsSnapshot {

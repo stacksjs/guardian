@@ -48,6 +48,12 @@ function normalizeHost(rawHost: string): string {
   return host
 }
 
+/** Whether a URL's host is this machine: `localhost`, a `.localhost` name, 127.0.0.0/8 or ::1. */
+export function isLoopbackHost(rawHost: string): boolean {
+  const host = normalizeHost(rawHost)
+  return host === 'localhost' || host.endsWith('.localhost') || /^127(?:\.\d{1,3}){3}$/.test(host) || host === '::1'
+}
+
 export function validateOutboundUrl(rawUrl: string, options: OutboundUrlOptions = {}): URL {
   const field = options.fieldName ?? 'URL'
   const trimmed = String(rawUrl ?? '').trim()

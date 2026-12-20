@@ -7,7 +7,7 @@
  */
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from './audit'
-import { getSecretSetting, getSetting } from './settings'
+import { getSecretSetting, getSetting, tokenTravelsSafely } from './settings'
 import { createPinnedFetch } from './outbound'
 import { validateOutboundUrl } from './url-safety'
 import {
@@ -47,13 +47,19 @@ export interface ControllerOverride {
   timeoutMs?: number
 }
 
-/** Build a federated zig-waf client from Guardian settings or an explicit test override. */
+/**
+ * Build a federated zig-waf client from Guardian settings or an explicit test override. The
+ * token goes only over https or to this machine; a plain http controller elsewhere is refused
+ * while a token is set rather than sent the token in the clear.
+ */
 export async function createFederatedWafClient(override: ControllerOverride = {}): Promise<ZigWafFleetClient | null> {
   const baseUrl = (override.baseUrl ?? getSetting('waf_controller_url')).trim()
   if (!baseUrl)
     return null
   validateOutboundUrl(baseUrl, { allowPrivateNetworks: true, fieldName: 'zig-waf controller URL' })
   const token = (override.token ?? await getSecretSetting('waf_controller_token')).trim() || undefined
+  if (token && !tokenTravelsSafely(baseUrl))
+    throw new HttpError(422, 'The zig-waf controller URL must use https:// while a controller token is set, so the token is never sent in the clear.')
   return new ZigWafFleetClient({
     baseUrl,
     token,

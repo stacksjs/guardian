@@ -142,6 +142,19 @@ a restore needs the signature override (`--override`) even when nothing matches.
 - **Executive Posture Report:** `GET /api/operator/reports/posture` (JSON) or `?format=markdown` (SOC2/ISO-27001 evidence)
 - **Audit Log Archive & Integrity:** `GET /api/operator/audit-logs/archive` (NDJSON with `X-Guardian-Archive-SHA256` digest header) and `GET /api/operator/audit-logs/integrity` (SHA-256 chain digest across all immutable audit rows)
 
+## Operator Settings
+
+`PATCH /api/operator/settings` saves the whole change or none of it: an unknown setting, a value
+of the wrong type or one out of range is refused with every problem named. The stale-host
+threshold is 2 to 10080 minutes, the correlation window 1 to 1440 minutes, each retention window
+1 to 3650 days and the retention batch 1 to 5000 rows.
+
+The zig-waf controller token and the MalwareBazaar key are stored encrypted with `APP_KEY` and
+never returned. A secret stored in plaintext by an earlier version is encrypted as it is next
+read. After rotating `APP_KEY`, list the old key in `APP_PREVIOUS_KEYS` until the secrets have
+been read once, or enter them again. The controller token is sent only over https or to this
+machine: a plain http controller URL elsewhere is refused while a token is set.
+
 ## Alert Webhooks and SSRF Safety
 
 Alert webhooks sign every delivery with HMAC-SHA256 using `X-Guardian-Timestamp` and `X-Guardian-Signature: sha256=<hex>` over `${timestamp}.${rawBody}`:

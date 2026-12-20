@@ -1,4 +1,5 @@
 import { authenticatedUser } from '@stacksjs/auth/middleware'
+import { HttpError } from '@stacksjs/error-handling'
 import { response, route } from '@stacksjs/router'
 import { readJsonBody } from '@stacksjs/router/body'
 import { cveExposuresToCycloneDxVex, detectionsToSarif, incidentsToStixBundle } from '../packages/core/src/export'
@@ -59,8 +60,7 @@ import {
   updatePolicyRecord,
   updateSiteGraduationChecks,
 } from '../app/Guardian/operator-api'
-import { getSettingsSnapshot, setSecretSetting, setSetting } from '../app/Guardian/settings'
-import { validateOutboundUrl } from '../app/Guardian/url-safety'
+import { getSettingsSnapshot, updateSettings } from '../app/Guardian/settings'
 
 /**
  * Operator API routes mounted under `/api/operator` (app/Routes.ts).
@@ -439,39 +439,20 @@ route.get('/settings', () => {
 }).middleware('auth').middleware('viewer')
 
 route.patch('/settings', async (request: any) => {
-  const body = await readJsonBody(request, SMALL) as Record<string, unknown>
+  const body = await readJsonBody(request, SMALL)
+  if (typeof body !== 'object' || body === null || Array.isArray(body))
+    throw new HttpError(422, 'Settings must be a JSON object.')
   const actor = await resolveActor(request)
-  if (typeof body.staleHostMinutes === 'number' && body.staleHostMinutes >= 1)
-    setSetting('stale_host_minutes', Math.trunc(body.staleHostMinutes), actor)
-  if (typeof body.correlationWindowMinutes === 'number' && body.correlationWindowMinutes >= 1)
-    setSetting('correlation_window_minutes', Math.trunc(body.correlationWindowMinutes), actor)
-  if (typeof body.wafControllerUrl === 'string') {
-    const trimmed = body.wafControllerUrl.trim()
-    if (trimmed.length > 0)
-      validateOutboundUrl(trimmed, { allowPrivateNetworks: true, fieldName: 'zig-waf controller URL' })
-    setSetting('waf_controller_url', trimmed, actor)
-  }
-  if (typeof body.wafControllerToken === 'string')
-    await setSecretSetting('waf_controller_token', body.wafControllerToken.trim(), actor)
-  if (typeof body.retentionWafEventsDays === 'number' && body.retentionWafEventsDays >= 1)
-    setSetting('retention_waf_events_days', Math.trunc(body.retentionWafEventsDays), actor)
-  if (typeof body.retentionScansDays === 'number' && body.retentionScansDays >= 1)
-    setSetting('retention_scans_days', Math.trunc(body.retentionScansDays), actor)
-  if (typeof body.retentionDetectionsDays === 'number' && body.retentionDetectionsDays >= 1)
-    setSetting('retention_detections_days', Math.trunc(body.retentionDetectionsDays), actor)
-  if (typeof body.retentionHostCommandsDays === 'number' && body.retentionHostCommandsDays >= 1)
-    setSetting('retention_host_commands_days', Math.trunc(body.retentionHostCommandsDays), actor)
-  if (typeof body.retentionBatchSize === 'number' && body.retentionBatchSize >= 1)
-    setSetting('retention_batch_size', Math.min(5000, Math.trunc(body.retentionBatchSize)), actor)
-
+  const { snapshot, changed } = await updateSettings(body as Record<string, unknown>, actor)
+  // The audit names what changed, never a secret's value.
   recordAudit({
     actor,
     action: 'settings.updated',
     targetType: 'settings',
     targetId: 'guardian',
-    metadata: { keys: Object.keys(body).filter(k => !k.toLowerCase().includes('token') && !k.toLowerCase().includes('key')) },
+    metadata: { keys: changed },
   })
-  return response.json(getSettingsSnapshot())
+  return response.json(snapshot)
 }).parseBody(false).middleware('auth').middleware('operator')
 
 route.get('/audit-logs', (request: any) => {
