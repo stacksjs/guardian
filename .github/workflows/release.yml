@@ -42,7 +42,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
       - name: Setup Pantry
-        uses: pantry-pm/pantry/packages/action@cdb82193cb344c2b881a88ea79f88243f5522e0f # v0.11.75
+        uses: pantry-pm/pantry/packages/action@036e1902241b0984ec3f805c3d75631584b92658 # v0.11.234
         with:
           install: 'false'
       - run: bun install --frozen-lockfile --ignore-scripts
@@ -78,7 +78,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
       - name: Setup Pantry
-        uses: pantry-pm/pantry/packages/action@cdb82193cb344c2b881a88ea79f88243f5522e0f # v0.11.75
+        uses: pantry-pm/pantry/packages/action@036e1902241b0984ec3f805c3d75631584b92658 # v0.11.234
         with:
           install: 'false'
       - run: bun install --frozen-lockfile --ignore-scripts

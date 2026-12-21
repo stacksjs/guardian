@@ -88,7 +88,7 @@ jobs:
 
       - name: Setup Pantry
         if: steps.check.outputs.configured == 'true'
-        uses: pantry-pm/pantry/packages/action@cdb82193cb344c2b881a88ea79f88243f5522e0f # v0.11.75
+        uses: pantry-pm/pantry/packages/action@036e1902241b0984ec3f805c3d75631584b92658 # v0.11.234
         # The CLI only, as in ci.yml: a preview deploy needs none of the app's
         # system packages, and one of them has no Linux download.
         with:
