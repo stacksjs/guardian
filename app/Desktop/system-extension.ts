@@ -78,12 +78,16 @@ function stateFromRaw(raw: string | null): ExtensionState {
   return 'starting'
 }
 
-/** Run `systemextensionsctl list` (no privileges needed) and parse it. */
-export function querySystemExtension(run: () => string = defaultListRunner): ExtensionStatus {
-  if (process.platform !== 'darwin')
+/**
+ * Run `systemextensionsctl list` (no privileges needed) and parse it, or parse
+ * what `run` returns in its place. Only macOS has `systemextensionsctl`, so
+ * elsewhere the extension is unsupported unless a listing is supplied.
+ */
+export function querySystemExtension(run?: () => string): ExtensionStatus {
+  if (!run && process.platform !== 'darwin')
     return { state: 'unsupported', enabled: false, active: false, version: null, teamId: null, rawState: null }
   try {
-    return parseSystemExtensionsList(run())
+    return parseSystemExtensionsList((run ?? defaultListRunner)())
   }
   catch {
     return { state: 'not-installed', enabled: false, active: false, version: null, teamId: null, rawState: null }
