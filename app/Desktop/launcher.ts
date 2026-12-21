@@ -114,7 +114,6 @@ async function runBundledAgent(): Promise<void> {
     windowUrl: guard.launchUrl(guard.mintLaunchToken(), '/dashboard'),
     trayUrl: guard.launchUrl(guard.mintLaunchToken(), '/app/tray'),
   }
-  console.log(`${READY_PREFIX}${JSON.stringify(handshake)}`)
   let stopping = false
   const shutdown = async () => {
     if (stopping)
@@ -124,8 +123,11 @@ async function runBundledAgent(): Promise<void> {
     await agent.stop()
     process.exit(0)
   }
+  // Before the ready line: a supervisor may signal as soon as it reads it, and until a handler
+  // is installed a signal still has its default action, which ends the agent without stopping it.
   for (const signal of FORWARDED_SIGNALS)
     process.on(signal, () => { void shutdown() })
+  console.log(`${READY_PREFIX}${JSON.stringify(handshake)}`)
   const launcherPid = Number(process.env.GUARDIAN_LAUNCHER_PID ?? 0)
   if (Number.isInteger(launcherPid) && launcherPid > 0)
     whenOrphaned(launcherPid, () => { void shutdown() })
