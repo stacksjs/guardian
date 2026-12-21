@@ -5,7 +5,8 @@ import { schema } from '@stacksjs/validation'
 export default defineModel({
   name: 'WafGraduation',
   table: 'waf_graduations',
-  belongsTo: ['Host'],
+  // A site's graduation outlives the host that first reported it.
+  belongsTo: [{ model: 'Host', onDelete: 'set null' }],
   traits: {
     useUuid: true,
     useTimestamps: true,

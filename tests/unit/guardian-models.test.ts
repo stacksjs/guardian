@@ -27,9 +27,13 @@ describe('Guardian domain models', () => {
     ])
     expect(ScanModel.getDefinition().hasMany).toEqual(['Detection'])
     expect(DetectionModel.getDefinition().hasOne).toEqual(['QuarantineItem'])
-    expect(HostCommandModel.getDefinition().belongsTo).toEqual(['Host'])
-    expect(VirtualPatchModel.getDefinition().belongsTo).toEqual(['Host'])
-    expect(PolicyAssignmentModel.getDefinition().belongsTo).toEqual(['Policy'])
+  })
+
+  it('say what happens to a row when the row it belongs to is deleted', () => {
+    expect(HostCommandModel.getDefinition().belongsTo).toEqual([{ model: 'Host', onDelete: 'cascade' }])
+    expect(VirtualPatchModel.getDefinition().belongsTo).toEqual([{ model: 'Host', onDelete: 'cascade' }])
+    expect(PolicyAssignmentModel.getDefinition().belongsTo).toEqual([{ model: 'Policy', onDelete: 'cascade' }])
+    expect(WafGraduationModel.getDefinition().belongsTo).toEqual([{ model: 'Host', onDelete: 'set null' }])
   })
 
   it('share one severity scale across detections, findings and CVE exposure', () => {

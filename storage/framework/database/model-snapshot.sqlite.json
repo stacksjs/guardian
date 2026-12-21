@@ -1974,11 +1974,12 @@
             "type": "bigint",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": true,
+            "isNullable": false,
             "hasDefault": false,
             "references": {
               "table": "hosts",
-              "column": "id"
+              "column": "id",
+              "onDelete": "cascade"
             }
           },
           {
@@ -2081,11 +2082,12 @@
             "type": "bigint",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": true,
+            "isNullable": false,
             "hasDefault": false,
             "references": {
               "table": "policies",
-              "column": "id"
+              "column": "id",
+              "onDelete": "cascade"
             }
           },
           {
@@ -2293,11 +2295,12 @@
             "type": "bigint",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": true,
+            "isNullable": false,
             "hasDefault": false,
             "references": {
               "table": "hosts",
-              "column": "id"
+              "column": "id",
+              "onDelete": "cascade"
             }
           },
           {
@@ -2508,7 +2511,8 @@
             "hasDefault": false,
             "references": {
               "table": "hosts",
-              "column": "id"
+              "column": "id",
+              "onDelete": "set null"
             }
           },
           {
@@ -2556,7 +2560,7 @@
       }
     ]
   },
-  "hash": "2b422a9c5a9afe9cde4bcb9c2d666e7f6de5de9c079310f7e2f1bc8f0b67e502",
+  "hash": "f3e5156c9733b6c7745e4bdb42623a0a491a6c434f08939bab62fe5c394f29b3",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-20T15:12:19.567Z"
+  "updatedAt": "2026-12-21T06:42:01.463Z"
 }

@@ -5,7 +5,8 @@ import { schema } from '@stacksjs/validation'
 export default defineModel({
   name: 'HostCommand',
   table: 'host_commands',
-  belongsTo: ['Host'],
+  // A command is queued for one host, and goes with that host.
+  belongsTo: [{ model: 'Host', onDelete: 'cascade' }],
   traits: {
     useUuid: true,
     useTimestamps: true,
@@ -17,6 +18,7 @@ export default defineModel({
     { name: 'host_commands_status_kind', columns: ['status', 'kind'] },
   ],
   attributes: {
+    hostId: { required: true, fillable: true, validation: { rule: schema.number().integer() } },
     kind: {
       required: true,
       fillable: true,

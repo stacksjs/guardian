@@ -1991,11 +1991,12 @@
             "type": "bigint",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": true,
+            "isNullable": false,
             "hasDefault": false,
             "references": {
               "table": "hosts",
-              "column": "id"
+              "column": "id",
+              "onDelete": "cascade"
             }
           },
           {
@@ -2099,11 +2100,12 @@
             "type": "bigint",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": true,
+            "isNullable": false,
             "hasDefault": false,
             "references": {
               "table": "policies",
-              "column": "id"
+              "column": "id",
+              "onDelete": "cascade"
             }
           },
           {
@@ -2314,11 +2316,12 @@
             "type": "bigint",
             "isPrimaryKey": false,
             "isUnique": false,
-            "isNullable": true,
+            "isNullable": false,
             "hasDefault": false,
             "references": {
               "table": "hosts",
-              "column": "id"
+              "column": "id",
+              "onDelete": "cascade"
             }
           },
           {
@@ -2530,7 +2533,8 @@
             "hasDefault": false,
             "references": {
               "table": "hosts",
-              "column": "id"
+              "column": "id",
+              "onDelete": "set null"
             }
           },
           {
@@ -2578,7 +2582,7 @@
       }
     ]
   },
-  "hash": "93c8496bc65f4a91ac9a1dde107af87204788722e85434a5417f102e239da494",
+  "hash": "2540a02106b9ab836136f909b1149b3bd4f850fea776642ade4db355dee7dfe5",
   "dialect": "postgres",
-  "updatedAt": "2026-12-20T15:12:19.740Z"
+  "updatedAt": "2026-12-21T06:42:01.666Z"
 }

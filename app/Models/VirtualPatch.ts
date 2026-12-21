@@ -5,7 +5,8 @@ import { schema } from '@stacksjs/validation'
 export default defineModel({
   name: 'VirtualPatch',
   table: 'virtual_patches',
-  belongsTo: ['Host'],
+  // A patch is proposed for one host's exposure, and goes with that host.
+  belongsTo: [{ model: 'Host', onDelete: 'cascade' }],
   traits: {
     useUuid: true,
     useTimestamps: true,
@@ -15,6 +16,7 @@ export default defineModel({
     { name: 'virtual_patches_host_status', columns: ['host_id', 'status'] },
   ],
   attributes: {
+    hostId: { required: true, fillable: true, validation: { rule: schema.number().integer() } },
     cveId: { required: true, fillable: true, validation: { rule: schema.string().max(32) } },
     packageName: { required: true, fillable: true, validation: { rule: schema.string().max(255) } },
     site: { required: true, fillable: true, validation: { rule: schema.string().max(255) } },

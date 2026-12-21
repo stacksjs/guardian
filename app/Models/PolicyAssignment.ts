@@ -5,7 +5,8 @@ import { schema } from '@stacksjs/validation'
 export default defineModel({
   name: 'PolicyAssignment',
   table: 'policy_assignments',
-  belongsTo: ['Policy'],
+  // An assignment means nothing once its policy is gone.
+  belongsTo: [{ model: 'Policy', onDelete: 'cascade' }],
   traits: {
     useUuid: true,
     useTimestamps: true,
@@ -14,6 +15,7 @@ export default defineModel({
     { name: 'policy_assignments_target_unique', columns: ['target_type', 'target_value'], unique: true },
   ],
   attributes: {
+    policyId: { required: true, fillable: true, validation: { rule: schema.number().integer() } },
     targetType: {
       required: true,
       fillable: true,
