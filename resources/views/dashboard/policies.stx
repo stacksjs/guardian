@@ -354,11 +354,11 @@ async function deletePolicy(policyId: number): Promise<void> {
   <div :if="simResult()" class="mt-4 pt-4 space-y-2 text-xs border-t gd-border">
     <div class="font-semibold" x-text="'Simulation for ' + (simResult()?.policyName || 'draft')"></div>
     <p class="gd-muted" x-text="'Files over ' + formatBytes(simResult()?.maxFileSizeBytes ?? null) + ' are skipped. ' + (simResult()?.failClosed ? 'Fails closed: a file is refused when the scanner cannot be reached.' : 'Fails open: a file is let through when the scanner cannot be reached.')"></p>
-    <div x-for="row in (simResult()?.pathResults || [])" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
+    <div x-for="(row, i) in (simResult()?.pathResults || [])" :key="i + ':' + row.path" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
       <span class="break-all font-mono" x-text="row.path"></span>
       <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="pathDecision(row, simResult()?.maxFileSizeBytes ?? 0)"></span>
     </div>
-    <div x-for="row in (simResult()?.findingResults || [])" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
+    <div x-for="(row, i) in (simResult()?.findingResults || [])" :key="i + ':' + row.findingKey" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
       <span class="break-all font-mono" x-text="row.findingKey"></span>
       <span class="gd-badge" :class="row.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn'" x-text="findingDecision(row)"></span>
     </div>

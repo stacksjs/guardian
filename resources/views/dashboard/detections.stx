@@ -206,7 +206,7 @@ function closeDetail(): void {
         </tr>
       </thead>
       <tbody>
-        <tr x-for="grp in grouped()">
+        <tr x-for="grp in grouped()" :key="grp.signature">
           <td class="font-medium" x-text="grp.signature"></td>
           <td><span class="gd-badge" :class="severityBadgeClass(grp.severity)" x-text="grp.severity"></span></td>
           <td class="text-xs" x-text="grp.source"></td>
@@ -228,7 +228,7 @@ function closeDetail(): void {
       <caption class="sr-only">Detections matching the filter</caption>
       <DetectionColumns />
       <tbody>
-        <tr x-for="det in items()">
+        <tr x-for="det in items()" :key="det.id">
           <td class="font-medium">
             <button type="button" class="text-left gd-link" @click="openDetail(det.id, $event)" x-text="det.signature"></button>
             <div :if="det.sha256" class="mt-0.5 font-mono text-[11px] gd-muted" x-text="`${(det.sha256 || '').slice(0, 16)}...`"></div>

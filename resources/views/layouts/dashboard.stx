@@ -121,7 +121,7 @@ function toggleTheme(): void {
               <button type="button" class="gd-link" @click="quickResults.set(null)">Close</button>
             </div>
             <ul class="space-y-1">
-              <li x-for="hit in quickHits()" class="min-w-0">
+              <li x-for="hit in quickHits()" :key="hit.kind + ':' + hit.href" class="min-w-0">
                 <span class="gd-muted" x-text="hit.kind"></span>
                 <a class="ml-1 break-all gd-link" :href="hit.href" x-text="hit.text"></a>
               </li>

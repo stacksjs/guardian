@@ -26,7 +26,7 @@ describe('the policies page', () => {
     expect(html).toContain('<option value="">The draft in the form above</option>')
     expect(html).toContain(`<option value="${savedId}">servers</option>`)
     expect(html).toContain('id="sim-size"')
-    expect(html).toContain('x-for="row in (simResult()?.findingResults || [])"')
+    expect(html).toContain('x-for="(row, i) in (simResult()?.findingResults || [])" :key="i + \':\' + row.findingKey"')
     expect(html).toContain('pathDecision(row, simResult()?.maxFileSizeBytes ?? 0)')
   })
 })
