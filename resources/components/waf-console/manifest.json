@@ -1,7 +1,7 @@
 {
   "package": "@zig-utils/waf-console",
   "upstreamDir": "zig-utils/zig-waf/console",
-  "upstreamCommit": "f86ef24266fe0ca8dce1d3ac858fa1318870198c",
+  "upstreamCommit": "447df14aae950a73bc4c7d19de3beeacb8be9fa2",
   "files": {
     "tokensCss": {
       "upstream": "src/styles/tokens.css",
@@ -11,7 +11,7 @@
     "liveEventStream": {
       "upstream": "src/components/events/LiveEventStream.stx",
       "local": "LiveEventStream.stx",
-      "sha256": "3ddc822134020d8bb9e62e2c47b250c60cae8fc056c4390366b1f7b78f64ac5a"
+      "sha256": "68e416b30c663914e17729f1aeb78a1f98b9c2139fe69590eccacffbf743ddb2"
     },
     "transactionDetail": {
       "upstream": "src/components/events/TransactionDetail.stx",
@@ -31,17 +31,17 @@
     "replayValidation": {
       "upstream": "src/components/exclusions/ReplayValidation.stx",
       "local": "ReplayValidation.stx",
-      "sha256": "24df7e0b8c217b16c6f4aa183ac3165c8abb4c2e073483a29481138f18c03879"
+      "sha256": "40ed9bc9850eff43c046acc50bcaecc2a128c6042fde0f325afb467a9e1b41d8"
     },
     "rulesetEditor": {
       "upstream": "src/components/rulesets/RulesetEditor.stx",
       "local": "RulesetEditor.stx",
-      "sha256": "1998b7e1fe0b01965647b5f3f4238910e87a60a8d4b6c71d788a28a7bf50aa51"
+      "sha256": "4e3f8efe69e1fe9d883a5d7372201515569ff58fcb4ed66913ef21cd73c3da0b"
     },
     "versionDiff": {
       "upstream": "src/components/rulesets/VersionDiff.stx",
       "local": "VersionDiff.stx",
-      "sha256": "108815f614f9919efb5aab4078e2ed717b05c2a6a3378d2217a159ffc74dd4d7"
+      "sha256": "50a74e3ec7f2e0515e694232372db9b6759c5950bc414e97b31d071dd2f17c84"
     },
     "rolloutProgress": {
       "upstream": "src/components/rulesets/RolloutProgress.stx",
@@ -51,7 +51,7 @@
     "fleetOverview": {
       "upstream": "src/components/fleet/FleetOverview.stx",
       "local": "FleetOverview.stx",
-      "sha256": "248fa508dba94e0c94e40c0b9cd37aa9531c02b569c2157da0878ec5714b9fb5"
+      "sha256": "b31289f74349dab881f0aa141b4d0842defecdf20bb09695d792eb8652494584"
     }
   }
 }
