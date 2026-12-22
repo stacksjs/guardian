@@ -143,6 +143,15 @@ export function queueQuarantineAction(input: QuarantineCommandInput): {
       throw new HttpError(409, `Quarantine item ${id} is not held by an enrolled host, so no agent can ${input.action} it.`)
     return item
   })
+  // A revoked host's credential is refused, so its agent never collects the command.
+  const revoked = new Set((db.selectFrom('hosts')
+    .select(['id'])
+    .where('id', 'in', [...new Set(selected.map(item => item.hostId))])
+    .where('enrolment_state', '=', 'revoked')
+    .get() as Array<{ id: unknown }>).map(h => Number(h.id)))
+  const unreachable = selected.find(item => revoked.has(item.hostId))
+  if (unreachable)
+    throw new HttpError(409, `Quarantine item ${unreachable.id} is on ${unreachable.hostName}, whose credential is revoked, so its agent cannot ${input.action} it. Enrol the host again first.`)
 
   if (input.action === 'restore') {
     const hasActiveSignature = selected.some(item => Boolean(item.signature))

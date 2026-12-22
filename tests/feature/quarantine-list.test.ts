@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
+import { createEnrolmentToken, enrolHost, revokeHost } from '../../app/Guardian/ingest'
 import { listQuarantineItems, queueQuarantineAction } from '../../app/Guardian/operator/quarantine'
 import type { Severity } from '../../app/Guardian/severity'
 import type { QuarantineState } from '../../packages/core/src/quarantine'
@@ -81,5 +81,15 @@ describe('the quarantine list reads only what its items name', () => {
     expect(() => queueQuarantineAction({ ...base, ids: [restored], expectedCount: 1 })).toThrow('already restored')
     const queued = queueQuarantineAction({ ...base, ids: [direct], expectedCount: 1 })
     expect(queued.affectedHosts).toBe(1)
+  })
+
+  it('queues nothing for a file on a revoked host, whose agent can no longer collect it', () => {
+    const { hostId } = enrolHost({ token: createEnrolmentToken('quarantine'), name: 'quarantine-revoked', platform: 'linux', role: 'server' })
+    const item = quarantine({ hostId, state: 'held', path: '/srv/held-on-revoked' })
+    revokeHost(hostId)
+    const before = (db.selectFrom('host_commands').select(['id']).get() as unknown[]).length
+    expect(() => queueQuarantineAction({ action: 'delete', ids: [item, direct], confirmed: true, expectedCount: 2, actor: 'ops@example.com' }))
+      .toThrow('quarantine-revoked, whose credential is revoked')
+    expect((db.selectFrom('host_commands').select(['id']).get() as unknown[]).length).toBe(before)
   })
 })
