@@ -51,7 +51,10 @@ CREATE TABLE "_qb_tmp_findings" (
   "updated_at" TEXT,
   "uuid" TEXT
 );
-INSERT INTO "_qb_tmp_findings" ("id", "finding_key", "check", "category", "severity", "title", "remediation", "details", "first_seen_at", "last_seen_at", "suppressed", "suppression_reason", "suppression_expires_at", "suppressed_by", "host_id", "created_at", "updated_at", "uuid") SELECT "id", "finding_key", "check", "category", "severity", "title", "remediation", "details", "first_seen_at", "last_seen_at", "suppressed", "suppression_reason", "suppression_expires_at", "suppressed_by", "host_id", "created_at", "updated_at", "uuid" FROM "findings";
+-- Edited by hand: finding_key was added as nullable in 1789486698594 and is required from here on, so a
+-- row stored without one is given a value here. Without it such a row fails this copy and stops
+-- every later migration. tests/unit/legacy-row-migrations.test.ts covers it.
+INSERT INTO "_qb_tmp_findings" ("id", "finding_key", "check", "category", "severity", "title", "remediation", "details", "first_seen_at", "last_seen_at", "suppressed", "suppression_reason", "suppression_expires_at", "suppressed_by", "host_id", "created_at", "updated_at", "uuid") SELECT "id", COALESCE("finding_key", 'before-finding-keys-' || "id"), "check", "category", "severity", "title", "remediation", "details", "first_seen_at", "last_seen_at", "suppressed", "suppression_reason", "suppression_expires_at", "suppressed_by", "host_id", "created_at", "updated_at", "uuid" FROM "findings";
 INSERT INTO sqlite_sequence (name, seq) SELECT '_qb_tmp_findings', seq FROM sqlite_sequence WHERE name = 'findings' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = '_qb_tmp_findings');
 UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'findings'), seq)) WHERE name = '_qb_tmp_findings';
 DROP TABLE "findings";

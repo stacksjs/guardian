@@ -19,7 +19,10 @@ CREATE TABLE "_qb_tmp_waf_events" (
   "updated_at" TEXT,
   "uuid" TEXT
 );
-INSERT INTO "_qb_tmp_waf_events" ("id", "event_id", "occurred_at", "site", "rule_id", "anomaly_score", "action", "client_ip", "method", "path", "messages", "host_id", "created_at", "updated_at", "uuid") SELECT "id", "event_id", "occurred_at", "site", "rule_id", "anomaly_score", "action", "client_ip", "method", "path", "messages", "host_id", "created_at", "updated_at", "uuid" FROM "waf_events";
+-- Edited by hand: event_id was added as nullable in 1789486698601 and is required from here on, so a
+-- row stored without one is given a value here. Without it such a row fails this copy and stops
+-- every later migration. tests/unit/legacy-row-migrations.test.ts covers it.
+INSERT INTO "_qb_tmp_waf_events" ("id", "event_id", "occurred_at", "site", "rule_id", "anomaly_score", "action", "client_ip", "method", "path", "messages", "host_id", "created_at", "updated_at", "uuid") SELECT "id", COALESCE("event_id", 'before-event-ids-' || "id"), "occurred_at", "site", "rule_id", "anomaly_score", "action", "client_ip", "method", "path", "messages", "host_id", "created_at", "updated_at", "uuid" FROM "waf_events";
 INSERT INTO sqlite_sequence (name, seq) SELECT '_qb_tmp_waf_events', seq FROM sqlite_sequence WHERE name = 'waf_events' AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = '_qb_tmp_waf_events');
 UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'waf_events'), seq)) WHERE name = '_qb_tmp_waf_events';
 DROP TABLE "waf_events";

@@ -19,7 +19,10 @@ CREATE TABLE "_qb_tmp_cve_exposures" (
   "updated_at" TEXT,
   "uuid" TEXT
 );
-INSERT INTO "_qb_tmp_cve_exposures" ("id", "inventory_run", "package", "ecosystem", "installed_version", "fixed_version", "cve_id", "cvss", "severity", "kev", "kev_due_date", "host_id", "created_at", "updated_at", "uuid") SELECT "id", "inventory_run", "package", "ecosystem", "installed_version", "fixed_version", "cve_id", "cvss", "severity", "kev", "kev_due_date", "host_id", "created_at", "updated_at", "uuid" FROM "cve_exposures";
+-- Edited by hand: inventory_run was added as nullable in 1789486698592 and is required from here on, so a
+-- row stored without one is given a value here. Without it such a row fails this copy and stops
+-- every later migration. tests/unit/legacy-row-migrations.test.ts covers it.
+INSERT INTO "_qb_tmp_cve_exposures" ("id", "inventory_run", "package", "ecosystem", "installed_version", "fixed_version", "cve_id", "cvss", "severity", "kev", "kev_due_date", "host_id", "created_at", "updated_at", "uuid") SELECT "id", COALESCE("inventory_run", 'before-inventory-runs-' || "id"), "package", "ecosystem", "installed_version", "fixed_version", "cve_id", "cvss", "severity", "kev", "kev_due_date", "host_id", "created_at", "updated_at", "uuid" FROM "cve_exposures";
 DROP TABLE "cve_exposures";
 ALTER TABLE "_qb_tmp_cve_exposures" RENAME TO "cve_exposures";
 CREATE UNIQUE INDEX IF NOT EXISTS "cve_exposures_host_cve_package" ON "cve_exposures" ("host_id", "cve_id", "package");
