@@ -3,6 +3,7 @@
   <script server>
 import { getOverviewData } from '../../../app/Guardian/operator/overview'
 import { loadPageData } from '../../../app/Guardian/page-load'
+import { formatDate } from '../../functions/format'
 import { severityBadgeClass } from '../../functions/severity'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
@@ -139,7 +140,7 @@ async function refreshOverview(): Promise<void> {
             <tbody>
               @foreach(initialOverview.trend as day)
                 <tr>
-                  <td class="font-mono text-xs">{{ day.day }}</td>
+                  <td class="text-xs whitespace-nowrap"><time datetime="{{ day.day }}">{{ formatDate(day.day) }}</time></td>
                   <td class="font-semibold">{{ day.score }}</td>
                   <td>{{ day.detections }}</td>
                   <td>{{ day.wafLogged }}</td>

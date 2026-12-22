@@ -9,6 +9,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
 import { processDirectives } from '@stacksjs/stx'
+import { formatDateTime } from '../../resources/functions/format'
 
 export type SharedWafComponentName =
   | 'LiveEventStream'
@@ -87,7 +88,8 @@ export async function renderWafConsoleSections(fleet: FederatedFleetLike): Promi
       hostname: n.guardianHost ? `${n.hostname} (${n.guardianHost.name})` : n.hostname,
       version: n.wafVersion || 'unknown',
       status: n.wafStatus,
-      last_seen_at: n.lastSeenAt ?? null,
+      // The component writes this as it is given.
+      last_seen_at: n.lastSeenAt ? formatDateTime(n.lastSeenAt) : null,
     })),
   }
 
