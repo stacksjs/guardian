@@ -70,6 +70,25 @@ async function mintToken(): Promise<void> {
   }
 }
 
+// The form opens above the finding it is for, so focus moves to its first field, which scrolls it
+// into view, and goes back to the button that opened it when it is cancelled.
+const suppressReasonField = useFocus('#sup-reason')
+let suppressOpener: HTMLElement | null = null
+
+async function openSuppression(id: number, event: Event): Promise<void> {
+  suppressOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  suppressFindingId.set(id)
+  await nextTick()
+  suppressReasonField.focus()
+}
+
+function cancelSuppression(): void {
+  suppressFindingId.set(null)
+  if (suppressOpener?.isConnected)
+    suppressOpener.focus()
+  suppressOpener = null
+}
+
 async function submitSuppression(): Promise<void> {
   const fid = suppressFindingId()
   if (!fid) return
@@ -279,7 +298,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
     </div>
     <div class="flex gap-2 mt-4">
       <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Save suppression</button>
-      <button type="button" class="gd-btn gd-btn-secondary" @click="suppressFindingId.set(null)">Cancel</button>
+      <button type="button" class="gd-btn gd-btn-secondary" @click="cancelSuppression()">Cancel</button>
     </div>
   </form>
 
@@ -365,7 +384,7 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                     @endif
                     @if(!f.suppressed && !f.resolvedAt)
                       <button
-                        type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})"
+                        type="button" class="mt-1 text-xs gd-link" @click="openSuppression({{ f.id }}, $event)"
                         :disabled="!canMutate"
                       >Suppress finding</button>
                     @elseif(f.suppressed)

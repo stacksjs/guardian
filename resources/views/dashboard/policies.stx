@@ -36,7 +36,7 @@ defineClientPayload({ canMutate, policyNames, assignmentTargets, defaultSurfaces
 </script>
 
 <script client>
-import { formatBytes } from '../../functions/format'
+import { formatBytes, formatDateTime } from '../../functions/format'
 import { errorText, operatorApi } from '../../functions/operator-api'
 
 const name = state('')
@@ -74,9 +74,9 @@ function pathDecision(row: { decision: string, sizeBytes: number | null }, maxFi
 /** What the policy does with a sample finding key. */
 function findingDecision(row: { suppressed: boolean, expired: boolean, reason: string | null, expiresAt: string | null }): string {
   if (row.suppressed)
-    return `Suppressed${row.expiresAt ? ` until ${row.expiresAt}` : ''}${row.reason ? `: ${row.reason}` : ''}`
+    return `Suppressed${row.expiresAt ? ` until ${formatDateTime(row.expiresAt)}` : ''}${row.reason ? `: ${row.reason}` : ''}`
   if (row.expired)
-    return `Reported: its suppression ended ${row.expiresAt}`
+    return `Reported: its suppression ended ${formatDateTime(row.expiresAt)}`
   return 'Reported'
 }
 
@@ -146,6 +146,25 @@ async function createPolicy(): Promise<void> {
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to create policy.'))
   }
+}
+
+// The form opens below the policies, so focus moves to its first field, which scrolls it into view,
+// and goes back to the button that opened it when it is cancelled.
+const assignTypeField = useFocus('#assign-type')
+let assignOpener: HTMLElement | null = null
+
+async function openAssign(id: number, event: Event): Promise<void> {
+  assignOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  assignPolicyId.set(id)
+  await nextTick()
+  assignTypeField.focus()
+}
+
+function cancelAssign(): void {
+  assignPolicyId.set(null)
+  if (assignOpener?.isConnected)
+    assignOpener.focus()
+  assignOpener = null
 }
 
 async function assignPolicy(): Promise<void> {
@@ -231,7 +250,7 @@ async function deletePolicy(policyId: number): Promise<void> {
                 <div class="flex gap-2 items-center">
                   <span class="gd-badge {{ pol.failClosed ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ pol.failClosed ? 'Fail-closed' : 'Fail-open' }}</span>
                   <button
-                    type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set({{ pol.id }})"
+                    type="button" class="text-xs gd-btn gd-btn-secondary" @click="openAssign({{ pol.id }}, $event)"
                     :disabled="!canMutate"
                   >Assign</button>
                   @if(pol.assignments.length === 0)
@@ -289,7 +308,7 @@ async function deletePolicy(policyId: number): Promise<void> {
         </div>
         <div class="flex gap-2 mt-3">
           <button type="submit" class="text-xs gd-btn gd-btn-primary" :disabled="!canMutate">Confirm assignment</button>
-          <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set(null)">Cancel</button>
+          <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="cancelAssign()">Cancel</button>
         </div>
       </form>
     </section>
