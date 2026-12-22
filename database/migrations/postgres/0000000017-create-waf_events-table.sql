@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS "waf_events" (
   "rule_id" integer,
   "anomaly_score" integer not null default 0,
   "action" "waf_events_action_type" not null,
-  "client_ip" varchar(45) not null,
+  "client_ip" varchar(45),
   "method" varchar(10) not null,
   "path" text not null,
   "messages" jsonb,
@@ -20,4 +20,5 @@ CREATE TABLE IF NOT EXISTS "waf_events" (
 CREATE INDEX IF NOT EXISTS "waf_events_host_occurred" ON "waf_events" ("host_id", "occurred_at");
 CREATE INDEX IF NOT EXISTS "waf_events_site_rule" ON "waf_events" ("site", "rule_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "waf_events_host_event_unique" ON "waf_events" ("host_id", "event_id");
+CREATE INDEX IF NOT EXISTS "waf_events_occurred" ON "waf_events" ("occurred_at");
 CREATE UNIQUE INDEX IF NOT EXISTS "waf_events_uuid_unique" ON "waf_events" ("uuid");

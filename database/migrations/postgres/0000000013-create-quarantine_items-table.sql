@@ -5,12 +5,22 @@ CREATE TABLE IF NOT EXISTS "quarantine_items" (
   "stored_at" text not null,
   "original_path" text not null,
   "size" bigint not null default 0,
+  "sha256" varchar(64),
+  "signature" varchar(255),
   "state" "quarantine_items_state_type" not null default 'held',
   "restored_at" timestamp,
+  "restored_by" varchar(255),
+  "restore_override" boolean not null default false,
+  "restore_reason" text,
   "deleted_at" timestamp,
+  "deleted_by" varchar(255),
+  "delete_reason" text,
   "detection_id" bigint REFERENCES "detections"("id"),
+  "host_id" bigint REFERENCES "hosts"("id"),
   "created_at" timestamp not null default (now() AT TIME ZONE 'utc'),
   "updated_at" timestamp,
   "uuid" text
 );
+CREATE INDEX IF NOT EXISTS "quarantine_items_detection" ON "quarantine_items" ("detection_id");
+CREATE INDEX IF NOT EXISTS "quarantine_items_state" ON "quarantine_items" ("state");
 CREATE UNIQUE INDEX IF NOT EXISTS "quarantine_items_uuid_unique" ON "quarantine_items" ("uuid");

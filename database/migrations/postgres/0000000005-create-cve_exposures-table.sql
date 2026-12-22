@@ -17,5 +17,5 @@ CREATE TABLE IF NOT EXISTS "cve_exposures" (
   "updated_at" timestamp,
   "uuid" text
 );
-CREATE UNIQUE INDEX IF NOT EXISTS "cve_exposures_host_cve_package" ON "cve_exposures" ("host_id", "cve_id", "package");
+CREATE UNIQUE INDEX IF NOT EXISTS "cve_exposures_host_cve_installed" ON "cve_exposures" ("host_id", "cve_id", "ecosystem", "package", "installed_version");
 CREATE UNIQUE INDEX IF NOT EXISTS "cve_exposures_uuid_unique" ON "cve_exposures" ("uuid");

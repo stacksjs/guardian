@@ -16,4 +16,5 @@ CREATE TABLE IF NOT EXISTS "detections" (
 );
 CREATE INDEX IF NOT EXISTS "detections_scan" ON "detections" ("scan_id");
 CREATE INDEX IF NOT EXISTS "detections_sha256" ON "detections" ("sha256");
+CREATE INDEX IF NOT EXISTS "detections_created" ON "detections" ("created_at");
 CREATE UNIQUE INDEX IF NOT EXISTS "detections_uuid_unique" ON "detections" ("uuid");

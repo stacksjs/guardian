@@ -3,7 +3,9 @@
 CREATE TABLE IF NOT EXISTS "policies" (
   "id" BIGSERIAL PRIMARY KEY,
   "name" varchar(120) not null,
+  "description" text,
   "surfaces" jsonb not null,
+  "exclusions" jsonb,
   "fail_closed" boolean not null default true,
   "limits" jsonb,
   "schedule" varchar(120),
