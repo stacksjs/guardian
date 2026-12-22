@@ -21,18 +21,29 @@ export interface FolderWatcher {
 const SETTLE_MS = 1_000
 
 /**
+ * Whether a file changed at or after `since`, by the times its file system keeps. Those run behind
+ * the clock: Linux stamps a file with the last kernel tick, up to 10 ms ago, and a time with no
+ * fraction comes from a file system that keeps whole seconds, or on FAT every second one. A file
+ * changed just before `since` may count too, which costs one scan, where the reverse misses a file.
+ */
+function changedSince(ctimeMs: number, since: number): boolean {
+  return ctimeMs >= since - (ctimeMs % 1_000 === 0 ? 2_000 : 10)
+}
+
+/**
  * Watch `dir`, with the folders below it where the system can (macOS and Windows).
  *
  * The system attaches a watcher some time after `fs.watch` returns, and on macOS starting or
  * stopping one interrupts the others in the process. A file that lands in that time raises no
  * event, now or later. So once the watcher has settled, the folder is read once, and a file that
- * changed after watching began, and after any event for it, is treated as an event of its own.
+ * changed after watching began, and is not as it was last passed on, is treated as an event.
  */
 export function watchFolder(dir: string, options: WatchFolderOptions): FolderWatcher {
   const recursive = process.platform === 'darwin' || process.platform === 'win32'
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const startedAt = Date.now()
-  let seen: Map<string, number> | null = new Map()
+  // The change time each file had when it was passed on, kept until the catch-up is done.
+  let passedOn: Map<string, number> | null = new Map()
   let closed = false
 
   const changed = (candidate: string): void => {
@@ -41,6 +52,11 @@ export function watchFolder(dir: string, options: WatchFolderOptions): FolderWat
     clearTimeout(timers.get(candidate))
     timers.set(candidate, setTimeout(() => {
       timers.delete(candidate)
+      if (passedOn) {
+        const stat = fs.lstatSync(candidate, { throwIfNoEntry: false })
+        if (stat)
+          passedOn.set(candidate, stat.ctimeMs)
+      }
       options.onChange(candidate)
     }, options.debounceMs))
   }
@@ -48,9 +64,7 @@ export function watchFolder(dir: string, options: WatchFolderOptions): FolderWat
   const watcher = fs.watch(dir, { recursive }, (_event, filename) => {
     if (!filename)
       return
-    const candidate = path.join(dir, String(filename))
-    seen?.set(candidate, Date.now())
-    changed(candidate)
+    changed(path.join(dir, String(filename)))
   })
 
   const catchUp = async (folder: string): Promise<void> => {
@@ -67,13 +81,13 @@ export function watchFolder(dir: string, options: WatchFolderOptions): FolderWat
       else if (entry.isFile()) {
         // The change time, not the modification time: a file moved here keeps its old one.
         const stat = await fs.promises.lstat(candidate).catch(() => null)
-        if (stat && stat.ctimeMs >= (seen?.get(candidate) ?? startedAt))
+        if (stat && !timers.has(candidate) && changedSince(stat.ctimeMs, startedAt) && passedOn?.get(candidate) !== stat.ctimeMs)
           changed(candidate)
       }
     }
   }
   const settled = setTimeout(() => {
-    void catchUp(dir).finally(() => { seen = null })
+    void catchUp(dir).finally(() => { passedOn = null })
   }, options.settleMs ?? SETTLE_MS)
 
   return {

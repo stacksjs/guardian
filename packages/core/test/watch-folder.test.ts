@@ -14,7 +14,7 @@ function folder(): string {
 }
 
 async function until(check: () => boolean): Promise<boolean> {
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + 4_000
   while (!check() && Date.now() < deadline)
     await Bun.sleep(10)
   return check()
@@ -50,9 +50,53 @@ describe('watching a folder', () => {
     fs.utimesSync(elsewhere, new Date('2020-01-01'), new Date('2020-01-01'))
     fs.renameSync(elsewhere, path.join(dir, 'moved.txt'))
 
-    expect(await until(() => changed.length >= 2)).toBe(true)
+    await until(() => changed.length >= 2)
     await Bun.sleep(100)
     expect(changed.sort()).toEqual(['moved.txt', 'new.txt'])
+  })
+
+  it.each([['the last kernel tick', 10], ['every second one', 2_000]])('finds a file whose time is cut to %s', async (_name, unit) => {
+    const dir = folder()
+    const silent = spyOn(fs, 'watch').mockImplementation((() => ({ close: () => {} })) as unknown as typeof fs.watch)
+    const coarse = spyOn(fs.promises, 'lstat').mockImplementation((async (file: string) =>
+      ({ ctimeMs: Math.floor(fs.lstatSync(file).ctimeMs / unit) * unit })) as unknown as typeof fs.promises.lstat)
+    const changed: string[] = []
+    try {
+      open.push(watchFolder(dir, { debounceMs: 5, settleMs: 20, onChange: file => changed.push(path.basename(file)) }))
+      fs.writeFileSync(path.join(dir, 'new.txt'), 'x')
+      await until(() => changed.length > 0)
+    }
+    finally {
+      silent.mockRestore()
+      coarse.mockRestore()
+    }
+    expect(changed).toEqual(['new.txt'])
+  })
+
+  it('passes a file on again only if it changed since its event', async () => {
+    const dir = folder()
+    let report: (event: string, name: string) => void = () => {}
+    const manual = spyOn(fs, 'watch').mockImplementation(((_dir: string, _options: object, listener: typeof report) => {
+      report = listener
+      return { close: () => {} }
+    }) as unknown as typeof fs.watch)
+    const changed: string[] = []
+    try {
+      open.push(watchFolder(dir, { debounceMs: 5, settleMs: 300, onChange: file => changed.push(path.basename(file)) }))
+    }
+    finally {
+      manual.mockRestore()
+    }
+    for (const name of ['same.txt', 'rewritten.txt']) {
+      fs.writeFileSync(path.join(dir, name), 'x')
+      report('change', name)
+    }
+    await until(() => changed.length === 2)
+    await Bun.sleep(30)
+    fs.writeFileSync(path.join(dir, 'rewritten.txt'), 'y')
+    await until(() => changed.length === 3)
+    await Bun.sleep(100)
+    expect(changed.sort()).toEqual(['rewritten.txt', 'rewritten.txt', 'same.txt'])
   })
 
   it('sees every file dropped as many watchers start at once', async () => {
