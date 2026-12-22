@@ -1,9 +1,14 @@
 #!/usr/bin/env bun
 /**
- * Build Guardian's macOS `.app` bundle layout with compiled launcher/agent and entitlements (P11.01).
+ * Build Guardian's macOS `.app` bundle layout with compiled launcher/agent and entitlements (P11.01),
+ * in `storage/framework/desktop/macos` or the folder `--out-dir <dir>` names.
  *
  * Reminder: no public release or 1.0 of the desktop app without maintainer approval.
  * Signing uses the Developer ID SHA-1 hash from `GUARDIAN_SIGNING_IDENTITY` when set.
+ *
+ * `GUARDIAN_ZAV_REPO` names the zig-anti-virus checkout whose engine the app scans with: its module
+ * is compiled in, and its library is shipped in Contents/Frameworks and signed with the app. See
+ * scripts/native-engine.ts.
  *
  * Endpoint Security blocking mode (P11.09) is embedded only when `GUARDIAN_ES_HELPER` names a
  * `zav-es-helper` built by zig-anti-virus (`zig build es-helper`):
@@ -19,10 +24,12 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
 import { GUARDIAN_VERSION } from '../packages/core/src/version'
-import { bundleBuildNumber, codesignPlan, endpointSecurityEntitlements, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
+import { bundleBuildNumber, bundleLayout, codesignPlan, endpointSecurityEntitlements, engineLibraryName, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
+import { buildEntry, hostTarget, NO_ENGINE_WARNING, nativeEngine, outputDir } from './native-engine'
 
 const root = path.resolve(import.meta.dir, '..')
-const appDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'Guardian.app')
+const outDir = outputDir(process.argv.slice(2), path.join(root, 'storage', 'framework', 'desktop', 'macos'))
+const appDir = path.join(outDir, 'Guardian.app')
 const contentsDir = path.join(appDir, 'Contents')
 const macosDir = path.join(contentsDir, 'MacOS')
 const resourcesDir = path.join(contentsDir, 'Resources')
@@ -33,8 +40,23 @@ fs.mkdirSync(resourcesDir, { recursive: true })
 const launcherEntry = path.join(root, 'app', 'Desktop', 'launcher.ts')
 const outBinary = path.join(macosDir, 'Guardian')
 
+// The library goes in before the signing below, which covers every library in the bundle. One left
+// by an earlier build is removed first, so a build without the engine never ships a stale one.
+const engine = nativeEngine(hostTarget())
+const engineLibrary = path.join(bundleLayout(outBinary, 'darwin').engineLibDir, engineLibraryName('darwin'))
+fs.rmSync(engineLibrary, { force: true })
+if (engine) {
+  fs.mkdirSync(path.dirname(engineLibrary), { recursive: true })
+  fs.copyFileSync(engine.library, engineLibrary)
+  fs.chmodSync(engineLibrary, 0o755)
+}
+else {
+  console.warn(NO_ENGINE_WARNING)
+}
+const program = buildEntry(engine, path.join(outDir, '.entry'), 'guardian-app', { program: launcherEntry, start: 'main', embedLibrary: false })
+
 console.log('Compiling Guardian desktop launcher + bundled agent...')
-const compile = Bun.spawnSync(['bun', 'build', '--compile', '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv', '--outfile', outBinary, launcherEntry], {
+const compile = Bun.spawnSync(['bun', 'build', '--compile', '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv', '--outfile', outBinary, program], {
   cwd: root,
   stdout: 'inherit',
   stderr: 'inherit',
@@ -50,6 +72,8 @@ const commitCount = Number(Bun.spawnSync(['git', 'rev-list', '--count', 'HEAD'],
 const GUARDIAN_BUILD = bundleBuildNumber(process.env.GUARDIAN_BUILD, commitCount, GUARDIAN_VERSION)
 console.log(`Guardian ${GUARDIAN_VERSION} (build ${GUARDIAN_BUILD})`)
 
+// No LSUIElement: Guardian opens a main window, so it has a Dock icon and an app menu like any app
+// with one, and the menu bar item is there besides.
 // Generate Contents/Info.plist from app/Desktop/Info.plist.json and Guardian's version
 const plistBase = JSON.parse(fs.readFileSync(path.join(root, 'app', 'Desktop', 'Info.plist.json'), 'utf8')) as Record<string, unknown>
 const plistData = {
@@ -90,7 +114,7 @@ fs.rmSync(esLayout.bundle, { recursive: true, force: true })
 fs.rmSync(esLayout.activationLibrary, { force: true })
 fs.rmSync(path.join(contentsDir, 'MacOS', 'guardian-sysext'), { force: true })
 fs.rmSync(path.join(contentsDir, 'embedded.provisionprofile'), { force: true })
-const entitlementsDir = path.join(root, 'storage', 'framework', 'desktop', 'macos', 'entitlements')
+const entitlementsDir = path.join(outDir, 'entitlements')
 let appEntitlements = path.join(root, 'app', 'Desktop', 'Entitlements.plist')
 let extensionEntitlements: string | null = null
 

@@ -412,7 +412,8 @@ interface NativeAntiVirusEngine {
   close(): void
 }
 
-interface NativeAntiVirusPackage {
+/** What `@zig-utils/anti-virus` exports, as far as the engine uses it. */
+export interface NativeAntiVirusPackage {
   isAvailable?: () => boolean
   version?: () => number
   openEngine?: (dbPath: string, options?: ZavFfiOpenOptions) => NativeAntiVirusEngine
@@ -576,8 +577,25 @@ export interface ZavFfiLoadOptions {
   allowDevelopmentSources?: boolean
 }
 
-/** Load `@zig-utils/anti-virus`, and in development also a module named by env or a sibling checkout. */
+let builtInEngine: NativeAntiVirusPackage | null = null
+
+/**
+ * Use this engine module, and no other. A compiled executable cannot import a package by name at
+ * run time, so its build compiles the module in and registers it before the program starts
+ * (scripts/native-engine.ts). Null forgets it.
+ */
+export function registerNativeEngine(engine: NativeAntiVirusPackage | null): void {
+  builtInEngine = engine
+}
+
+/**
+ * Load the registered engine, else `@zig-utils/anti-virus`, and in development also a module named
+ * by env or a sibling checkout.
+ */
 export async function tryLoadZavFfi(options: ZavFfiLoadOptions = {}): Promise<ZavFfiModule | null> {
+  if (builtInEngine)
+    return adaptNativeModule(builtInEngine)
+
   const candidates: string[] = ['@zig-utils/anti-virus']
   if (options.allowDevelopmentSources ?? !isCompiledExecutable()) {
     if (process.env.GUARDIAN_ZAV_FFI_MODULE)

@@ -133,7 +133,8 @@ async function runBundledAgent(): Promise<void> {
     whenOrphaned(launcherPid, () => { void shutdown() })
 }
 
-if (import.meta.main) {
+/** Run the role the arguments name. A build that compiles an entry of its own around this file calls it. */
+export async function main(): Promise<void> {
   // `Guardian sysext activate|deactivate BUNDLE_ID`: the extension request has to come from the
   // app's main executable, the only code its provisioning profile covers (P11.09).
   if (process.argv[2] === SYSEXT_COMMAND)
@@ -207,3 +208,6 @@ if (import.meta.main) {
   await stopChildren(children)
   process.exit(first.who === 'window' ? first.code : 1)
 }
+
+if (import.meta.main)
+  await main()
