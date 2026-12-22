@@ -57,6 +57,12 @@ const sites = wafData.sites.map((site, siteIndex) => ({
 const wafTargets = wafData.sites.map(site => ({
   site: site.site,
   rules: site.topRules.map(rule => ({ ruleId: rule.ruleId, pathPattern: rule.suggestedPathPattern ?? '' })),
+  // What the checklist form starts from: a rate nobody has recorded is empty, not zero.
+  checks: {
+    crsGatesPassed: site.crsGatesPassed,
+    exclusionsReviewed: site.exclusionsReviewed,
+    fpPercent: site.recordedFpRate === null ? '' : String(Number((site.recordedFpRate * 100).toFixed(4))),
+  },
 }))
 // Which controls to offer: the API still decides, on every request.
 const { canMutate } = await pageAccess()
@@ -103,6 +109,48 @@ function gradReasonFor(siteIndex: number): string {
 
 function setGradReason(siteIndex: number, value: string): void {
   gradReasons.set({ ...gradReasons(), [siteIndex]: value })
+}
+
+// The checklist answers being edited for each site, starting from what is recorded.
+interface SiteChecks { crsGatesPassed: boolean, exclusionsReviewed: boolean, fpPercent: string }
+const checkEdits = state<Record<number, SiteChecks>>({})
+
+function checksFor(siteIndex: number): SiteChecks {
+  return checkEdits()[siteIndex] ?? wafTargets[siteIndex]!.checks
+}
+
+function editChecks(siteIndex: number, change: Partial<SiteChecks>): void {
+  checkEdits.set({ ...checkEdits(), [siteIndex]: { ...checksFor(siteIndex), ...change } })
+}
+
+async function saveChecks(siteIndex: number): Promise<void> {
+  errorMsg.set('')
+  message.set('')
+  const target = wafTargets[siteIndex]
+  if (!target)
+    return
+  const { crsGatesPassed, exclusionsReviewed, fpPercent } = checksFor(siteIndex)
+  const typed = fpPercent.trim()
+  const percent = Number(typed)
+  if (typed && !(percent >= 0 && percent <= 100)) {
+    errorMsg.set('Enter the false-positive rate as a percentage from 0 to 100.')
+    return
+  }
+  try {
+    await operatorApi(`/api/operator/waf/sites/${encodeURIComponent(target.site)}/checklist`, {
+      method: 'PATCH',
+      // Only a rate the operator typed is recorded: sending the stored one again would count as
+      // measuring it again.
+      json: { crsGatesPassed, exclusionsReviewed, ...(typed && typed !== target.checks.fpPercent ? { fpRate: percent / 100 } : {}) },
+    })
+    const { [siteIndex]: _saved, ...others } = checkEdits()
+    checkEdits.set(others)
+    await refresh()
+    toast.success(`Recorded the checks for ${target.site}.`)
+  }
+  catch (err) {
+    errorMsg.set(errorText(err, 'Unable to record the checks.'))
+  }
 }
 const message = state('')
 const errorMsg = state('')
@@ -313,6 +361,36 @@ async function rollbackSite(siteIndex: number): Promise<void> {
                   </li>
                 @endforeach
               </ul>
+              @if(site.mode === 'detection')
+                <form class="mt-3 pt-3 space-y-2 border-t text-xs gd-border" @submit.prevent="saveChecks({{ site.siteIndex }})">
+                  <label class="flex gap-2 items-center">
+                    <input
+                      type="checkbox" :checked="checksFor({{ site.siteIndex }}).crsGatesPassed" :disabled="!canMutate"
+                      @change="editChecks({{ site.siteIndex }}, { crsGatesPassed: $event.target.checked })"
+                    >
+                    <span>CRS compatibility gates are green</span>
+                  </label>
+                  <label class="flex gap-2 items-center">
+                    <input
+                      type="checkbox" :checked="checksFor({{ site.siteIndex }}).exclusionsReviewed" :disabled="!canMutate"
+                      @change="editChecks({{ site.siteIndex }}, { exclusionsReviewed: $event.target.checked })"
+                    >
+                    <span>Every rule exclusion has been reviewed</span>
+                  </label>
+                  <div>
+                    <label class="block mb-1 gd-muted" for="fp-rate-{{ site.siteIndex }}">Measured false-positive rate (%)</label>
+                    <div class="flex gap-2 items-center">
+                      <input
+                        id="fp-rate-{{ site.siteIndex }}" type="number" min="0"
+                        max="100" step="any" inputmode="decimal"
+                        class="text-xs gd-input" placeholder="Not recorded" :disabled="!canMutate"
+                        :value="checksFor({{ site.siteIndex }}).fpPercent" @input="editChecks({{ site.siteIndex }}, { fpPercent: $event.target.value })"
+                      >
+                      <button type="submit" class="text-xs whitespace-nowrap gd-btn gd-btn-secondary" :disabled="!canMutate">Record checks</button>
+                    </div>
+                  </div>
+                </form>
+              @endif
               <form id="grad-form-{{ site.siteIndex }}" class="mt-3" @submit.prevent="{{ site.mode === 'detection' ? 'graduateSite' : 'rollbackSite' }}({{ site.siteIndex }})">
                 <label class="block mb-1 text-xs gd-muted" for="grad-reason-{{ site.siteIndex }}">{{ site.mode === 'detection' ? 'Why this site is ready to block' : 'Why this site goes back to detection' }} (required)</label>
                 <input

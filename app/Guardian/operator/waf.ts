@@ -6,7 +6,7 @@
  */
 import type { WafExclusionSample } from '../../../resources/functions/waf-exclusion'
 import { jsonColumn } from '../rows'
-import { evaluateGraduationChecklist, exactPathPattern, renderExclusionConfigPatch, siteGraduation } from '../waf-enforcement'
+import { evaluateGraduationChecklist, exactPathPattern, recordedFpRate, renderExclusionConfigPatch, siteGraduation } from '../waf-enforcement'
 import { utcIso } from '../../../packages/core/src/time'
 
 /** How many of the newest WAF events the overview, and the exclusion preview, look at. */
@@ -127,6 +127,9 @@ export function getWafOverview(filter: { site?: string } = {}) {
       topRules,
       fpCandidates,
       exclusions: grad.exclusions,
+      crsGatesPassed: grad.crsGatesPassed,
+      exclusionsReviewed: grad.exclusionsReviewed,
+      recordedFpRate: recordedFpRate(grad),
       checklist,
       patch: renderExclusionConfigPatch({
         site,

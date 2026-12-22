@@ -50,6 +50,7 @@ describe('dashboard event handlers never carry attacker-controlled strings', () 
     expect(clientValue(html, 'wafTargets')).toContainEqual({
       site: HOSTILE_SITE,
       rules: [{ ruleId: 941100, pathPattern: exactPathPattern(HOSTILE_PATH) }],
+      checks: { crsGatesPassed: false, exclusionsReviewed: false, fpPercent: '' },
     })
   }, 60_000)
 

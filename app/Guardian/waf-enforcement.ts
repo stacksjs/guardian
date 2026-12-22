@@ -234,6 +234,8 @@ export interface WafGraduationRecord {
   detectionStartedAt: string | null
   crsGatesPassed: boolean
   fpRate: number
+  /** When an operator recorded `fpRate`, or null while no rate has been measured. */
+  fpRateMeasuredAt: string | null
   maxFpRate: number
   minDetectionDays: number
   exclusions: WafRuleExclusion[]
@@ -256,6 +258,7 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
     detectionStartedAt: utcIso(row.detection_started_at),
     crsGatesPassed: flag(row.crs_gates_passed),
     fpRate: Number(row.fp_rate ?? 0),
+    fpRateMeasuredAt: utcIso(row.fp_rate_measured_at),
     maxFpRate: Number(row.max_fp_rate ?? 0.01),
     minDetectionDays: Number(row.min_detection_days ?? 7),
     exclusions,
@@ -274,6 +277,16 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
 const GRADUATION_MIN_DETECTION_DAYS = 7
 const GRADUATION_MAX_FP_RATE = 0.01
 
+/**
+ * The false-positive rate recorded in the site's current detection period, or null. A site nobody
+ * has measured has no rate, which is not a rate of zero, and after a rollback the rate has to be
+ * measured again.
+ */
+export function recordedFpRate(record: WafGraduationRecord): number | null {
+  const measuredMs = parseUtcMs(record.fpRateMeasuredAt)
+  return Number.isFinite(measuredMs) && !(measuredMs < parseUtcMs(record.detectionStartedAt)) ? record.fpRate : null
+}
+
 /** Evaluate all 4 mandatory graduation gates for a site. */
 export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs = Date.now()): GraduationEvaluation {
   const startedMs = parseUtcMs(record.detectionStartedAt)
@@ -283,6 +296,7 @@ export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs =
   // Rows saved before the floor was enforced are held to it all the same.
   const minDetectionDays = Math.max(record.minDetectionDays, GRADUATION_MIN_DETECTION_DAYS)
   const maxFpRate = Math.min(record.maxFpRate, GRADUATION_MAX_FP_RATE)
+  const fpRate = recordedFpRate(record)
 
   const items: GraduationChecklistItem[] = [
     {
@@ -300,8 +314,8 @@ export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs =
     {
       id: 'fp_rate',
       label: `False-positive rate at or below ${(maxFpRate * 100).toFixed(2)}%`,
-      passed: record.fpRate <= maxFpRate,
-      detail: `Current false-positive rate is ${(record.fpRate * 100).toFixed(2)}%`,
+      passed: fpRate !== null && fpRate <= maxFpRate,
+      detail: fpRate === null ? 'No rate recorded for this detection period' : `Measured at ${(fpRate * 100).toFixed(2)}%`,
     },
     {
       id: 'exclusions_reviewed',
@@ -340,6 +354,7 @@ function defaultGraduationRow(site: string, hostId: number | null, detectionStar
     detection_started_at: detectionStartedAt,
     crs_gates_passed: false,
     fp_rate: 0,
+    fp_rate_measured_at: null,
     max_fp_rate: 0.01,
     min_detection_days: 7,
     exclusions: '[]',
@@ -463,6 +478,7 @@ export function updateSiteGraduationChecks(
   savedGraduation(record.id).update({
     crsGatesPassed: updates.crsGatesPassed ?? record.crsGatesPassed,
     fpRate: updates.fpRate ?? record.fpRate,
+    fpRateMeasuredAt: updates.fpRate === undefined ? record.fpRateMeasuredAt : new Date().toISOString(),
     maxFpRate: updates.maxFpRate ?? record.maxFpRate,
     minDetectionDays: updates.minDetectionDays ?? record.minDetectionDays,
     exclusionsReviewed: updates.exclusionsReviewed ?? record.exclusionsReviewed,

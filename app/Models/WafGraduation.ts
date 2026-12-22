@@ -29,7 +29,7 @@ export default defineModel({
     crsGatesPassed: { required: true, fillable: true, default: false, validation: { rule: schema.boolean() } },
     fpRate: { required: true, fillable: true, default: 0, type: 'double', validation: { rule: schema.number().min(0).max(1) } },
     /** When an operator recorded `fpRate`; null while no rate has been measured. */
-    fpRateMeasuredAt: { required: false, fillable: true, validation: { rule: schema.timestamp() } },
+    fpRateMeasuredAt: { type: 'timestamp', required: false, fillable: true, validation: { rule: schema.timestamp() } },
     maxFpRate: { required: true, fillable: true, default: 0.01, type: 'double', validation: { rule: schema.number().min(0).max(0.01) } },
     minDetectionDays: { required: true, fillable: true, default: 7, validation: { rule: schema.number().integer().min(7).max(365) } },
     exclusions: { required: false, fillable: true, validation: { rule: schema.json() } },

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestWafEvents } from '../../app/Guardian/ingest'
-import { getOrCreateSiteGraduation, graduateSiteToBlocking, rollbackSiteToDetection, updateSiteGraduationChecks } from '../../app/Guardian/waf-enforcement'
+import { evaluateGraduationChecklist, getOrCreateSiteGraduation, graduateSiteToBlocking, rollbackSiteToDetection, updateSiteGraduationChecks } from '../../app/Guardian/waf-enforcement'
 import { freshDatabase } from '../support/database'
 
 const site = 'rules.example'
@@ -54,5 +54,27 @@ describe('a site\'s graduation holds to the WafGraduation model\'s rules', () =>
     expect(() => rollbackSiteToDetection(site, 'ops@example.com', 'x'.repeat(2001), tenDaysOn)).toThrow(/rollbackReason/i)
     expect(getOrCreateSiteGraduation(site).mode).toBe('blocking')
     expect(rollbackSiteToDetection(site, 'ops@example.com', 'x'.repeat(2000), tenDaysOn).rollbackReason).toHaveLength(2000)
+  })
+
+  it('counts a false-positive rate only once it is recorded, and again after a rollback', () => {
+    const measured = 'measured.example'
+    const { credential } = enrolHost({ token: createEnrolmentToken('waf-measured'), name: 'waf-measured', platform: 'linux', role: 'server' })
+    ingestWafEvents(authenticateHost(credential)!, [{ eventId: 'measured-1', occurredAt: new Date().toISOString(), site: measured, ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.31', method: 'GET', path: '/', messages: [] }])
+    const day = 86_400_000
+    const gate = (nowMs: number) => evaluateGraduationChecklist(getOrCreateSiteGraduation(measured), nowMs).items.find(i => i.id === 'fp_rate')!
+
+    // Everything else is ready, and nobody has measured the rate.
+    updateSiteGraduationChecks(measured, { crsGatesPassed: true, exclusionsReviewed: true }, 'ops@example.com')
+    expect(gate(Date.now())).toMatchObject({ passed: false, detail: 'No rate recorded for this detection period' })
+    expect(() => graduateSiteToBlocking(measured, 'ops@example.com', 'Looks quiet', Date.now() + 10 * day)).toThrow(/False-positive rate/)
+
+    // A rate of zero counts when it is the one recorded.
+    updateSiteGraduationChecks(measured, { fpRate: 0 }, 'ops@example.com')
+    expect(gate(Date.now())).toMatchObject({ passed: true, detail: 'Measured at 0.00%' })
+    expect(graduateSiteToBlocking(measured, 'ops@example.com', 'Measured clean', Date.now() + 10 * day).mode).toBe('blocking')
+
+    // Rolled back, the earlier measurement is of the period that went wrong.
+    rollbackSiteToDetection(measured, 'ops@example.com', 'Blocking real visitors', Date.now() + 11 * day)
+    expect(gate(Date.now() + 30 * day).passed).toBe(false)
   })
 })
