@@ -780,7 +780,15 @@ describe('watching folders', () => {
       stderr: 'pipe',
     })
     try {
-      await Bun.sleep(1500)
+      // It says so on stderr once it is watching; before that there is nothing to interrupt.
+      let said = ''
+      const decoder = new TextDecoder()
+      for await (const chunk of child.stderr) {
+        said += decoder.decode(chunk, { stream: true })
+        if (said.includes('Press Ctrl-C to stop.'))
+          break
+      }
+      expect(said).toContain(`Watching ${path.resolve(dir)}. Press Ctrl-C to stop.`)
       child.kill('SIGINT')
       const exited = await Promise.race([child.exited, Bun.sleep(10_000).then(() => 'timeout' as const)])
       expect(exited).toBe(0)

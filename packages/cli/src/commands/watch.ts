@@ -164,6 +164,8 @@ export async function runWatchCommand(
 
     if (watchers.length === 0)
       done()
+    else
+      ctx.stderr?.(`Watching ${resolvedTargets.join(', ')}. Press Ctrl-C to stop.`)
   })
 
   await engine.close()
