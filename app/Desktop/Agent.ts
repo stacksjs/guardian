@@ -2,7 +2,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { response, route } from '@stacksjs/router'
 import { readJsonBody } from '@stacksjs/router/body'
 import { EnrolmentUrlError, ZavToolError } from '../../packages/core/src/index'
-import { DesktopAgentService } from './agent-service'
+import { DesktopAgentService, DesktopSettingsError } from './agent-service'
 
 /**
  * Routes only the desktop app serves on 127.0.0.1 (P11.02).
@@ -101,8 +101,8 @@ route.post('/api/desktop/updates/check', async () => {
   return response.json(await getDesktopAgent().checkUpdates())
 })
 
-route.get('/api/desktop/endpoint-security', () => {
-  return response.json(getDesktopAgent().getEndpointSecurity())
+route.get('/api/desktop/endpoint-security', async () => {
+  return response.json(await getDesktopAgent().getEndpointSecurity())
 })
 
 route.post('/api/desktop/endpoint-security/activate', async () => {
@@ -112,16 +112,23 @@ route.post('/api/desktop/endpoint-security/activate', async () => {
 route.post('/api/desktop/open-settings', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as { target?: string }
   const target = body.target === 'full-disk-access' ? 'full-disk-access' : 'endpoint-security'
-  return response.json(getDesktopAgent().openSystemSettings(target))
+  return response.json(await getDesktopAgent().openSystemSettings(target))
 }).parseBody(false)
 
-route.get('/api/desktop/settings', () => {
-  return response.json(getDesktopAgent().getSettings())
+route.get('/api/desktop/settings', async () => {
+  return response.json(await getDesktopAgent().getSettings())
 })
 
 route.patch('/api/desktop/settings', async (request: any) => {
   const body = await readJsonBody(request, SMALL) as Record<string, unknown>
-  return response.json(getDesktopAgent().updateSettings(body))
+  try {
+    return response.json(await getDesktopAgent().updateSettings(body))
+  }
+  catch (err) {
+    if (err instanceof DesktopSettingsError)
+      throw new HttpError(422, err.message)
+    throw err
+  }
 }).parseBody(false)
 
 route.post('/api/desktop/enrol', async (request: any) => {

@@ -20,6 +20,8 @@ import {
   GuardianApiClient,
   type GuardianPolicy,
   type HostCheckReport,
+  quarantineDetections,
+  type QuarantineFailure,
   QuarantineStore,
   type ScanOutcome,
   type ScanReport,
@@ -33,6 +35,7 @@ import {
   saveEnrolmentConfig,
   savePolicyToFile,
   shouldExcludePath,
+  validatePolicy,
   verdictOutcome,
 } from '../../packages/core/src/index'
 import { FULL_DISK_ACCESS_SETTINGS_URL } from './bundle'
@@ -96,7 +99,7 @@ export interface EndpointSecurityOptions {
   statusFile?: string
   eventLog?: string
   /** Output of `systemextensionsctl list`; the real command when omitted. */
-  listExtensions?: () => string
+  listExtensions?: () => string | Promise<string>
   /** Whether this build carries the extension; probed from the app bundle when omitted. */
   bundled?: boolean
   /** Activation library; Contents/Frameworks/libguardian-sysext.dylib when omitted. */
@@ -110,7 +113,23 @@ export interface EndpointSecurityOptions {
 
 const ES_EXTENSION_CACHE_MS = 5_000
 
+/** A time as the user's Mac writes it. */
+const BUILT_AT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** `file` with its symlinks followed, or its absolute path when it is gone. */
+function realPath(file: string): string {
+  try {
+    return fs.realpathSync(file)
+  }
+  catch {
+    return path.resolve(file)
+  }
+}
+
 const TEMP_DOWNLOAD_SUFFIXES = ['.part', '.crdownload', '.download', '.tmp']
+
+/** Settings the user has to correct before they can be saved. */
+export class DesktopSettingsError extends Error {}
 
 export class DesktopAgentService {
   readonly dataDir: string
@@ -139,7 +158,7 @@ export class DesktopAgentService {
   private readonly esOptions: EndpointSecurityOptions
   private esReader: HelperEventReader | null = null
   private esTimer: ReturnType<typeof setInterval> | null = null
-  private esExtensionCache: { at: number, status: ExtensionStatus } | null = null
+  private esExtensionCache: { at: number, status: Promise<ExtensionStatus> } | null = null
   private esDeadlineMisses: HelperEvent[] = []
   private esDeadlineMissCount = 0
   private esBlocked = 0
@@ -185,16 +204,30 @@ export class DesktopAgentService {
     this.quarantine = new QuarantineStore(this.quarantineDir)
   }
 
+  /** The policy in force: `policy.json`, or the default when there is none or it is not valid. */
   private loadPolicy(): GuardianPolicy {
-    if (fs.existsSync(this.policyFile)) {
-      try {
-        return loadPolicyFromFile(this.policyFile)
-      }
-      catch {
-        return defaultPolicy('desktop')
-      }
+    try {
+      return this.readPolicyFile() ?? defaultPolicy('desktop')
     }
-    return defaultPolicy('desktop')
+    catch {
+      return defaultPolicy('desktop')
+    }
+  }
+
+  /** `policy.json`, or null when there is none. Throws when it is not a valid policy. */
+  private readPolicyFile(): GuardianPolicy | null {
+    return fs.existsSync(this.policyFile) ? loadPolicyFromFile(this.policyFile) : null
+  }
+
+  /** Why `policy.json` is not in force, or null when it is or there is none. */
+  private policyError(): string | null {
+    try {
+      this.readPolicyFile()
+      return null
+    }
+    catch (err) {
+      return `policy.json is not valid, so the default policy applies: ${err instanceof Error ? err.message : String(err)}`
+    }
   }
 
   private loadSettings(defaultFolders: string[]): DesktopSettings {
@@ -303,24 +336,23 @@ export class DesktopAgentService {
     return events
   }
 
-  private extensionStatus(): ExtensionStatus {
+  /** The extension's state, asked for at most once at a time and once every few seconds. */
+  private extensionStatus(): Promise<ExtensionStatus> {
     const now = Date.now()
-    if (this.esExtensionCache && now - this.esExtensionCache.at < ES_EXTENSION_CACHE_MS)
-      return this.esExtensionCache.status
-    const status = querySystemExtension(this.esOptions.listExtensions)
-    this.esExtensionCache = { at: now, status }
-    return status
+    if (!this.esExtensionCache || now - this.esExtensionCache.at >= ES_EXTENSION_CACHE_MS)
+      this.esExtensionCache = { at: now, status: querySystemExtension(this.esOptions.listExtensions) }
+    return this.esExtensionCache.status
   }
 
   /** The protection mode in force, why, and the helper's counters. */
-  getEndpointSecurity(): EndpointSecurityView & {
+  async getEndpointSecurity(): Promise<EndpointSecurityView & {
     blocked: number
     deadlineMisses: { total: number, recent: HelperEvent[] }
     closeScansDropped: number
-  } {
+  }> {
     const helper = readHelperStatus(this.esOptions.statusFile ?? ES_STATUS_FILE)
     const view = describeEndpointSecurity({
-      extension: this.extensionStatus(),
+      extension: await this.extensionStatus(),
       helper,
       bundled: this.esOptions.bundled ?? isExtensionBundled(),
     })
@@ -338,19 +370,19 @@ export class DesktopAgentService {
   }
 
   /** Submit the activation request; macOS then asks the user to approve the extension. */
-  async activateEndpointSecurity(): Promise<{ outcome: ActivationOutcome, endpointSecurity: ReturnType<DesktopAgentService['getEndpointSecurity']> }> {
+  async activateEndpointSecurity(): Promise<{ outcome: ActivationOutcome, endpointSecurity: Awaited<ReturnType<DesktopAgentService['getEndpointSecurity']>> }> {
     const outcome = await requestActivation({ libraryPath: this.esOptions.libraryPath, command: this.esOptions.activationCommand })
     this.esExtensionCache = null
-    return { outcome, endpointSecurity: this.getEndpointSecurity() }
+    return { outcome, endpointSecurity: await this.getEndpointSecurity() }
   }
 
   /** Open the System Settings pane the app points the user to. */
-  openSystemSettings(target: 'endpoint-security' | 'full-disk-access'): { url: string, opened: boolean } {
+  async openSystemSettings(target: 'endpoint-security' | 'full-disk-access'): Promise<{ url: string, opened: boolean }> {
     const url = target === 'endpoint-security' ? EXTENSIONS_SETTINGS_URL : FULL_DISK_ACCESS_SETTINGS_URL
     if (process.platform !== 'darwin')
       return { url, opened: false }
-    const proc = Bun.spawnSync(['/usr/bin/open', url], { stdout: 'ignore', stderr: 'ignore' })
-    return { url, opened: proc.exitCode === 0 }
+    const proc = Bun.spawn(['/usr/bin/open', url], { stdout: 'ignore', stderr: 'ignore', timeout: 10_000, killSignal: 'SIGKILL' })
+    return { url, opened: await proc.exited === 0 }
   }
 
   /** Probe whether the process can read a TCC-protected directory on macOS (Full Disk Access). */
@@ -473,11 +505,12 @@ export class DesktopAgentService {
 
   /**
    * Whether the user restored this exact file (same place, same bytes) over its detection. Such a
-   * file is left alone until its contents change.
+   * file is left alone until its contents change. Places are compared by their real path: a scan
+   * can reach a file through a symlinked folder.
    */
   private restoredOverDetection(filePath: string): boolean {
-    const resolved = path.resolve(filePath)
-    const restored = this.quarantine.list('restored').filter(r => r.restoreOverride && r.originalPath === resolved)
+    const resolved = realPath(filePath)
+    const restored = this.quarantine.list('restored').filter(r => r.restoreOverride && realPath(r.originalPath) === resolved)
     if (restored.length === 0)
       return false
     let digest: string
@@ -548,7 +581,11 @@ export class DesktopAgentService {
     this.handleWatchVerdict(filePath, verdict)
   }
 
-  async runScan(targets: string[], options: { quarantine?: boolean } = {}): Promise<ScanReport> {
+  /**
+   * Scan `targets`, or the watched folders. A detection that could not be quarantined, or that the
+   * user restored before, keeps the action `reported`; `notQuarantined` has the reason for the first.
+   */
+  async runScan(targets: string[], options: { quarantine?: boolean } = {}): Promise<ScanReport & { notQuarantined: QuarantineFailure[] }> {
     if (this.engineError)
       throw new Error(this.engineError)
     const resolvedTargets = targets.length > 0 ? targets : this.settings.watchedFolders.filter(f => fs.existsSync(f))
@@ -569,24 +606,14 @@ export class DesktopAgentService {
           this.scanProgress.currentPath = p.currentPath
         },
       })
-      if ((options.quarantine ?? this.settings.quarantineOnDetect) && report.detections.length > 0) {
-        for (const det of report.detections) {
-          if (fs.existsSync(det.path)) {
-            const rec = this.quarantine.quarantineFile(det.path, {
-              signature: det.signature,
-              source: det.source,
-              severity: det.severity,
-            })
-            det.action = 'quarantined'
-            det.quarantine = { storedAt: rec.storedPath, originalPath: rec.originalPath, size: rec.size }
-          }
-        }
-      }
+      const notQuarantined = options.quarantine ?? this.settings.quarantineOnDetect
+        ? quarantineDetections(this.quarantine, report, { skip: file => this.restoredOverDetection(file) })
+        : []
       this.scanHistory.unshift(report)
       if (this.scanHistory.length > 50)
         this.scanHistory.length = 50
       this.scanProgress.state = 'idle'
-      return report
+      return { ...report, notQuarantined }
     }
     catch (err) {
       this.scanProgress.state = 'error'
@@ -599,21 +626,23 @@ export class DesktopAgentService {
     const fda = this.checkFullDiskAccess()
     const heldThreats = this.quarantine.list('held').length
     const lastScan = this.scanHistory[0] ?? null
-    const engineVersion = await this.engine.version()
+    // An engine that does not answer must not take the whole status with it.
+    const engineVersion = await this.engine.version().catch(() => null)
     const coverage = this.engine.coverage()
     const signaturesUpdatedAt = this.signaturesUpdatedAt()
     const signatureAgeMinutes = signaturesUpdatedAt
       ? Math.max(0, Math.floor((Date.now() - Date.parse(signaturesUpdatedAt)) / 60_000))
       : null
 
+    const policyError = this.policyError()
     let trayState: TrayIconState = 'protected'
     if (this.scanProgress.state === 'scanning')
       trayState = 'scanning'
-    else if (!this.settings.realtimeEnabled || !fda.granted || heldThreats > 0 || coverage.mode === 'baseline')
+    else if (!this.settings.realtimeEnabled || !fda.granted || heldThreats > 0 || coverage.mode === 'baseline' || engineVersion === null || policyError)
       trayState = 'attention'
 
     const enrolled = loadEnrolmentConfig(this.enrolmentFile)
-    const es = this.getEndpointSecurity()
+    const es = await this.getEndpointSecurity()
     return {
       app: 'Guardian',
       ok: true,
@@ -622,9 +651,10 @@ export class DesktopAgentService {
       trayState,
       protection: {
         coverage: coverage.mode,
-        degradedReason: this.engineError ?? coverage.degradedReason,
+        degradedReason: this.engineError ?? coverage.degradedReason ?? (engineVersion === null ? 'the engine does not answer' : null),
+        policyError,
         realtimeEnabled: this.settings.realtimeEnabled,
-        watchingCount: this.nativeWatcher ? this.nativeWatchedCount : this.watchers.length,
+        watchingCount: this.watchedFolderCount(),
         fullDiskAccessGranted: fda.granted,
         fullDiskAccessSettingsUrl: fda.settingsUrl,
         blockingMode: es.mode,
@@ -662,11 +692,16 @@ export class DesktopAgentService {
     }
   }
 
+  /** Folders being watched now, by either backend. */
+  private watchedFolderCount(): number {
+    return this.nativeWatcher ? this.nativeWatchedCount : this.watchers.length
+  }
+
   getWatchState() {
     return {
       enabled: this.settings.realtimeEnabled,
       watchedFolders: this.settings.watchedFolders,
-      activeWatchers: this.watchers.length,
+      activeWatchers: this.watchedFolderCount(),
       events: this.watchEvents,
     }
   }
@@ -744,11 +779,11 @@ export class DesktopAgentService {
     }
     await this.engine.reload()
     const updatedAt = this.signaturesUpdatedAt()
-    return { status: 'reloaded', updatedAt, message: `Reloaded the signature database, built ${updatedAt ?? 'at an unknown time'}.` }
+    return { status: 'reloaded', updatedAt, message: `Reloaded the signature database, built ${updatedAt ? BUILT_AT.format(new Date(updatedAt)) : 'at an unknown time'}.` }
   }
 
-  getSettings() {
-    this.settings.endpointSecurityApproved = this.extensionStatus().state === 'enabled'
+  async getSettings() {
+    this.settings.endpointSecurityApproved = (await this.extensionStatus()).state === 'enabled'
     return {
       settings: this.settings,
       policy: this.loadPolicy(),
@@ -785,13 +820,27 @@ export class DesktopAgentService {
     fs.renameSync(tmp, this.malwareBazaarKeyFile)
   }
 
-  updateSettings(patch: Partial<DesktopSettings> & { malwareBazaarApiKey?: string }) {
+  /** Throws, changing nothing, when the patch or the stored policy it would be written into is not valid. */
+  async updateSettings(patch: Partial<DesktopSettings> & { malwareBazaarApiKey?: string }) {
+    let policy: GuardianPolicy
+    try {
+      policy = this.readPolicyFile() ?? defaultPolicy('desktop')
+    }
+    catch (err) {
+      // Saving over it would replace the user's exclusions with the defaults.
+      throw new DesktopSettingsError(`Fix or remove ${this.policyFile} first. It is not a valid policy: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (patch.schedule !== undefined)
+      policy.schedule = patch.schedule
+    const policyErrors = validatePolicy(policy)
+    if (policyErrors.length > 0)
+      throw new DesktopSettingsError(policyErrors.join('; '))
     const newKey = patch.malwareBazaarApiKey?.trim()
     if (patch.malwareBazaarEnabled) {
       const hasKey = Boolean(newKey) || fs.existsSync(this.malwareBazaarKeyFile)
       const accepted = patch.malwareBazaarTermsAccepted ?? this.settings.malwareBazaarTermsAccepted
       if (!hasKey || !accepted)
-        throw new Error('MalwareBazaar requires your own API key and acceptance of non-commercial terms.')
+        throw new DesktopSettingsError('MalwareBazaar requires your own API key and acceptance of non-commercial terms.')
       this.settings.malwareBazaarTermsAccepted = true
     }
     if (newKey)
@@ -808,7 +857,6 @@ export class DesktopAgentService {
     else
       this.saveSettings()
 
-    const policy = this.loadPolicy()
     policy.schedule = this.settings.schedule
     savePolicyToFile(this.policyFile, policy)
     return this.getSettings()

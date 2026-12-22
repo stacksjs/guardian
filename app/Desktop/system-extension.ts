@@ -29,7 +29,7 @@ export const EXTENSIONS_SETTINGS_URL = 'x-apple.systempreferences:com.apple.Logi
 /** The helper rewrites its status every 5 s; three missed rewrites means it is not running. */
 export const HELPER_STALE_MS = 15_000
 
-export type ExtensionState = 'enabled' | 'awaiting-approval' | 'disabled' | 'starting' | 'uninstalling' | 'not-installed' | 'unsupported'
+export type ExtensionState = 'enabled' | 'awaiting-approval' | 'disabled' | 'starting' | 'uninstalling' | 'not-installed' | 'unsupported' | 'unknown'
 
 export interface ExtensionStatus {
   state: ExtensionState
@@ -78,25 +78,32 @@ function stateFromRaw(raw: string | null): ExtensionState {
   return 'starting'
 }
 
+const LIST_TIMEOUT_MS = 5_000
+
 /**
  * Run `systemextensionsctl list` (no privileges needed) and parse it, or parse
  * what `run` returns in its place. Only macOS has `systemextensionsctl`, so
- * elsewhere the extension is unsupported unless a listing is supplied.
+ * elsewhere the extension is unsupported unless a listing is supplied. A listing
+ * that fails or hangs leaves the state `unknown`: it says nothing about the extension.
  */
-export function querySystemExtension(run?: () => string): ExtensionStatus {
+export async function querySystemExtension(run?: () => string | Promise<string>): Promise<ExtensionStatus> {
   if (!run && process.platform !== 'darwin')
     return { state: 'unsupported', enabled: false, active: false, version: null, teamId: null, rawState: null }
   try {
-    return parseSystemExtensionsList((run ?? defaultListRunner)())
+    return parseSystemExtensionsList(await (run ?? listSystemExtensions)())
   }
   catch {
-    return { state: 'not-installed', enabled: false, active: false, version: null, teamId: null, rawState: null }
+    return { state: 'unknown', enabled: false, active: false, version: null, teamId: null, rawState: null }
   }
 }
 
-function defaultListRunner(): string {
-  const proc = Bun.spawnSync(['/usr/bin/systemextensionsctl', 'list'], { stdout: 'pipe', stderr: 'ignore' })
-  return proc.stdout.toString()
+/** The listing `command` prints. Throws when it fails or takes longer than `timeoutMs`. */
+export async function listSystemExtensions(command: string[] = ['/usr/bin/systemextensionsctl', 'list'], timeoutMs: number = LIST_TIMEOUT_MS): Promise<string> {
+  const proc = Bun.spawn(command, { stdout: 'pipe', stderr: 'ignore', timeout: timeoutMs, killSignal: 'SIGKILL' })
+  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+  if (exitCode !== 0)
+    throw new Error(`${command[0]} ended with ${proc.signalCode ?? exitCode}`)
+  return stdout
 }
 
 export type HelperState = 'running' | 'not_entitled' | 'not_privileged' | 'not_permitted' | 'unsupported' | 'failed'
@@ -230,6 +237,7 @@ export interface EndpointSecurityView {
   note: string
 }
 
+const BLOCKING_ON = 'Blocking mode is on: Endpoint Security denies known malware before it runs or opens.'
 const FALLBACK = 'FSEvents detection is active: malware is caught and quarantined after it is written, not before it runs.'
 
 /** Decide the protection mode in force and the sentence the app shows for it. */
@@ -247,9 +255,16 @@ export function describeEndpointSecurity(input: {
   if (extension.state === 'unsupported')
     return { ...base, mode: 'fsevents-detection', note: 'Endpoint Security blocking is only available on macOS.' }
 
+  if (extension.state === 'unknown') {
+    // The helper only runs as the approved extension, so its own fresh report is enough.
+    return helper?.state === 'running' && helperFresh
+      ? { ...base, mode: 'endpoint-security', note: BLOCKING_ON }
+      : { ...base, mode: 'fsevents-detection', note: `macOS did not say whether the Endpoint Security extension is installed. ${FALLBACK}` }
+  }
+
   if (extension.state === 'enabled') {
     if (helper?.state === 'running' && helperFresh)
-      return { ...base, mode: 'endpoint-security', note: 'Blocking mode is on: Endpoint Security denies known malware before it runs or opens.' }
+      return { ...base, mode: 'endpoint-security', note: BLOCKING_ON }
     if (helper && helper.state !== 'running')
       return { ...base, mode: 'fsevents-detection', note: `The Endpoint Security extension is approved but could not start (${helperReason(helper.state)}). ${FALLBACK}` }
     return { ...base, mode: 'fsevents-detection', note: `The Endpoint Security extension is approved but is not reporting. ${FALLBACK}` }
@@ -412,11 +427,17 @@ export async function requestActivation(options: {
   if (!fs.existsSync(libraryPath))
     return { status: 'failed', code: 4, reason: 'extension-not-found', message: 'This build does not include the Endpoint Security extension.' }
   const command = options.command ?? [process.execPath, SYSEXT_COMMAND]
-  const proc = Bun.spawn([...command, action, options.bundleId ?? ES_EXTENSION_ID, String(options.timeoutSeconds ?? 30)], {
+  const timeoutSeconds = options.timeoutSeconds ?? 30
+  const proc = Bun.spawn([...command, action, options.bundleId ?? ES_EXTENSION_ID, String(timeoutSeconds)], {
     env: { ...process.env, GUARDIAN_SYSEXT_LIB: libraryPath },
     stdout: 'pipe',
-    stderr: 'pipe',
+    stderr: 'ignore',
+    // The subcommand ends itself after `timeoutSeconds`; this is for one that hangs before it can.
+    timeout: (timeoutSeconds + 5) * 1000,
+    killSignal: 'SIGKILL',
   })
   const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+  if (proc.signalCode === 'SIGKILL' && !stdout.trim())
+    return { status: 'timeout' }
   return parseActivationOutput(stdout, exitCode, action)
 }

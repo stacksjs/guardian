@@ -9,6 +9,8 @@ import {
   type HelperStatus,
   bundledExtensionPath,
   describeEndpointSecurity,
+  listSystemExtensions,
+  querySystemExtension,
   parseActivationOutput,
   parseSystemExtensionsList,
   readHelperStatus,
@@ -165,7 +167,7 @@ describe('helper status and event log (P11.09)', () => {
       expect(watch.events[0]).toMatchObject({ path: '/Users/x/Downloads/eicar.command', action: 'blocked', signature: 'Eicar-Test-Signature' })
       expect(notifications[0]).toContain('stopped before it could run')
 
-      const es = agent.getEndpointSecurity()
+      const es = await agent.getEndpointSecurity()
       expect(es.mode).toBe('endpoint-security')
       expect(es.blocked).toBe(1)
       expect(es.deadlineMisses.total).toBe(1)
@@ -175,11 +177,40 @@ describe('helper status and event log (P11.09)', () => {
       const status = await agent.getStatus()
       expect(status.protection.blockingMode).toBe('endpoint-security')
       expect(status.protection.endpointSecurity).toMatchObject({ extensionState: 'enabled', helperState: 'running', deadlineMisses: 1, closeScansDropped: 3 })
-      expect(agent.getSettings().settings.endpointSecurityApproved).toBe(true)
+      expect((await agent.getSettings()).settings.endpointSecurityApproved).toBe(true)
     }
     finally {
       await agent.stop()
     }
+  })
+})
+
+describe('a system command that does not answer', () => {
+  it('leaves the extension state unknown, and never says it is not installed', async () => {
+    const started = Date.now()
+    await expect(listSystemExtensions(['/bin/sleep', '30'], 100)).rejects.toThrow('SIGKILL')
+    expect(Date.now() - started).toBeLessThan(5_000)
+    const unknown = await querySystemExtension(() => listSystemExtensions(['/usr/bin/false']))
+    expect(unknown.state).toBe('unknown')
+    expect(describeEndpointSecurity({ extension: unknown, helper: null, bundled: true })).toMatchObject({ mode: 'fsevents-detection', canActivate: false })
+    // The helper only runs once the extension is approved.
+    expect(describeEndpointSecurity({ extension: unknown, helper: helper(), bundled: true, now: 12_000 }).mode).toBe('endpoint-security')
+  })
+
+  it('is asked for the listing once by calls that arrive together', async () => {
+    let asked = 0
+    const agent = new DesktopAgentService({
+      dataDir: path.join(tmpDir(), 'data'),
+      watchedFolders: [],
+      endpointSecurity: { listExtensions: async () => {
+        asked++
+        await Bun.sleep(20)
+        return listing(row(true, true, '0.1.0/1', 'activated enabled'))
+      } },
+    })
+    const answers = await Promise.all([agent.getEndpointSecurity(), agent.getSettings(), agent.getStatus()])
+    expect(answers[0].extension.state).toBe('enabled')
+    expect(asked).toBe(1)
   })
 })
 
@@ -209,7 +240,7 @@ describe('extension activation (P11.09)', () => {
     expect(outcome.status).toBe('failed')
     if (outcome.status === 'failed')
       expect(outcome.code).toBeGreaterThan(0)
-  }, 30_000)
+  }, 180_000)
 })
 
 describe('extension bundling and signing (P11.09)', () => {

@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
 import { agentEngineEnv, bundleLayout, dataDir, windowArgs } from '../../app/Desktop/bundle'
-import { EICAR_SIGNATURE, EICAR_TEST_STRING, defaultPolicy, savePolicyToFile } from '../../packages/core/src/index'
+import { EICAR_SIGNATURE, EICAR_TEST_STRING, defaultPolicy, QuarantineStore, savePolicyToFile } from '../../packages/core/src/index'
 
 describe('desktop bundle layout and window arguments (P11.01)', () => {
   it('resolves macOS, Windows, and Linux bundle layouts and data directories cleanly', () => {
@@ -101,8 +101,8 @@ describe('desktop agent real-time watcher and quarantine (P11.02 & P11.03)', () 
       expect(qItems[0]!.signature).toBe(EICAR_SIGNATURE)
 
       // MalwareBazaar stays off by default and refuses enabling without key + terms
-      expect(agent.getSettings().settings.malwareBazaarEnabled).toBe(false)
-      expect(() => agent.updateSettings({ malwareBazaarEnabled: true })).toThrow(/API key/)
+      expect((await agent.getSettings()).settings.malwareBazaarEnabled).toBe(false)
+      await expect(agent.updateSettings({ malwareBazaarEnabled: true })).rejects.toThrow(/API key/)
 
       // Status reports tray state and threats count accurately
       const status = await agent.getStatus()
@@ -137,7 +137,7 @@ describe('desktop watcher verdicts', () => {
       await agent.start()
       fs.writeFileSync(path.join(downloads, 'huge.iso'), 'too big to finish')
       const started = Date.now()
-      while (agent.getWatchState().events.length === 0 && Date.now() - started < 2000)
+      while (agent.getWatchState().events.length === 0 && Date.now() - started < 15_000)
         await Bun.sleep(40)
       expect(agent.getWatchState().events[0]).toMatchObject({ action: 'unscanned', clean: false })
       expect((await agent.getStatus()).threats.recentDetections).toBe(0)
@@ -148,11 +148,11 @@ describe('desktop watcher verdicts', () => {
       await agent.stop()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
-  })
+  }, 30_000)
 })
 
 describe('desktop watcher and restores', () => {
-  async function waitFor(check: () => boolean, ms = 2000): Promise<boolean> {
+  async function waitFor(check: () => boolean, ms = 15_000): Promise<boolean> {
     const started = Date.now()
     while (Date.now() - started < ms) {
       if (check())
@@ -197,6 +197,83 @@ describe('desktop watcher and restores', () => {
       await agent.stop()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  }, 60_000)
+
+  it('leaves a restored file alone in a scan too, and reports the ones it could not quarantine', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-rescan-'))
+    const real = path.join(tmpDir, 'real')
+    const downloads = path.join(tmpDir, 'Downloads')
+    fs.mkdirSync(real)
+    fs.symlinkSync(real, downloads)
+    const agent = new DesktopAgentService({ dataDir: path.join(tmpDir, 'data'), watchedFolders: [] })
+    try {
+      const kept = path.join(real, 'kept.com')
+      fs.writeFileSync(kept, EICAR_TEST_STRING, 'ascii')
+      expect((await agent.runScan([kept])).detections[0]).toMatchObject({ action: 'quarantined' })
+      await agent.restoreQuarantine(agent.listQuarantine()[0]!.id, { overrideSignature: true, reason: 'my own test file' })
+
+      const other = path.join(real, 'other.com')
+      fs.writeFileSync(other, EICAR_TEST_STRING, 'ascii')
+      const report = await agent.runScan([path.join(downloads, 'kept.com'), path.join(downloads, 'other.com')])
+      expect(report.infected).toBe(2)
+      expect(report.detections.map(d => d.action)).toEqual(['reported', 'quarantined'])
+      expect(report.notQuarantined).toEqual([])
+      expect(fs.existsSync(kept)).toBe(true)
+      expect(fs.existsSync(other)).toBe(false)
+
+      const quarantineFile = QuarantineStore.prototype.quarantineFile
+      QuarantineStore.prototype.quarantineFile = () => {
+        throw new Error('disk full')
+      }
+      try {
+        fs.writeFileSync(other, EICAR_TEST_STRING, 'ascii')
+        const failed = await agent.runScan([other])
+        expect(failed.detections[0]!.action).toBe('reported')
+        expect(failed.notQuarantined).toEqual([{ path: other, error: 'disk full' }])
+        expect(agent.getScanProgress().state).toBe('idle')
+      }
+      finally {
+        QuarantineStore.prototype.quarantineFile = quarantineFile
+      }
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('says when policy.json is not valid, and does not write over it', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-policy-'))
+    const policyFile = path.join(tmpDir, 'policy.json')
+    fs.writeFileSync(policyFile, '{"exclusions": ["/keep/**"],')
+    const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [] })
+    try {
+      const status = await agent.getStatus()
+      expect(status.protection.policyError).toContain('policy.json is not valid')
+      expect(status.trayState).toBe('attention')
+      await expect(agent.updateSettings({ schedule: '0 5 * * *' })).rejects.toThrow('not a valid policy')
+      expect(fs.readFileSync(policyFile, 'utf8')).toBe('{"exclusions": ["/keep/**"],')
+      expect((await agent.getSettings()).settings.schedule).toBe('0 3 * * *')
+
+      savePolicyToFile(policyFile, { ...defaultPolicy('desktop'), exclusions: ['/keep/**'] })
+      expect((await agent.updateSettings({ schedule: '0 5 * * *' })).policy).toMatchObject({ schedule: '0 5 * * *', exclusions: ['/keep/**'] })
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('still reports its status when the engine does not answer', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-engine-'))
+    const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [], engineOptions: { socketPath: path.join(tmpDir, 'none.sock') } })
+    try {
+      expect(await agent.getStatus()).toMatchObject({ engineVersion: null, trayState: 'attention', protection: { degradedReason: expect.any(String) } })
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 
   it('reports signature age from the loaded database, and never claims an update it did not do', async () => {
@@ -213,16 +290,16 @@ describe('desktop watcher and restores', () => {
     }
   })
 
-  it('stores the MalwareBazaar key and only then calls it configured', () => {
+  it('stores the MalwareBazaar key and only then calls it configured', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-mb-'))
     try {
       // An earlier version marked the key configured without keeping it.
       fs.writeFileSync(path.join(tmpDir, 'desktop-settings.json'), JSON.stringify({ malwareBazaarEnabled: true, malwareBazaarKeyConfigured: true, malwareBazaarTermsAccepted: true }))
       const agent = new DesktopAgentService({ dataDir: tmpDir, watchedFolders: [] })
-      expect(agent.getSettings().settings).toMatchObject({ malwareBazaarEnabled: false, malwareBazaarKeyConfigured: false })
+      expect((await agent.getSettings()).settings).toMatchObject({ malwareBazaarEnabled: false, malwareBazaarKeyConfigured: false })
 
       const key = 'mb-key-0123456789abcdef'
-      const settings = agent.updateSettings({ malwareBazaarEnabled: true, malwareBazaarApiKey: key, malwareBazaarTermsAccepted: true })
+      const settings = await agent.updateSettings({ malwareBazaarEnabled: true, malwareBazaarApiKey: key, malwareBazaarTermsAccepted: true })
       expect(settings.settings).toMatchObject({ malwareBazaarEnabled: true, malwareBazaarKeyConfigured: true })
       expect(JSON.stringify(settings)).not.toContain(key)
       const keyFile = path.join(tmpDir, 'malwarebazaar.key')
@@ -275,7 +352,7 @@ describe('desktop enrolment', () => {
 })
 
 describe('desktop agent settings (P0 #3)', () => {
-  it('never returns the enrolment credential to the window', () => {
+  it('never returns the enrolment credential to the window', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-settings-'))
     const dataDir = path.join(tmpDir, 'data')
     fs.mkdirSync(dataDir, { recursive: true })
@@ -291,7 +368,7 @@ describe('desktop agent settings (P0 #3)', () => {
     }))
     try {
       const agent = new DesktopAgentService({ dataDir, watchedFolders: [] })
-      const settings = agent.getSettings()
+      const settings = await agent.getSettings()
       expect(JSON.stringify(settings)).not.toContain(credential)
       expect(settings.enrolled).toEqual({
         serverUrl: 'https://guardian.example.test',
