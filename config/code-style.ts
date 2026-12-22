@@ -65,12 +65,17 @@ const config: PickierOptions = {
     'publint/bin-file-not-executable': 'off',
     'publint/module-should-be-esm': 'off',
     // Schemas come from app/Models. Data repairs are allowed, as the framework allows its own.
-    // The two named files created the operator tables before their models existed; they are
+    // The first two named files created the operator tables before their models existed; they are
     // applied to deployed SQLite databases, so they stay as written. The models describe every
-    // table they create, which the Postgres corpus, generated from those models, shows.
+    // table they create, which the Postgres corpus, generated from those models, shows. The third
+    // adds triggers, which a model cannot describe.
     'pickier/no-handrolled-migrations': ['error', {
       allowDataMigrations: true,
-      allow: ['1789486698605-create-guardian-operator-tables.sql', '1789486698606-alter-guardian-operator-columns.sql'],
+      allow: [
+        '1789486698605-create-guardian-operator-tables.sql',
+        '1789486698606-alter-guardian-operator-columns.sql',
+        '1789486698628-refuse-changes-to-audit_logs.sql',
+      ],
     }],
     // We use string concat readably in some places — preserve dev intent.
     'general/prefer-template': 'off',

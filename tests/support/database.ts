@@ -49,6 +49,22 @@ export async function freshDatabase(): Promise<void> {
   resetThrottle()
 }
 
+/**
+ * Change the audit log behind the back of the database, as someone who owns it could: with the
+ * triggers that refuse it switched off. What the hash chain then finds is what these tests check.
+ */
+export function tamperWithAuditLog(change: () => void): void {
+  if (config.database?.default !== 'postgres')
+    return change()
+  db.unsafe('ALTER TABLE "audit_logs" DISABLE TRIGGER USER').execute()
+  try {
+    change()
+  }
+  finally {
+    db.unsafe('ALTER TABLE "audit_logs" ENABLE TRIGGER USER').execute()
+  }
+}
+
 async function sqliteTables(): Promise<Set<string>> {
   const tables = (await db.unsafe(
     `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,

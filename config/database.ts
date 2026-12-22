@@ -187,11 +187,16 @@ export default {
     migrateFresh: env.DB_MIGRATE_FRESH ?? (env.APP_ENV === 'production' || env.APP_ENV === 'prod' ? 'disabled' : 'allow'),
 
     /**
-     * Migrations written by hand that `buddy migrate --strict` still runs. These two created the
-     * operator tables before their models existed and are applied to deployed SQLite databases;
-     * the models now describe every table they create. config/code-style.ts allows the same two.
+     * Migrations written by hand that `buddy migrate --strict` still runs. The first two created
+     * the operator tables before their models existed and are applied to deployed SQLite databases;
+     * the models now describe every table they create. The third adds triggers, which a model
+     * cannot describe. config/code-style.ts allows the same three.
      */
-    allowHandWrittenMigrations: ['1789486698605-create-guardian-operator-tables.sql', '1789486698606-alter-guardian-operator-columns.sql'],
+    allowHandWrittenMigrations: [
+      '1789486698605-create-guardian-operator-tables.sql',
+      '1789486698606-alter-guardian-operator-columns.sql',
+      '1789486698628-refuse-changes-to-audit_logs.sql',
+    ],
   },
 
   /**
