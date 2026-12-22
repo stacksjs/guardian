@@ -1,6 +1,6 @@
 import { flushRbacCache } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
-import { db, migrateAuthTables, runDatabaseMigration } from '@stacksjs/database'
+import { db, migrateAuthTables } from '@stacksjs/database'
 import { resetThrottle } from '@stacksjs/defaults/app/Middleware/Throttle'
 import { resetRateLimiters } from '@stacksjs/router'
 import { refreshDatabase } from '@stacksjs/testing/database'
@@ -25,14 +25,15 @@ const PRESERVED_SQLITE_TABLES = new Set(['migrations', 'oauth_clients'])
  * - SQLite: run `refreshDatabase()` once, only when the schema is absent (an unmigrated
  *   checkout). Then each call deletes every row inside the existing connection, keeping
  *   `migrations` and the seeded `oauth_clients`, and resets AUTOINCREMENT counters.
- * - Postgres: migrate once, then each call runs `TRUNCATE ... RESTART IDENTITY CASCADE`
- *   (guarded by `test` in the database name).
+ * - Postgres: the framework's `refreshDatabase()`, which migrates the way `buddy migrate` does
+ *   (the auth, RBAC, trait and audit-chain tables around the app's own migrations), empties
+ *   every table, and puts back the rows those steps seed, such as the personal access client.
+ *   It refuses a database without `test` or `testing` as a word of its name, because it empties
+ *   whatever the connection names.
  */
 export async function freshDatabase(): Promise<void> {
   if (config.database?.default === 'postgres') {
-    state.__guardianSchemaReady ??= migratePostgres()
-    await state.__guardianSchemaReady
-    await truncatePostgres()
+    await refreshDatabase()
   }
   else {
     state.__guardianSchemaReady ??= ensureSqliteSchema()
@@ -87,33 +88,4 @@ async function clearSqlite(): Promise<void> {
   const clients = (await db.unsafe('SELECT id FROM oauth_clients WHERE personal_access_client = 1 AND revoked = 0 LIMIT 1').execute()) as Array<{ id: number }>
   if (clients.length === 0)
     await migrateAuthTables()
-}
-
-/**
- * Migrate and empty a Postgres test database.
- *
- * `refreshDatabase()` resets SQLite and MySQL only: on Postgres it returns without migrating or
- * truncating, so a fresh database had no tables and a reused one kept the last run's rows. This
- * applies `database/migrations/postgres` and then truncates every table but the migrations
- * ledger. It refuses a database without `test` or `testing` as a word of its name (`guardian_test`,
- * not `guardian_latest`), because it empties whatever the connection names.
- *
- * Remove this once `refreshDatabase()` resets Postgres itself (stacksjs/stacks#3355).
- */
-async function migratePostgres(): Promise<void> {
-  const name = String(config.database?.connections?.postgres?.name ?? '')
-  if (!/(?:^|[_-])test(?:ing)?(?:$|[_-])/i.test(name))
-    throw new Error(`Refusing to empty Postgres database "${name}": run the suite against one named like guardian_test`)
-
-  const migrated = await runDatabaseMigration()
-  if (migrated.isErr)
-    throw migrated.error
-}
-
-async function truncatePostgres(): Promise<void> {
-  const tables = (await db.unsafe(
-    `SELECT tablename FROM pg_tables WHERE schemaname = current_schema() AND tablename <> 'migrations'`,
-  ).execute()) as Array<{ tablename: string }>
-  if (tables.length > 0)
-    await db.unsafe(`TRUNCATE TABLE ${tables.map(t => `"${t.tablename.replaceAll('"', '""')}"`).join(', ')} RESTART IDENTITY CASCADE`).execute()
 }
