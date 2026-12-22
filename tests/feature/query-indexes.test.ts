@@ -10,26 +10,38 @@ const onPostgres = config.database?.default === 'postgres'
  *
  * SQLite: the detail line of each step. Postgres: the plan with sequential scans turned off for
  * the one transaction, because its planner rightly reads a table of a few test rows whole, which
- * would say nothing; turned off, it names an index only when one can serve the query.
+ * would say nothing; turned off, it names an index only when one can serve the query. Where two
+ * could, an empty table prices both the same, so `rows` fills it first. All of it is rolled back.
  */
-async function plan(sql: string): Promise<string> {
+async function plan(sql: string, rows?: string): Promise<string> {
   if (!onPostgres) {
-    const rows = await db.unsafe(`EXPLAIN QUERY PLAN ${sql}`).execute() as Array<{ detail: string }>
-    return rows.map(r => r.detail).join('\n')
+    const steps = await db.unsafe(`EXPLAIN QUERY PLAN ${sql}`).execute() as Array<{ detail: string }>
+    return steps.map(step => step.detail).join('\n')
   }
   const pg = config.database!.connections!.postgres!
-  const client = new SQL({ hostname: pg.host, port: Number(pg.port), username: pg.username, password: pg.password, database: pg.name })
+  const client = new SQL({ hostname: pg.host, port: Number(pg.port), username: pg.username, password: pg.password, database: pg.name, max: 1 })
   try {
-    const rows = await client.begin(async (tx) => {
-      await tx`SET LOCAL enable_seqscan = off`
-      return await tx.unsafe(`EXPLAIN ${sql}`)
-    }) as Array<Record<string, string>>
-    return rows.map(r => r['QUERY PLAN']).join('\n')
+    await client.unsafe('BEGIN')
+    if (rows) {
+      // The rows stand for a busy fleet's; the hosts they would belong to do not matter here.
+      await client.unsafe('SET LOCAL session_replication_role = replica')
+      await client.unsafe(rows)
+      await client.unsafe('ANALYZE host_commands')
+    }
+    await client.unsafe('SET LOCAL enable_seqscan = off')
+    const steps = await client.unsafe(`EXPLAIN ${sql}`) as Array<Record<string, string>>
+    await client.unsafe('ROLLBACK')
+    return steps.map(step => step['QUERY PLAN']).join('\n')
   }
   finally {
     await client.close()
   }
 }
+
+/** Two thousand open commands of every kind, so that status alone picks out far too many. */
+const OPEN_COMMANDS = `INSERT INTO host_commands (uuid, host_id, kind, status)
+  SELECT gen_random_uuid(), n % 50 + 1, (enum_range(NULL::host_commands_kind_type))[n % 5 + 1], 'pending'
+  FROM generate_series(1, 2000) AS n`
 
 describe('the hot lookups use an index', () => {
   beforeAll(async () => {
@@ -38,7 +50,7 @@ describe('the hot lookups use an index', () => {
 
   it('finds open commands across every host without reading them all', async () => {
     expect(await plan(`SELECT * FROM host_commands WHERE status IN ('pending', 'delivered')`)).toMatch(/host_commands_status_(kind|completed)/)
-    expect(await plan(`SELECT * FROM host_commands WHERE kind = 'policy_sync' AND status = 'pending'`)).toContain('host_commands_status_kind')
+    expect(await plan(`SELECT * FROM host_commands WHERE kind = 'policy_sync' AND status = 'pending'`, OPEN_COMMANDS)).toContain('host_commands_status_kind')
   })
 
   it('reads detections and WAF events by time, fleet-wide, by index', async () => {
