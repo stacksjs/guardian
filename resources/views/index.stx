@@ -51,8 +51,8 @@ const macosPillars = [
     body: 'Clean verdicts respond with cache=true so Apple kernel caching serves repeat opens with zero userspace round-trips. Strict es_message_t deadline margins fail open before expiry so the Mac never stalls.',
   },
   {
-    title: '100% local scanning, zero telemetry',
-    body: 'Every file scan runs locally against Ed25519-verified .zavdb signature bundles. No user files, paths, or hashes are uploaded to external servers.',
+    title: 'Files are scanned where they are',
+    body: 'Every scan runs on the machine itself, and file contents never leave it. Signature updates are checked against their publisher\'s signature before use. A host reports to a Guardian server only once you enrol it, and only to the server you run.',
   },
 ]
 </script>
