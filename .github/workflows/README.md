@@ -6,6 +6,7 @@ This folder contains the following GitHub Actions. Every action is pinned to a c
   - Lint: pickier, the copy and STX hygiene check, and the zig-waf OpenAPI contract and console parity checks
   - Typecheck: the app, its tests, the packages and the STX views
   - Test: the app's suite and the packages' suites, on Linux
+  - Test on Postgres: the app's suite again, on the Postgres server pantry installs and starts
   - Engine Integration: builds `zav` and `libzav` from zig-anti-virus and runs the suites that call them, on Linux
   - macOS Desktop: the same engine build, then the desktop, FSEvents and Endpoint Security suites, on macOS
 - [Release][Release]: on a `v*` tag, creates the GitHub release once the `release` environment approves it. Guardian publishes no npm packages.

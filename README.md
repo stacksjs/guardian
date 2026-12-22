@@ -29,7 +29,7 @@ The program's plan is [docs/PLAN.md](docs/PLAN.md), and running a Guardian serve
 | `./buddy dev` | Start the development servers |
 | `./buddy migrate` | Apply pending database migrations |
 | `./buddy test` | Run the test suite |
-| `./buddy typecheck` | Type check `app/`, `config/`, `resources/` and `routes/` |
+| `bun run typecheck` | Type check the app, its tests, the packages and the STX views, as CI does |
 | `./buddy lint` | Lint, and `./buddy lint:fix` to fix what can be fixed |
 | `./buddy upgrade` | Move to the latest Stacks release |
 | `./buddy list` | Every other command |

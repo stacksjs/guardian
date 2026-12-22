@@ -54,7 +54,7 @@ A single `zavd` (`v0.5.3`), running as its own unprivileged user and updating it
 | `P7.19` | `zig-utils/zig-anti-virus#100` | Host, CVE, and watch layers verified on Linux and macOS | Closed |
 | `P8.13` to `P8.25` | `stacksjs/stacks#3335`, `#3336`; `ts-broadcasting#159`; `ts-sftp#22`; `ts-git-lfs#1`; `ts-backups#1890`; `ts-images#1955`; `rpx#2278`; `zig-sftp#1`; `ts-heic#22`; `ts-avif#35`; `ts-videos#1004` | Framework `@stacksjs/malware` and ecosystem scan hooks | All Closed |
 | `P9.32`, `P9.35` | `stacksjs/stacks#3338`, `zig-utils/zig-waf#74` | `@stacksjs/waf` middleware and WAF-73 v1.0 qualification | Closed |
-| `P10.16` | `stacksjs/guardian#37` | Guardian dashboard tests (149/149), typecheck, lint (280 files), browser QA | Closed |
+| `P10.16` | `stacksjs/guardian#37` | Guardian dashboard tests (149/149 when it closed), typecheck, lint, browser QA. Current results are the CI run on `main` | Closed |
 | `P11.05` | `craft-native/craft#567` | Atomic `.part` downloads, scan hook, and `com.apple.quarantine` Gatekeeper verification | Closed |
 | `P11.08` | `stacksjs/guardian#42` | Signed Developer ID `Guardian.app` (hardened runtime), live plain/zipped EICAR FSEvents quarantine, 16/16 Light/Dark UI verification | Closed |
 | `P12.07`, `P12.08`, `P12.11`, `P12.13`, `P12.15` | `mail-os/mail#24`, `pantry-pm/pantry#364`, `stacksjs/attic#5`, `bughq/bughq#32`, `stacksjs/guardian#44` | Live mail and registry cutovers, Attic and bughq integrations, live EICAR rollout gate | All Closed |
