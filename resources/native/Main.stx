@@ -6,7 +6,7 @@ type SectionId = 'overview' | 'scan' | 'realtime' | 'quarantine' | 'host' | 'vul
 const activeSection = state<SectionId>('overview')
 const status = state<Record<string, any> | null>(null)
 const watchState = state<Record<string, any> | null>(null)
-const quarantineItems = state<Array<Record<string, any>>>([])
+const quarantineItems = state<Array<Record<string, any>> | null>(null)
 const hostReport = state<Record<string, any> | null>(null)
 const cveReport = state<Record<string, any> | null>(null)
 const hostError = state('')
@@ -14,71 +14,12 @@ const cveError = state('')
 const settingsData = state<Record<string, any> | null>(null)
 const lastScanText = state('No scan run yet.')
 const bannerMessage = state('')
+const loadError = state('')
 const scanning = state(false)
 const activating = state(false)
 
 function esInfo(): Record<string, any> {
   return status()?.protection?.endpointSecurity || {}
-}
-
-async function loadAll(): Promise<void> {
-  try {
-    const [statusRes, watchRes, quarRes, setRes] = await Promise.all([
-      fetch('/api/desktop/status'),
-      fetch('/api/desktop/watch'),
-      fetch('/api/desktop/quarantine'),
-      fetch('/api/desktop/settings'),
-    ])
-    if (statusRes.ok)
-      status.set(await statusRes.json())
-    if (watchRes.ok)
-      watchState.set(await watchRes.json())
-    if (quarRes.ok) {
-      const q = await quarRes.json()
-      quarantineItems.set(q.items || [])
-    }
-    if (setRes.ok)
-      settingsData.set(await setRes.json())
-  }
-  catch {
-    bannerMessage.set('Could not reach the Guardian agent. Start via buddy dev:desktop.')
-  }
-}
-
-async function triggerQuickScan(): Promise<void> {
-  scanning.set(true)
-  bannerMessage.set('')
-  try {
-    const res = await fetch('/api/desktop/scan/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths: [] }),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || 'Scan failed')
-    const r = data.report
-    lastScanText.set(`Scanned ${r.files} file(s), found ${r.infected} threat(s).`)
-    await loadAll()
-  }
-  catch (err) {
-    bannerMessage.set(err instanceof Error ? err.message : 'Scan failed.')
-  }
-  finally {
-    scanning.set(false)
-  }
-}
-
-async function toggleRealtime(): Promise<void> {
-  const current = Boolean(watchState()?.enabled)
-  const res = await fetch('/api/desktop/watch/toggle', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled: !current }),
-  })
-  if (res.ok) {
-    watchState.set(await res.json())
-    await loadAll()
-  }
 }
 
 /** The agent's JSON body, or its `error` message as a thrown Error. */
@@ -89,6 +30,123 @@ async function agentJson(res: Response): Promise<Record<string, any>> {
   return body
 }
 
+function errorText(err: unknown, fallback: string): string {
+  // A failed fetch says only "Load failed" or similar: name what did not answer instead.
+  return err instanceof TypeError ? 'Could not reach the Guardian agent.' : err instanceof Error ? err.message : fallback
+}
+
+async function loadInto(url: string, use: (body: Record<string, any>) => void): Promise<string> {
+  try {
+    use(await agentJson(await fetch(url)))
+    return ''
+  }
+  catch (err) {
+    return errorText(err, 'The agent did not answer.')
+  }
+}
+
+/** Read everything the window shows. One reading that fails leaves the others in place. */
+async function loadAll(): Promise<void> {
+  const errors = await Promise.all([
+    loadInto('/api/desktop/status', body => status.set(body)),
+    loadInto('/api/desktop/watch', body => watchState.set(body)),
+    loadInto('/api/desktop/quarantine', body => quarantineItems.set(body.items || [])),
+    loadInto('/api/desktop/settings', body => settingsData.set(body)),
+  ])
+  loadError.set(errors.find(error => error !== '') || '')
+}
+
+// Until the agent has answered, nothing is known: say so, never the best or the worst case.
+function pending(): string {
+  return loadError() ? 'Unknown' : 'Checking...'
+}
+
+function realtimeText(): string {
+  const p = status()?.protection
+  if (!p)
+    return `Real-time protection: ${pending()}`
+  if (!p.realtimeEnabled)
+    return 'Real-time protection is paused.'
+  return p.watchingCount > 0 ? 'Real-time protection is active.' : 'Real-time protection is on, but no folder is being watched.'
+}
+
+/** What keeps protection from being what the user set up, or an empty string. */
+function degradedText(): string {
+  const p = status()?.protection
+  if (!p)
+    return ''
+  if (p.coverage === 'baseline')
+    return `Malware detection is off: ${p.degradedReason || 'no signature database'}`
+  return p.degradedReason ? `Protection is degraded: ${p.degradedReason}` : (p.policyError || '')
+}
+
+function needsFullDiskAccess(): boolean {
+  return status()?.protection?.fullDiskAccessGranted === false
+}
+
+function signaturesText(): string {
+  if (!status())
+    return `Signature database: ${pending()}`
+  const at = status()!.signatures?.updatedAt
+  return at ? `Signature database built: ${new Date(at).toLocaleString()}` : 'No signature database is loaded.'
+}
+
+function settingsText(): string {
+  const s = settingsData()?.settings
+  return s ? `Schedule: ${s.schedule} | MalwareBazaar: ${s.malwareBazaarEnabled ? 'On' : 'Off'}` : `Settings: ${pending()}`
+}
+
+function scanText(report: Record<string, any>): string {
+  const detections = (report.detections || []) as Array<Record<string, any>>
+  const held = detections.filter(d => d.action === 'quarantined').length
+  const failed = (report.notQuarantined || []).length
+  const unscanned = (report.limited || 0) + (report.errors || 0)
+  return [
+    `Scanned ${report.files} file(s), found ${report.infected} threat(s).`,
+    held > 0 ? `${held} moved to quarantine.` : '',
+    failed > 0 ? `${failed} could not be moved to quarantine: ${report.notQuarantined[0].error}.` : '',
+    unscanned > 0 ? `${unscanned} file(s) could not be fully scanned.` : '',
+  ].filter(Boolean).join(' ')
+}
+
+async function triggerQuickScan(): Promise<void> {
+  scanning.set(true)
+  bannerMessage.set('')
+  try {
+    const { report } = await agentJson(await fetch('/api/desktop/scan/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [] }),
+    }))
+    lastScanText.set(scanText(report))
+    await loadAll()
+  }
+  catch (err) {
+    bannerMessage.set(errorText(err, 'Scan failed.'))
+  }
+  finally {
+    scanning.set(false)
+  }
+}
+
+async function toggleRealtime(): Promise<void> {
+  // The button is not shown before the agent has said which way it is now.
+  if (!watchState())
+    return
+  bannerMessage.set('')
+  try {
+    watchState.set(await agentJson(await fetch('/api/desktop/watch/toggle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !watchState()!.enabled }),
+    })))
+    await loadAll()
+  }
+  catch (err) {
+    bannerMessage.set(errorText(err, 'Real-time protection was not changed.'))
+  }
+}
+
 async function runHostChecks(): Promise<void> {
   hostError.set('')
   try {
@@ -96,7 +154,7 @@ async function runHostChecks(): Promise<void> {
   }
   catch (err) {
     hostReport.set(null)
-    hostError.set(err instanceof Error ? err.message : 'Host checks did not run.')
+    hostError.set(errorText(err, 'Host checks did not run.'))
   }
 }
 
@@ -107,7 +165,7 @@ async function runVulnAudit(): Promise<void> {
   }
   catch (err) {
     cveReport.set(null)
-    cveError.set(err instanceof Error ? err.message : 'The CVE audit did not run.')
+    cveError.set(errorText(err, 'The CVE audit did not run.'))
   }
 }
 
@@ -118,16 +176,24 @@ async function checkUpdates(): Promise<void> {
     await loadAll()
   }
   catch (err) {
-    bannerMessage.set(err instanceof Error ? err.message : 'Could not reload the signatures.')
+    bannerMessage.set(errorText(err, 'Could not reload the signatures.'))
   }
 }
 
 async function openSettings(target: 'endpoint-security' | 'full-disk-access'): Promise<void> {
-  await fetch('/api/desktop/open-settings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ target }),
-  }).catch(() => null)
+  const pane = target === 'full-disk-access' ? 'Privacy & Security, then Full Disk Access' : 'General, then Login Items & Extensions'
+  try {
+    const { opened } = await agentJson(await fetch('/api/desktop/open-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target }),
+    }))
+    if (!opened)
+      bannerMessage.set(`System Settings did not open. Open it yourself and go to ${pane}.`)
+  }
+  catch (err) {
+    bannerMessage.set(errorText(err, 'System Settings did not open.'))
+  }
 }
 
 // Blocking mode (P11.09): submit the system extension activation request, then send the user to
@@ -136,8 +202,7 @@ async function activateBlocking(): Promise<void> {
   activating.set(true)
   bannerMessage.set('')
   try {
-    const res = await fetch('/api/desktop/endpoint-security/activate', { method: 'POST' })
-    const outcome = (await res.json()).outcome || {}
+    const { outcome } = await agentJson(await fetch('/api/desktop/endpoint-security/activate', { method: 'POST' }))
     if (outcome.status === 'awaiting-approval') {
       bannerMessage.set('Approve the Guardian extension in System Settings to finish turning on blocking mode.')
       await openSettings('endpoint-security')
@@ -156,8 +221,8 @@ async function activateBlocking(): Promise<void> {
     }
     await loadAll()
   }
-  catch {
-    bannerMessage.set('Could not reach the Guardian agent.')
+  catch (err) {
+    bannerMessage.set(errorText(err, 'Blocking mode was not turned on.'))
   }
   finally {
     activating.set(false)
@@ -187,14 +252,22 @@ onMount(() => {
       :if="bannerMessage()" class="text-[13px]" :text="bannerMessage()"
       testID="banner"
     />
+    <Text
+      :if="loadError()" class="text-[13px]" :text="status() ? `${loadError()} Showing the last reading.` : loadError()"
+      testID="load-error"
+    />
 
     <View :if="activeSection() === 'overview'" class="flex-col gap-3" testID="section-overview">
       <Text class="font-semibold text-[22px]" :text="'Protection overview'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.realtimeEnabled ? 'Real-time protection is active.' : 'Real-time protection is paused.'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection active.'" />
-      <Text :if="status() && !status()!.protection?.fullDiskAccessGranted" class="text-[13px]" :text="'Grant Full Disk Access in System Settings -> Privacy & Security so Guardian can scan protected folders.'" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="realtimeText()" />
+      <Text
+        :if="degradedText()" class="text-[13px]" :text="degradedText()"
+        testID="overview-degraded"
+      />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || `Blocking mode: ${pending()}`" />
+      <Text :if="needsFullDiskAccess()" class="text-[13px]" :text="'Grant Full Disk Access in System Settings -> Privacy & Security so Guardian can scan protected folders.'" />
       <Button
-        :if="status() && !status()!.protection?.fullDiskAccessGranted" :title="'Open Full Disk Access'" @click="openSettings('full-disk-access')"
+        :if="needsFullDiskAccess()" :title="'Open Full Disk Access'" @click="openSettings('full-disk-access')"
         testID="overview-open-fda"
       />
       <Button :title="scanning() ? 'Scanning...' : 'Run Quick Scan'" @click="triggerQuickScan()" testID="overview-quick-scan" />
@@ -211,13 +284,16 @@ onMount(() => {
     <View :if="activeSection() === 'realtime'" class="flex-col gap-3" testID="section-realtime">
       <Text class="font-semibold text-[22px]" :text="'Real-time protection'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="'Watches Downloads, Desktop, and Documents with debounced file inspection.'" />
-      <Button :title="watchState()?.enabled ? 'Pause real-time watching' : 'Enable real-time watching'" @click="toggleRealtime()" testID="realtime-toggle" />
-      <Text class="text-[13px]" :text="`Watched folders: ${(watchState()?.watchedFolders || []).join(', ')}`" />
+      <Button
+        :if="watchState()" :title="watchState()?.enabled ? 'Pause real-time watching' : 'Enable real-time watching'" @click="toggleRealtime()"
+        testID="realtime-toggle"
+      />
+      <Text class="text-[13px]" :text="watchState() ? `Watched folders: ${(watchState()?.watchedFolders || []).join(', ') || 'none'}` : `Watched folders: ${pending()}`" />
     </View>
 
     <View :if="activeSection() === 'quarantine'" class="flex-col gap-3" testID="section-quarantine">
       <Text class="font-semibold text-[22px]" :text="'Quarantine'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="`${quarantineItems().length} quarantine record(s) on this Mac.`" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="quarantineItems() ? `${quarantineItems()?.length} quarantine record(s) on this Mac.` : `Quarantine records: ${pending()}`" />
     </View>
 
     <View :if="activeSection() === 'host'" class="flex-col gap-3" testID="section-host">
@@ -228,7 +304,7 @@ onMount(() => {
         :if="hostError()" class="text-[13px]" :text="`Host checks did not run: ${hostError()}`"
         testID="host-error"
       />
-      <Text :if="!hostError()" class="text-[13px]" :text="hostReport() ? `Host score: ${hostReport()!.score}/100 (${(hostReport()!.findings || []).length} findings)` : 'Not run yet.'" />
+      <Text :if="!hostError()" class="text-[13px]" :text="hostReport() ? `Host score: ${hostReport()?.score}/100 (${(hostReport()?.findings || []).length} findings)` : 'Not run yet.'" />
     </View>
 
     <View :if="activeSection() === 'vulnerabilities'" class="flex-col gap-3" testID="section-vulnerabilities">
@@ -239,21 +315,21 @@ onMount(() => {
         :if="cveError()" class="text-[13px]" :text="cveError()"
         testID="vuln-error"
       />
-      <Text :if="!cveError()" class="text-[13px]" :text="cveReport() ? `Exposures: ${(cveReport()!.exposures || []).length}` : 'Not run yet.'" />
+      <Text :if="!cveError()" class="text-[13px]" :text="cveReport() ? `Exposures: ${(cveReport()?.exposures || []).length}` : 'Not run yet.'" />
     </View>
 
     <View :if="activeSection() === 'updates'" class="flex-col gap-3" testID="section-updates">
       <Text class="font-semibold text-[22px]" :text="'Signature updates'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="`Signature database built: ${status()?.signatures?.updatedAt || 'no database loaded'}`" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="signaturesText()" />
       <Button :title="'Reload signatures'" @click="checkUpdates()" testID="updates-check" />
     </View>
 
     <View :if="activeSection() === 'settings'" class="flex-col gap-3" testID="section-settings">
       <Text class="font-semibold text-[22px]" :text="'Settings'" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="`Schedule: ${settingsData()?.settings?.schedule || '0 3 * * *'} | MalwareBazaar: ${settingsData()?.settings?.malwareBazaarEnabled ? 'On' : 'Off by default'}`" />
-      <Text class="font-semibold text-[15px]" :text="status()?.protection?.blockingMode === 'endpoint-security' ? 'Blocking mode: on' : 'Blocking mode: off'" testID="es-mode" />
+      <Text class="text-[13px]" style="color: secondaryLabel" :text="settingsText()" />
+      <Text class="font-semibold text-[15px]" :text="`Blocking mode: ${status() ? (status()?.protection?.blockingMode === 'endpoint-security' ? 'on' : 'off') : pending()}`" testID="es-mode" />
       <Text
-        class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection is active.'"
+        class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || ''"
         testID="es-note"
       />
       <Button

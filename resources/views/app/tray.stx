@@ -7,6 +7,7 @@ interface DesktopStatus {
   protection: {
     coverage: 'native' | 'socket' | 'baseline'
     degradedReason: string | null
+    policyError: string | null
     realtimeEnabled: boolean
     fullDiskAccessGranted: boolean
     blockingMode: string
@@ -37,6 +38,14 @@ const protectionLabel = derived(() => {
   if (scanning() || s.trayState === 'scanning') return 'Scanning...'
   if (s.trayState === 'protected') return 'Protected'
   return 'Needs attention'
+})
+
+/** What keeps protection from being what the user set up, or an empty string. */
+const degradedLabel = derived(() => {
+  const p = status()?.protection
+  if (!p) return ''
+  if (p.coverage === 'baseline') return `Malware detection is off: ${p.degradedReason ?? 'no signature database'}`
+  return p.degradedReason ? `Protection is degraded: ${p.degradedReason}` : (p.policyError ?? '')
 })
 
 // Until the agent has answered once, nothing is known: each row says so rather than showing the
@@ -166,8 +175,8 @@ useEventListener('focus', () => {
   ></div>
 
   <div
-    role="alert" :if="status()?.protection.coverage === 'baseline'" data-stat="coverage"
-    class="text-xs tray-pill tray-pill-danger" x-text="'Malware detection is off: ' + (status()?.protection.degradedReason ?? 'no signature database')"
+    role="alert" :if="degradedLabel()" data-stat="coverage"
+    class="text-xs tray-pill tray-pill-danger" x-text="degradedLabel()"
   ></div>
 
   <div class="space-y-2 text-xs tray-card">
