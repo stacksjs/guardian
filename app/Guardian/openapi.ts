@@ -218,7 +218,14 @@ export function buildGuardianOpenApiSpec() {
         get: op('Inspect a single detection with scan, quarantine, and related events', 'Operator Control Plane', VIEWER_AUTH),
       },
       '/api/operator/quarantine': {
-        get: op('List quarantine items across enrolled hosts', 'Operator Control Plane', VIEWER_AUTH),
+        get: op('List quarantine items across enrolled hosts, newest first', 'Operator Control Plane', VIEWER_AUTH, {
+          parameters: [
+            { name: 'state', in: 'query', schema: { type: 'string', enum: ['held', 'restored', 'deleted'] } },
+            { name: 'hostId', in: 'query', schema: { type: 'integer', minimum: 1 } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 200 } },
+            { name: 'before', in: 'query', description: 'The nextBefore of the previous page', schema: { type: 'integer', minimum: 1 } },
+          ],
+        }),
       },
       '/api/operator/quarantine/restore': {
         post: op('Queue confirmed restore commands for held quarantine items', 'Operator Control Plane', OPERATOR_AUTH),
@@ -259,6 +266,10 @@ export function buildGuardianOpenApiSpec() {
           parameters: [
             { name: 'format', in: 'query', schema: { type: 'string', enum: ['json', 'cyclonedx'] } },
             { name: 'kev', in: 'query', schema: { type: 'boolean' } },
+            { name: 'cve', in: 'query', schema: { type: 'string' } },
+            { name: 'ecosystem', in: 'query', schema: { type: 'string' } },
+            { name: 'limit', in: 'query', description: 'Exposures in one JSON page; the export holds every match', schema: { type: 'integer', minimum: 1, maximum: 1000, default: 200 } },
+            { name: 'offset', in: 'query', description: 'The nextOffset of the previous page', schema: { type: 'integer', minimum: 1 } },
           ],
         }),
       },

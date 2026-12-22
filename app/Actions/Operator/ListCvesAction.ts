@@ -2,7 +2,7 @@ import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
 import { cveExposuresToCycloneDxVex } from '../../../packages/core/src/export'
 import { listCveExposures } from '../../Guardian/operator/cves'
-import { queryParam } from '../../Guardian/route-params'
+import { positiveIntParam, queryParam } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'ListCvesAction',
@@ -10,14 +10,15 @@ export default new Action({
   method: 'GET',
 
   handle(request) {
-    const data = listCveExposures({
+    const filter = {
       kevOnly: queryParam(request, 'kev') === 'true',
       cveId: queryParam(request, 'cve'),
       ecosystem: queryParam(request, 'ecosystem'),
-    })
+    }
 
+    // An export holds every match; the JSON list is a page at a time.
     if (queryParam(request, 'format') === 'cyclonedx') {
-      const flat = data.items.flatMap(exp =>
+      const flat = listCveExposures(filter).items.flatMap(exp =>
         exp.hosts.map(h => ({
           cveId: exp.cveId,
           ecosystem: exp.ecosystem,
@@ -39,6 +40,9 @@ export default new Action({
       })
     }
 
-    return response.json(data)
+    return response.json(listCveExposures(filter, {
+      limit: positiveIntParam(request, 'limit'),
+      offset: positiveIntParam(request, 'offset'),
+    }))
   },
 })

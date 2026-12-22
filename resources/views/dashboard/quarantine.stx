@@ -1,9 +1,10 @@
 @extends('dashboard')
 @section('content')
   <script server>
-import { listQuarantineItems } from '../../../app/Guardian/operator/quarantine'
+import { quarantineCounts, quarantinePage } from '../../../app/Guardian/operator/quarantine'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
+import { pageQuery, queryId } from '../../../app/Guardian/page-query'
 import { formatBytes } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
@@ -11,18 +12,32 @@ definePageMeta({ middleware: ['auth', 'viewer'] })
 
 const pageTitle = 'Quarantine'
 const navKey = 'quarantine'
-const { data, loadError } = loadPageData('quarantined files', () => listQuarantineItems())
-const items = data ?? []
-// Which controls to offer: the API still decides, on every request.
+// `?state=` shows the files in one state and `?before=` the page after the item it names: the
+// database reads one page, however many files the fleet has quarantined.
+const urlQuery = pageQuery()
+const stateFilter = ['held', 'restored', 'deleted'].includes(urlQuery.state ?? '') ? urlQuery.state! : 'all'
+const before = queryId(urlQuery.before) ?? undefined
+const { data, loadError } = loadPageData('quarantined files', () => ({
+  page: quarantinePage({ state: stateFilter === 'all' ? undefined : stateFilter }, { before }),
+  counts: quarantineCounts(),
+}))
+const items = data?.page.items ?? []
+const counts = data?.counts ?? { held: 0, restored: 0, deleted: 0 }
+const listHref = (state: string, from?: number) => {
+  const query = new URLSearchParams({ ...(state === 'all' ? {} : { state }), ...(from ? { before: String(from) } : {}) }).toString()
+  return query ? `/dashboard/quarantine?${query}` : '/dashboard/quarantine'
+}
+const filters = [
+  { state: 'all', label: 'All', count: counts.held + counts.restored + counts.deleted },
+  { state: 'held', label: 'Held', count: counts.held },
+  { state: 'restored', label: 'Restored', count: counts.restored },
+  { state: 'deleted', label: 'Deleted', count: counts.deleted },
+].map(f => ({ ...f, href: listHref(f.state), current: f.state === stateFilter }))
+const olderHref = data?.page.nextBefore ? listHref(stateFilter, data.page.nextBefore) : ''
+const newestHref = before ? listHref(stateFilter) : ''
 // Only a held file can be restored or deleted, so only those can be selected.
 const heldIds = items.filter(i => i.state === 'held').map(i => i.id)
-// Counted here: stx does not run an arrow function inside a {{ }} expression, so a count written
-// as items.filter(...) there came out empty.
-const stateCounts = {
-  held: heldIds.length,
-  restored: items.filter(i => i.state === 'restored').length,
-  deleted: items.filter(i => i.state === 'deleted').length,
-}
+// Which controls to offer: the API still decides, on every request.
 const { canMutate } = await pageAccess()
 defineClientPayload({ canMutate, heldIds })
 </script>
@@ -34,7 +49,6 @@ import { errorText, operatorApi } from '../../functions/operator-api'
 // confirmed applies to: one row's own Restore or Delete must not replace what is ticked.
 const selectedIds = state<number[]>([])
 const actionIds = state<number[]>([])
-const stateFilter = state<string>('all')
 const pendingAction = state<'restore' | 'delete' | null>(null)
 const overrideSignature = state(false)
 const actionReason = state('')
@@ -50,28 +64,13 @@ function toggleSelection(id: number, checked: boolean): void {
     selectedIds.set(current.filter(x => x !== id))
 }
 
-/** Whether every held file is ticked. */
+/** Whether every held file on this page is ticked. */
 function allHeldSelected(): boolean {
   return heldIds.length > 0 && heldIds.every((id: number) => selectedIds().includes(id))
 }
 
 function toggleAllHeld(checked: boolean): void {
   selectedIds.set(checked ? [...heldIds] : [])
-}
-
-/** Whether the filter shows held files, the only ones that can be ticked. */
-function heldShown(): boolean {
-  return stateFilter() === 'all' || stateFilter() === 'held'
-}
-
-/** Show the files in one state. A filter that hides the held files drops what was ticked, so a bulk action never reaches rows that are not on screen. */
-function showState(next: string): void {
-  stateFilter.set(next)
-  if (!heldShown()) {
-    selectedIds.set([])
-    if (pendingAction() && actionIds().length > 1)
-      cancelAction()
-  }
 }
 
 // The confirmation takes focus when it opens, at the reason it asks for, and gives it back to the
@@ -187,27 +186,16 @@ async function confirmQuarantineAction(): Promise<void> {
     </form>
   </section>
 
-  <div class="flex flex-wrap gap-2 mb-4" role="group" aria-label="Show files by state">
-    <button
-      type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'"
-      :aria-pressed="stateFilter() === 'all' ? 'true' : 'false'" @click="showState('all')"
-    >All ({{ items.length }})</button>
-    <button
-      type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'"
-      :aria-pressed="stateFilter() === 'held' ? 'true' : 'false'" @click="showState('held')"
-    >Held ({{ stateCounts.held }})</button>
-    <button
-      type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'"
-      :aria-pressed="stateFilter() === 'restored' ? 'true' : 'false'" @click="showState('restored')"
-    >Restored ({{ stateCounts.restored }})</button>
-    <button
-      type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'"
-      :aria-pressed="stateFilter() === 'deleted' ? 'true' : 'false'" @click="showState('deleted')"
-    >Deleted ({{ stateCounts.deleted }})</button>
-  </div>
+  <nav class="flex flex-wrap gap-2 mb-4" aria-label="Show files by state">
+    @foreach(filters as filter)
+      <a href="{{ filter.href }}" class="text-xs gd-btn {{ filter.current ? 'gd-btn-primary' : 'gd-btn-secondary' }}" aria-current="{{ filter.current ? 'true' : 'false' }}">{{ filter.label }} ({{ filter.count }})</a>
+    @endforeach
+  </nav>
 
   <section class="overflow-hidden gd-panel">
-    @if(items.length === 0)
+    @if(items.length === 0 && (before || stateFilter !== 'all'))
+      <EmptyState title="Nothing here">No quarantined file matches this view. <a href="/dashboard/quarantine" class="gd-link">Show every file</a></EmptyState>
+    @elseif(items.length === 0)
       <EmptyState title="Quarantine is empty">Infected files moved out of reach by enrolled hosts appear here for review.</EmptyState>
     @else
       <div class="overflow-x-auto">
@@ -217,8 +205,8 @@ async function confirmQuarantineAction(): Promise<void> {
             <tr>
               <th scope="col">
                 <input
-                  type="checkbox" aria-label="Select every held file" :checked="allHeldSelected()"
-                  :disabled="!heldShown() || heldIds.length === 0" @change="toggleAllHeld($event.target.checked)"
+                  type="checkbox" aria-label="Select every held file on this page" :checked="allHeldSelected()"
+                  :disabled="heldIds.length === 0" @change="toggleAllHeld($event.target.checked)"
                 >
               </th>
               <th scope="col">Original path</th>
@@ -231,7 +219,7 @@ async function confirmQuarantineAction(): Promise<void> {
           </thead>
           <tbody>
             @foreach(items as item)
-              <tr x-show="stateFilter() === 'all' || stateFilter() === '{{ item.state }}'">
+              <tr>
                 <td>
                   @if(item.state === 'held')
                     <input
@@ -264,6 +252,16 @@ async function confirmQuarantineAction(): Promise<void> {
           </tbody>
         </table>
       </div>
+      @if(olderHref || newestHref)
+        <div class="flex gap-2 p-4 border-t gd-border">
+          @if(newestHref)
+            <a href="{{ newestHref }}" class="gd-btn gd-btn-secondary">Newest files</a>
+          @endif
+          @if(olderHref)
+            <a href="{{ olderHref }}" class="gd-btn gd-btn-secondary">Older files</a>
+          @endif
+        </div>
+      @endif
     @endif
   </section>
 @endif

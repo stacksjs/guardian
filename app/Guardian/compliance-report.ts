@@ -11,11 +11,11 @@ import {
   shouldExcludePath,
 } from '../../packages/core/src/policy'
 import { listAuditLogs } from './audit'
-import { listCveExposures } from './operator/cves'
+import { countCveExposures, listCveExposures } from './operator/cves'
 import { listHosts } from './operator/hosts'
 import { getOverviewData } from './operator/overview'
 import { policyFromRequest } from './operator/policies'
-import { listQuarantineItems } from './operator/quarantine'
+import { quarantineCounts } from './operator/quarantine'
 import { getWafOverview } from './operator/waf'
 import { isFindingOpen, parseUtcMs } from './risk-score'
 import { flag, jsonColumn } from './rows'
@@ -90,10 +90,10 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
   const realtimeOn = activeHosts.filter(h => h.protection.realtime === true).length
   const realtimeCoveragePct = activeHosts.length > 0 ? Math.round((realtimeOn / activeHosts.length) * 100) : 100
 
-  const cveData = listCveExposures()
+  const cveData = listCveExposures({ kevOnly: true })
   const overdueKevs = cveData.items
     .filter((c) => {
-      if (!c.kev || !c.kevDueDate)
+      if (!c.kevDueDate)
         return false
       const dueMs = Date.parse(`${c.kevDueDate}T23:59:59Z`)
       return Number.isFinite(dueMs) && dueMs < nowMs
@@ -146,7 +146,6 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
   const totalSites = waf.sites.length
   const blockingCoveragePct = totalSites > 0 ? Math.round((blockingSites / totalSites) * 100) : 0
 
-  const quarantine = listQuarantineItems()
   const recentLogs = listAuditLogs({ limit: 15 })
 
   return {
@@ -163,8 +162,8 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
       realtimeCoveragePct,
     },
     vulnerabilities: {
-      totalExposures: cveData.items.length,
-      kevCount: cveData.items.filter(c => c.kev).length,
+      totalExposures: countCveExposures(),
+      kevCount: cveData.items.length,
       overdueKevCount: overdueKevs.length,
       overdueKevs,
       virtualPatchesRolledOut: cveData.virtualPatches.filter(p => p.status === 'rolled_out').length,
@@ -183,11 +182,7 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
       blockingCoveragePct,
       blocked24h: overview.wafBlocked24h,
     },
-    quarantine: {
-      held: quarantine.filter(q => q.state === 'held').length,
-      restored: quarantine.filter(q => q.state === 'restored').length,
-      deleted: quarantine.filter(q => q.state === 'deleted').length,
-    },
+    quarantine: quarantineCounts(),
     feeds: overview.feedAges.map(f => ({
       name: f.name,
       source: f.source,

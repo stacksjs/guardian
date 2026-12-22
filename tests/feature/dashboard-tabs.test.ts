@@ -28,12 +28,13 @@ describe('section switches and filters', () => {
       expect(page).toContain(`id="waf-panel-${panel}" role="tabpanel" aria-labelledby="waf-tab-${panel}"`)
   }, 60_000)
 
-  it('mark the quarantine state filter as a group of pressed buttons, not tabs', async () => {
+  it('mark the quarantine state filter as links, the one shown as the current one, not tabs', async () => {
     const page = await render('dashboard/quarantine')
     expect(page).not.toContain('role="tablist"')
-    expect(page).toContain('role="group" aria-label="Show files by state"')
-    for (const state of ['all', 'held', 'restored', 'deleted'])
-      expect(page).toContain(`:aria-pressed="stateFilter() === '${state}' ? 'true' : 'false'"`)
+    const filter = page.match(/<nav [^>]*aria-label="Show files by state"[\s\S]*?<\/nav>/)![0]
+    expect([...filter.matchAll(/href="([^"]+)"[^>]*aria-current="true"/g)].map(m => m[1])).toEqual(['/dashboard/quarantine'])
+    for (const state of ['held', 'restored', 'deleted'])
+      expect(filter).toContain(`href="/dashboard/quarantine?state=${state}"`)
   }, 60_000)
 
   it('mark the page in the navigation, and say whether the menu is open and the dark theme on', async () => {

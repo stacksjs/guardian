@@ -10,18 +10,71 @@ import { flag } from '../rows'
 import { type Severity, severityRank } from '../severity'
 import { listVirtualPatches } from '../virtual-patch'
 
-/** List CVE exposures across the fleet, strictly KEV first, then CVSS desc (P10.09). */
-export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ecosystem?: string } = {}) {
-  const hosts = hostLabels()
+export interface CveFilter {
+  kevOnly?: boolean
+  cveId?: string
+  ecosystem?: string
+}
 
-  let query = db.selectFrom('cve_exposures').selectAll()
+/** Exposures on one page of the list: a CVE in one package, however many hosts have it. */
+export const CVE_PAGE = { default: 200, max: 1000 } as const
+
+const RANKED = raw`cve_id, package, ecosystem, MAX(CASE WHEN kev THEN 1 ELSE 0 END) AS kev_rank, MAX(COALESCE(cvss, -1)) AS cvss_rank, MAX(CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) AS severity_rank`
+
+function exposuresMatching(filter: CveFilter) {
+  let query = db.selectFrom('cve_exposures')
   if (filter.kevOnly)
     query = query.where('kev', '=', true)
   if (filter.cveId)
     query = query.whereRaw(raw`lower(cve_id) = ${filter.cveId.toLowerCase()}`)
   if (filter.ecosystem)
     query = query.where('ecosystem', '=', filter.ecosystem)
-  const rows = query.get() as Array<Record<string, unknown>>
+  return query
+}
+
+/** The rows behind one page of exposures: the database ranks and cuts the page, then reads only its rows. */
+function exposureRows(filter: CveFilter, page: { limit: number, offset: number }): { rows: Array<Record<string, unknown>>, more: boolean } {
+  const keys = exposuresMatching(filter)
+    .select(RANKED)
+    .groupBy('cve_id', 'package', 'ecosystem')
+    .orderBy('kev_rank', 'desc')
+    .orderBy('cvss_rank', 'desc')
+    .orderBy('severity_rank', 'desc')
+    .orderBy('cve_id', 'asc')
+    .orderBy('package', 'asc')
+    .orderBy('ecosystem', 'asc')
+    .limit(page.limit + 1)
+    .offset(page.offset)
+    .get() as Array<{ cve_id: unknown, package: unknown, ecosystem: unknown }>
+  const more = keys.length > page.limit
+  const wanted = new Set(keys.slice(0, page.limit).map(exposureKey))
+  const cveIds = [...new Set(keys.slice(0, page.limit).map(k => String(k.cve_id)))]
+  const rows: Array<Record<string, unknown>> = []
+  for (let i = 0; i < cveIds.length; i += 500)
+    rows.push(...exposuresMatching(filter).selectAll().where('cve_id', 'in', cveIds.slice(i, i + 500)).get() as Array<Record<string, unknown>>)
+  return { rows: rows.filter(r => wanted.has(exposureKey(r))), more }
+}
+
+function exposureKey(row: { cve_id?: unknown, package?: unknown, ecosystem?: unknown }): string {
+  return JSON.stringify([row.cve_id, row.package, row.ecosystem])
+}
+
+/** How many exposures the filter matches, counted as the list counts them. */
+export function countCveExposures(filter: CveFilter = {}): number {
+  return (exposuresMatching(filter).select(raw`cve_id, package, ecosystem`).groupBy('cve_id', 'package', 'ecosystem').get() as unknown[]).length
+}
+
+/**
+ * CVE exposures across the fleet, strictly KEV first, then CVSS desc (P10.09). Given a page, only
+ * that page of them, with `nextOffset` where the next one starts (null at the end of the list).
+ */
+export function listCveExposures(filter: CveFilter = {}, page?: { limit?: number, offset?: number }) {
+  const hosts = hostLabels()
+  const limit = Math.min(Math.max(page?.limit ?? CVE_PAGE.default, 1), CVE_PAGE.max)
+  const offset = Math.max(page?.offset ?? 0, 0)
+  const { rows, more } = page
+    ? exposureRows(filter, { limit, offset })
+    : { rows: exposuresMatching(filter).selectAll().get() as Array<Record<string, unknown>>, more: false }
   const patches = listVirtualPatches()
   const patchesByCve = new Map<string, typeof patches>()
   for (const patch of patches)
@@ -55,6 +108,12 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
       entry.hosts.push({ hostId, hostName: hostName(hosts, hostId), installedVersion })
       if (kev)
         entry.kev = true
+      // Hosts scored from different advisory versions can disagree; the worst one stands.
+      entry.cvss = Math.max(entry.cvss ?? -1, Number(r.cvss ?? -1))
+      if (entry.cvss < 0)
+        entry.cvss = null
+      if (severityRank(String(r.severity ?? 'medium') as Severity) > severityRank(entry.severity))
+        entry.severity = String(r.severity) as Severity
       if (r.kev_due_date && !entry.kevDueDate)
         entry.kevDueDate = String(r.kev_due_date)
     }
@@ -93,8 +152,15 @@ export function listCveExposures(filter: { kevOnly?: boolean, cveId?: string, ec
       (Number(b.kev) - Number(a.kev))
       || ((b.cvss ?? -1) - (a.cvss ?? -1))
       || (severityRank(b.severity) - severityRank(a.severity))
-      || a.cveId.localeCompare(b.cveId),
+      || compareText(a.cveId, b.cveId)
+      || compareText(a.package, b.package)
+      || compareText(a.ecosystem, b.ecosystem),
     )
 
-  return { items: list, virtualPatches: patches }
+  return { items: list, virtualPatches: patches, nextOffset: more ? offset + limit : null }
+}
+
+/** Text order by code point, the same whatever the server's locale. */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
 }

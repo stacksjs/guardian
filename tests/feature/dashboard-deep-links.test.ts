@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { config, enterRequestScope, installRequestScope } from '@stacksjs/config'
 import { buildCorrelatedIncidents } from '../../app/Guardian/correlation'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
-import { listCveExposures } from '../../app/Guardian/operator/cves'
+import { countCveExposures, listCveExposures } from '../../app/Guardian/operator/cves'
 import { getHostDetail } from '../../app/Guardian/operator/hosts'
 import { searchFleet } from '../../app/Guardian/search'
 import { freshDatabase } from '../support/database'
@@ -83,6 +83,12 @@ describe('dashboard deep links', () => {
     expect(listCveExposures({ cveId: 'cve-2026-22222' }).items.map(c => c.cveId)).toEqual(['CVE-2026-22222'])
     expect(listCveExposures({ ecosystem: 'dpkg', kevOnly: true }).items.map(c => c.cveId)).toEqual(['CVE-2026-11111'])
     expect(listCveExposures({ ecosystem: 'npm' }).items).toEqual([])
+    // Paged, the list is the same exposures in the same order, a page at a time.
+    const whole = listCveExposures().items
+    const paged = [listCveExposures({}, { limit: 1 }), listCveExposures({}, { limit: 1, offset: 1 })]
+    expect(paged.flatMap(p => p.items)).toEqual(whole)
+    expect(paged.map(p => p.nextOffset)).toEqual([1, null])
+    expect(countCveExposures()).toBe(whole.length)
   }, 60_000)
 
   it('opens the linked detection, and says so when it is gone', async () => {

@@ -6,6 +6,7 @@
  * records an entry in the audit log (app/Guardian/audit.ts).
  */
 import { HttpError } from '@stacksjs/error-handling'
+import { raw } from '@stacksjs/query-builder'
 import { recordAudit } from '../audit'
 import { hostLabels, hostName } from '../host-labels'
 import { flag, jsonObject } from '../rows'
@@ -20,11 +21,21 @@ function rowsWhereIn(table: 'detections' | 'scans' | 'quarantine_items', column:
   return rows
 }
 
+export interface QuarantineFilter {
+  state?: string
+  hostId?: number
+  ids?: number[]
+}
+
+/** Items on one page of the list. */
+export const QUARANTINE_PAGE = { default: 200, max: 1000 } as const
+
 /**
  * Quarantine items, newest first, with the host and the detection each came from. Only the
- * detections and scans the items name are read, not the tables; `ids` reads only those items.
+ * detections and scans the items name are read, not the tables; `ids` reads only those items, and
+ * a page at most `limit` of them, older than `before`.
  */
-export function listQuarantineItems(filter: { state?: string, hostId?: number, ids?: number[] } = {}) {
+export function listQuarantineItems(filter: QuarantineFilter = {}, page: { limit?: number, before?: number } = {}) {
   const hosts = hostLabels()
 
   let rows: Array<Record<string, unknown>>
@@ -37,7 +48,15 @@ export function listQuarantineItems(filter: { state?: string, hostId?: number, i
     let query = db.selectFrom('quarantine_items').selectAll()
     if (filter.state)
       query = query.where('state', '=', filter.state)
-    rows = query.orderBy('id', 'desc').get() as Array<Record<string, unknown>>
+    // An item that names no host is its detection's scan's host's.
+    if (filter.hostId)
+      query = query.whereRaw(raw`(host_id = ${filter.hostId} OR (host_id IS NULL AND detection_id IN (SELECT detections.id FROM detections JOIN scans ON scans.id = detections.scan_id WHERE scans.host_id = ${filter.hostId})))`)
+    if (page.before)
+      query = query.where('id', '<', page.before)
+    query = query.orderBy('id', 'desc')
+    if (page.limit)
+      query = query.limit(page.limit)
+    rows = query.get() as Array<Record<string, unknown>>
   }
 
   const detMap = new Map<number, Record<string, unknown>>()
@@ -81,6 +100,22 @@ export function listQuarantineItems(filter: { state?: string, hostId?: number, i
       return false
     return true
   })
+}
+
+/** One page of the quarantine list; `nextBefore` continues it, and is null at its end. */
+export function quarantinePage(filter: Omit<QuarantineFilter, 'ids'> = {}, page: { limit?: number, before?: number } = {}): { items: ReturnType<typeof listQuarantineItems>, nextBefore: number | null } {
+  const limit = Math.min(Math.max(page.limit ?? QUARANTINE_PAGE.default, 1), QUARANTINE_PAGE.max)
+  const found = listQuarantineItems(filter, { limit: limit + 1, before: page.before })
+  const items = found.slice(0, limit)
+  return { items, nextBefore: found.length > limit ? items[items.length - 1]!.id : null }
+}
+
+/** How many files are in each state, across the fleet. */
+export function quarantineCounts(): { held: number, restored: number, deleted: number } {
+  const counts = { held: 0, restored: 0, deleted: 0 }
+  for (const row of db.selectFrom('quarantine_items').select(raw`state, count(*) AS n`).groupBy('state').get() as Array<{ state: keyof typeof counts, n: number | string }>)
+    counts[row.state] = Number(row.n)
+  return counts
 }
 
 /** Quarantine item id to the kind of its restore or delete command still waiting for the host. */
