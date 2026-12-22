@@ -347,7 +347,7 @@ async function deletePolicy(policyId: number): Promise<void> {
         </div>
         <fieldset>
           <legend class="mb-1 font-medium text-xs gd-muted">Surfaces to scan</legend>
-          <div class="grid gap-1.5 grid-cols-2">
+          <div class="grid gap-1.5 grid-cols-[repeat(auto-fit,minmax(8rem,1fr))]">
             @foreach(surfaceOptions as opt)
               <label class="flex gap-2 items-center text-sm cursor-pointer">
                 <input type="checkbox" :checked="surfaces().includes('{{ opt.key }}')" @change="toggleSurface('{{ opt.key }}', $event.target.checked)">
