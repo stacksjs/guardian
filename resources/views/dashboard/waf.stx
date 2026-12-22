@@ -372,7 +372,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
                 @endforeach
               </ul>
               @if(site.mode === 'detection')
-                <form class="mt-3 pt-3 space-y-2 border-t text-xs gd-border" @submit.prevent="saveChecks({{ site.siteIndex }})">
+                <form class="mt-3 pt-3 space-y-2 text-xs border-t gd-border" @submit.prevent="saveChecks({{ site.siteIndex }})">
                   <label class="flex gap-2 items-center">
                     <input
                       type="checkbox" :checked="checksFor({{ site.siteIndex }}).crsGatesPassed" :disabled="!canMutate"

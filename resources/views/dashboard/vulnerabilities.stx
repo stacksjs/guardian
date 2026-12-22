@@ -156,7 +156,9 @@ async function rollbackPatch(id: number): Promise<void> {
     @if(cveData.items.length === 0 && filtered)
       <EmptyState title="Nothing matches this filter">No host reports an exposure that matches it now.</EmptyState>
     @elseif(cveData.items.length === 0 && pageNumber > 1)
-      <EmptyState title="Nothing on this page">The list ends before it. <a href="/dashboard/vulnerabilities" class="gd-link">Show the first page</a></EmptyState>
+      <EmptyState title="Nothing on this page">
+        The list ends before it. <a href="/dashboard/vulnerabilities" class="gd-link">Show the first page</a>
+      </EmptyState>
     @elseif(cveData.items.length === 0)
       <EmptyState title="No CVE exposures reported">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</EmptyState>
     @else
@@ -197,7 +199,7 @@ async function rollbackPatch(id: number): Promise<void> {
         </table>
       </div>
       @if(previousHref || nextHref)
-        <nav class="flex flex-wrap gap-3 items-center p-4 border-t text-sm gd-border" aria-label="Pages of CVE exposures">
+        <nav class="flex flex-wrap gap-3 items-center p-4 text-sm border-t gd-border" aria-label="Pages of CVE exposures">
           @if(previousHref)
             <a href="{{ previousHref }}" class="gd-btn gd-btn-secondary">Previous</a>
           @endif

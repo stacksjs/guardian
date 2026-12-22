@@ -194,7 +194,9 @@ async function confirmQuarantineAction(): Promise<void> {
 
   <section class="overflow-hidden gd-panel">
     @if(items.length === 0 && (before || stateFilter !== 'all'))
-      <EmptyState title="Nothing here">No quarantined file matches this view. <a href="/dashboard/quarantine" class="gd-link">Show every file</a></EmptyState>
+      <EmptyState title="Nothing here">
+        No quarantined file matches this view. <a href="/dashboard/quarantine" class="gd-link">Show every file</a>
+      </EmptyState>
     @elseif(items.length === 0)
       <EmptyState title="Quarantine is empty">Infected files moved out of reach by enrolled hosts appear here for review.</EmptyState>
     @else
