@@ -277,7 +277,7 @@ Webhooks to private and loopback ranges are refused unless `GUARDIAN_ALLOW_PRIVA
 
 ## Email Alerts
 
-Email channels send through the framework mailer (`MAIL_MAILER`, `MAIL_FROM_ADDRESS`, and that driver's credentials; see `config/email.ts`). A delivery is recorded as delivered only when the mailer accepts the message; a refused or failed send is retried and then recorded as failed with the mailer's error. A channel takes exactly one plain address.
+Email channels send through the framework mailer (`MAIL_MAILER`, `MAIL_FROM_ADDRESS`, and that driver's credentials; see `config/email.ts`). A delivery is recorded as delivered only when the mailer accepts the message, and never with `MAIL_MAILER=log`, which sends nothing; a refused or failed send is retried and then recorded as failed with the mailer's error. A channel takes exactly one plain address.
 
 ## Scheduled Maintenance Jobs
 

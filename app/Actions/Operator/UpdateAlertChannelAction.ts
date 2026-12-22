@@ -18,6 +18,6 @@ export default new Action({
       secret?: string
       emailTo?: string
     }
-    return response.json({ channel: updateAlertChannel(String(request.params.id), body, await resolveActor(request)) })
+    return response.json({ channel: await updateAlertChannel(String(request.params.id), body, await resolveActor(request)) })
   },
 })

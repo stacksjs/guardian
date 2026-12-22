@@ -20,6 +20,6 @@ export default new Action({
       secret?: string
       emailTo?: string
     }
-    return response.json({ channel: upsertAlertChannel(body, await resolveActor(request)) }, 201)
+    return response.json({ channel: await upsertAlertChannel(body, await resolveActor(request)) }, 201)
   },
 })

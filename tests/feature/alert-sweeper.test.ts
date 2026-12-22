@@ -3,7 +3,7 @@ import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
-import { sweepSecurityAlerts } from '../../app/Guardian/alert-sweeper'
+import { incidentChange, sweepSecurityAlerts } from '../../app/Guardian/alert-sweeper'
 import { updateAlertChannel, upsertAlertChannel, upsertAlertRule } from '../../app/Guardian/alerts'
 import { createEnrolmentToken, enrolHost, ingestFindings, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
 import SweepSecurityAlerts from '../../app/Jobs/SweepSecurityAlerts'
@@ -73,7 +73,7 @@ describe('scheduled stale-host and correlated incident alert sweeper (#59)', () 
       messages: ['PHP upload'],
     }])
 
-    const ch = upsertAlertChannel({
+    const ch = await upsertAlertChannel({
       name: 'Sweeper Webhook',
       kind: 'webhook',
       url: 'https://sweeper.example.test/alerts',
@@ -124,7 +124,7 @@ describe('scheduled stale-host and correlated incident alert sweeper (#59)', () 
     expect(sentEvents.filter(e => e === 'incident').length).toBe(first.deliveries.filter(d => d.eventKind === 'incident').length)
 
     // Disable channel before testing HTTP endpoint & Job so they don't make external network calls
-    updateAlertChannel(ch.id, { enabled: false }, 'sweep-op@example.test')
+    await updateAlertChannel(ch.id, { enabled: false }, 'sweep-op@example.test')
 
     const handle = SweepSecurityAlerts.handle
     if (typeof handle !== 'function')
@@ -136,5 +136,12 @@ describe('scheduled stale-host and correlated incident alert sweeper (#59)', () 
     expect(apiRes.status).toBe(200)
     const apiBody = await apiRes.json() as { checkedAt: string, staleHostsFound: number }
     expect(typeof apiBody.checkedAt).toBe('string')
+  })
+
+  it('says how an alerted incident changed, not that every change is an escalation', () => {
+    expect(incidentChange('high:waf', { severity: 'critical', engines: ['waf'] })).toBe('escalated')
+    expect(incidentChange('critical:host+waf', { severity: 'high', engines: ['host', 'waf'] })).toBe('lowered to high')
+    expect(incidentChange('high:waf', { severity: 'high', engines: ['files', 'waf'] })).toBe('now also seen by files')
+    expect(incidentChange('high:files+waf', { severity: 'high', engines: ['waf'] })).toBe('updated')
   })
 })

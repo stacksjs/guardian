@@ -34,6 +34,12 @@ describe('settings', () => {
     expect((await updateSettings({ retentionDetectionsDays: 3650, retentionBatchSize: 5000 }, actor)).changed).toEqual(['retention_detections_days', 'retention_batch_size'])
   })
 
+  it('names only what differs as changed', async () => {
+    await updateSettings({ staleHostMinutes: 45, retentionScansDays: 91, wafControllerUrl: 'https://waf.example.test', wafControllerToken: 'same-token' }, actor)
+    expect((await updateSettings({ staleHostMinutes: 45, retentionScansDays: 92, wafControllerUrl: 'https://waf.example.test', wafControllerToken: 'same-token' }, actor)).changed).toEqual(['retention_scans_days'])
+    expect((await updateSettings({ retentionScansDays: 90, wafControllerUrl: '', wafControllerToken: '' }, actor)).changed).toEqual(['retention_scans_days', 'waf_controller_url', 'waf_controller_token'])
+  })
+
   it('reads every setting in one query, with the stored values and defaults the single reads give', () => {
     setSetting('correlation_window_minutes', 'not a number', actor)
     setSetting('retention_batch_size', 250, actor)

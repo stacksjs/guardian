@@ -11,7 +11,7 @@ import { mail } from '@stacksjs/email'
 import { HttpError } from '@stacksjs/error-handling'
 import { log } from '@stacksjs/logging'
 import { recordAudit } from './audit'
-import { getSettingRaw, setSetting } from './settings'
+import { getSettingRaw, openSecret, sealSecret, setSetting } from './settings'
 import { type Severity, severityRank } from './severity'
 import { createPinnedFetch, OutboundBlockedError } from './outbound'
 import { outboundPolicy, validateOutboundUrl } from './url-safety'
@@ -25,7 +25,11 @@ export interface AlertChannelRecord {
   name: string
   kind: AlertChannelKind
   enabled: boolean
+  /** Destination, stored with `sealSecret`: anyone who can read a webhook URL can post to it. */
   url?: string
+  /** Host of `url`, which is all of it that is ever shown. */
+  urlHost?: string
+  /** Signing secret, stored with `sealSecret`. */
   secret?: string
   emailTo?: string
   createdAt: string
@@ -194,7 +198,8 @@ function destinationHost(url: string | undefined): string | undefined {
 }
 
 function toPublicChannel(ch: AlertChannelRecord): PublicAlertChannel {
-  const urlHost = destinationHost(ch.url)
+  // A channel stored before URLs were encrypted has no host of its own.
+  const urlHost = ch.urlHost ?? destinationHost(ch.url)
   return {
     id: ch.id,
     name: ch.name,
@@ -216,52 +221,62 @@ export function listAlertConfig() {
   return { channels, rules, recentDeliveries }
 }
 
-export function upsertAlertChannel(
-  input: {
-    id?: string
-    name: string
-    kind: AlertChannelKind
-    enabled?: boolean
-    url?: string
-    secret?: string
-    emailTo?: string
-  },
-  actor: string,
-): PublicAlertChannel {
+interface AlertChannelInput {
+  id?: string
+  name: string
+  kind: AlertChannelKind
+  enabled?: boolean
+  /** Left out, the stored one is kept. */
+  url?: string
+  /** Left out, the stored one is kept; empty, it is removed. */
+  secret?: string
+  emailTo?: string
+}
+
+/** Create a channel, or change the one with the given id. */
+export async function upsertAlertChannel(input: AlertChannelInput, actor: string): Promise<PublicAlertChannel> {
   const name = String(input.name ?? '').trim()
   if (!name)
     throw new HttpError(422, 'Channel name is required')
   if (input.kind !== 'webhook' && input.kind !== 'slack' && input.kind !== 'email')
     throw new HttpError(422, 'Channel kind must be webhook, slack, or email')
+  const id = input.id?.trim() || `ch_${crypto.randomUUID().slice(0, 8)}`
+  const stored = listRawAlertChannels().find(c => c.id === id)
+  const rawUrl = input.url === undefined ? undefined : String(input.url).trim()
   if (input.kind === 'webhook' || input.kind === 'slack') {
-    const rawUrl = String(input.url ?? '').trim()
-    if (!rawUrl)
+    if (rawUrl === undefined ? !stored?.url : !rawUrl)
       throw new HttpError(422, 'Webhook or Slack channel requires a destination URL')
-    validateOutboundUrl(rawUrl, { fieldName: 'Alert webhook URL' })
+    if (rawUrl !== undefined)
+      validateOutboundUrl(rawUrl, { fieldName: 'Alert webhook URL' })
   }
   if (input.kind === 'email') {
-    const emailTo = String(input.emailTo ?? '').trim()
+    const emailTo = String(input.emailTo ?? stored?.emailTo ?? '').trim()
     if (!emailTo)
       throw new HttpError(422, 'Email channel requires a recipient address')
     if (!isSingleEmailAddress(emailTo))
       throw new HttpError(422, 'Email channel recipient must be one email address')
   }
 
+  const sealedUrl = rawUrl === undefined ? undefined : await sealSecret(rawUrl)
+  const sealedSecret = input.secret === undefined ? undefined : await sealSecret(String(input.secret).trim())
+
+  // Read again after the encryption: another change may have been saved meanwhile. Nothing from
+  // here to the write waits, so none can come between.
   const channels = listRawAlertChannels()
   const now = new Date().toISOString()
-  const id = input.id?.trim() || `ch_${crypto.randomUUID().slice(0, 8)}`
   const existingIdx = channels.findIndex(c => c.id === id)
   const existing = existingIdx >= 0 ? channels[existingIdx] : undefined
+  if (stored && !existing)
+    throw new HttpError(404, 'Alert channel not found')
 
   const record: AlertChannelRecord = {
     id,
     name,
     kind: input.kind,
     enabled: input.enabled ?? existing?.enabled ?? true,
-    url: input.url !== undefined ? input.url.trim() : existing?.url,
-    secret: input.secret !== undefined
-      ? (input.secret.trim() || undefined)
-      : existing?.secret,
+    url: sealedUrl ?? existing?.url,
+    urlHost: rawUrl !== undefined ? destinationHost(rawUrl) : existing?.urlHost ?? destinationHost(existing?.url),
+    secret: sealedSecret !== undefined ? (sealedSecret || undefined) : existing?.secret,
     emailTo: input.emailTo !== undefined ? input.emailTo.trim() : existing?.emailTo,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -281,6 +296,31 @@ export function upsertAlertChannel(
     metadata: { name: record.name, kind: record.kind, enabled: record.enabled },
   })
   return toPublicChannel(record)
+}
+
+/**
+ * Encrypt again, under the current app key, the URLs and secrets of channels stored in plaintext or
+ * under a previous key. The alert sweep runs it, so a channel that never sends is covered too.
+ */
+export async function resealAlertChannels(): Promise<void> {
+  const resealed = new Map<string, string>()
+  for (const channel of listRawAlertChannels()) {
+    for (const stored of [channel.url, channel.secret]) {
+      // One that cannot be decrypted is left as it is: sending to the channel reports it.
+      const opened = stored ? await openSecret(stored, 'alert channel').catch(() => null) : null
+      if (stored && opened?.stale)
+        resealed.set(stored, await sealSecret(opened.value))
+    }
+  }
+  if (resealed.size === 0)
+    return
+  const channels = listRawAlertChannels().map(channel => ({
+    ...channel,
+    urlHost: channel.urlHost ?? destinationHost(channel.url),
+    url: resealed.get(channel.url ?? '') ?? channel.url,
+    secret: resealed.get(channel.secret ?? '') ?? channel.secret,
+  }))
+  writeJsonSetting(CHANNELS_KEY, channels, 'system:encrypt-secrets')
 }
 
 /**
@@ -317,16 +357,18 @@ export function slackMessage(event: Pick<AlertEventInput, 'severity' | 'title' |
 }
 
 async function sendAlertEmail(message: { to: string, subject: string, text: string }): Promise<void> {
-  await mail.sendOrFail(message)
+  const { provider } = await mail.sendOrFail(message)
+  // The log mailer accepts every message and sends none.
+  if (provider === 'log')
+    throw new HttpError(503, 'MAIL_MAILER is log, which writes the message to a file instead of sending it')
 }
 
-export function updateAlertChannel(
+export async function updateAlertChannel(
   id: string,
   patch: { enabled?: boolean, name?: string, url?: string, secret?: string, emailTo?: string },
   actor: string,
-): PublicAlertChannel {
-  const channels = listRawAlertChannels()
-  const existing = channels.find(c => c.id === id)
+): Promise<PublicAlertChannel> {
+  const existing = listRawAlertChannels().find(c => c.id === id)
   if (!existing)
     throw new HttpError(404, 'Alert channel not found')
 
@@ -334,10 +376,10 @@ export function updateAlertChannel(
     id: existing.id,
     name: patch.name ?? existing.name,
     kind: existing.kind,
-    enabled: patch.enabled ?? existing.enabled,
-    url: patch.url ?? existing.url,
+    enabled: patch.enabled,
+    url: patch.url,
     secret: patch.secret,
-    emailTo: patch.emailTo ?? existing.emailTo,
+    emailTo: patch.emailTo,
   }, actor)
 }
 
@@ -478,10 +520,13 @@ async function deliverToChannel(
         'X-Guardian-Event': event.kind,
         'X-Guardian-Timestamp': timestamp,
       }
-      if (channel.kind === 'webhook' && channel.secret)
-        headers['X-Guardian-Signature'] = signAlertPayload(channel.secret, timestamp, body)
+      if (channel.kind === 'webhook' && channel.secret) {
+        const { value: secret } = await openSecret(channel.secret, `signing secret of alert channel ${channel.name}`)
+        headers['X-Guardian-Signature'] = signAlertPayload(secret, timestamp, body)
+      }
 
-      const validatedUrl = validateOutboundUrl(channel.url!, { fieldName: 'Alert webhook URL' }).toString()
+      const { value: url } = await openSecret(channel.url ?? '', `URL of alert channel ${channel.name}`)
+      const validatedUrl = validateOutboundUrl(url, { fieldName: 'Alert webhook URL' }).toString()
       const res = await fetchFn(validatedUrl, {
         method: 'POST',
         headers,

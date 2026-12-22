@@ -6,12 +6,12 @@
  * once per cooldown for as long as it lasts. What was alerted is kept between sweeps, and only
  * for conditions still present, so a host that recovers and goes stale again alerts again.
  */
-import { type AlertDeliveryRecord, type DispatchOptions, dispatchAlertEvent } from './alerts'
+import { type AlertDeliveryRecord, type DispatchOptions, dispatchAlertEvent, resealAlertChannels } from './alerts'
 import { type CorrelatedIncident, buildCorrelatedIncidents } from './correlation'
 import { listHosts } from './operator/hosts'
 import { jsonObject } from './rows'
 import { getSettingRaw, setSetting } from './settings'
-import { severityRank } from './severity'
+import { type Severity, severityRank } from './severity'
 
 export interface AlertSweepSummary {
   checkedAt: string
@@ -50,6 +50,18 @@ function incidentSignature(inc: CorrelatedIncident): string {
   return `${inc.severity}:${[...inc.engines].sort().join('+')}`
 }
 
+/** What became of an incident since it was alerted with `before`, for the title of the new alert. */
+export function incidentChange(before: string, inc: Pick<CorrelatedIncident, 'severity' | 'engines'>): string {
+  const [severity, engines = ''] = before.split(':') as [Severity, string?]
+  const change = severityRank(inc.severity) - severityRank(severity)
+  if (change > 0)
+    return 'escalated'
+  if (change < 0)
+    return `lowered to ${inc.severity}`
+  const joined = inc.engines.filter(engine => !engines.split('+').includes(engine))
+  return joined.length > 0 ? `now also seen by ${joined.join(', ')}` : 'updated'
+}
+
 /** Whether these deliveries got the alert out: every attempt failing means try again next sweep. */
 function reachedSomeone(deliveries: AlertDeliveryRecord[]): boolean {
   return deliveries.length === 0 || deliveries.some(d => d.status !== 'failed')
@@ -57,6 +69,7 @@ function reachedSomeone(deliveries: AlertDeliveryRecord[]): boolean {
 
 export async function sweepSecurityAlerts(options: DispatchOptions = {}): Promise<AlertSweepSummary> {
   const nowMs = options.nowMs ?? Date.now()
+  await resealAlertChannels()
   const deliveries: AlertDeliveryRecord[] = []
   const previous = readSweepState()
   const next: SweepState = { staleHosts: {}, incidents: [] }
@@ -107,7 +120,7 @@ export async function sweepSecurityAlerts(options: DispatchOptions = {}): Promis
     const sent = await dispatchAlertEvent({
       kind: 'incident',
       severity: inc.severity,
-      title: known ? `${inc.title} (escalated)` : inc.title,
+      title: known ? `${inc.title} (${incidentChange(known.signature, inc)})` : inc.title,
       summary: `Correlated ${inc.severity} incident across ${inc.hostNames.join(', ') || 'fleet'} (${inc.engines.join(', ')}, ${inc.eventCount} events).`,
       dedupKey: `incident:${key}:${signature}`,
       hostName: inc.hostNames[0],

@@ -1,19 +1,23 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
+import { mail } from '@stacksjs/email'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http, mailFake, restoreMail, sentEmails } from '@stacksjs/testing'
 import {
   deleteAlertChannel,
   dispatchAlertEvent,
   listAlertConfig,
+  resealAlertChannels,
   sanitizeAlertMetadata,
   sendTestAlert,
   signAlertPayload,
   slackMessage,
+  updateAlertChannel,
   upsertAlertChannel,
   upsertAlertRule,
 } from '../../app/Guardian/alerts'
+import { getSettingRaw, setSetting } from '../../app/Guardian/settings'
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestScans } from '../../app/Guardian/ingest'
 import { verifyAlertSignature } from '../support/alert-signature'
 import { freshDatabase } from '../support/database'
@@ -74,7 +78,7 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
   })
 
   it('enforces deduplication cooldown windows and retries transient failures with backoff', async () => {
-    const webhookCh = upsertAlertChannel({
+    const webhookCh = await upsertAlertChannel({
       name: 'Primary SOC Webhook',
       kind: 'webhook',
       url: 'https://alerts.example.test/hook',
@@ -153,7 +157,7 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
   })
 
   it('coalesces a concurrent burst into one alert, and keeps no cooldown for an alert nobody received', async () => {
-    const ch = upsertAlertChannel({ name: 'Burst Webhook', kind: 'webhook', url: 'https://burst.example.test/hook', secret: 'whsec_burst', enabled: true }, 'alert-op@example.test')
+    const ch = await upsertAlertChannel({ name: 'Burst Webhook', kind: 'webhook', url: 'https://burst.example.test/hook', secret: 'whsec_burst', enabled: true }, 'alert-op@example.test')
     upsertAlertRule({ id: 'default-critical', name: 'Burst', enabled: true, eventKinds: ['detection'], minSeverity: 'high', cooldownMinutes: 10, channelIds: [ch.id] }, 'alert-op@example.test')
     const event = (n: number) => ({ kind: 'detection' as const, severity: 'critical' as const, title: `Burst ${n}`, summary: 'burst', dedupKey: 'det:burst-host:Sig.Burst' })
 
@@ -316,10 +320,10 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
       expect(cfg.channels.find(c => c.id === created.channel.id)?.enabled).toBe(false)
 
       // Email channel test delivery works via emailTransport callback.
-      const emailCh = upsertAlertChannel({ name: 'SOC Email', kind: 'email', emailTo: 'soc@example.test', enabled: true }, 'alert-op@example.test')
+      const emailCh = await upsertAlertChannel({ name: 'SOC Email', kind: 'email', emailTo: 'soc@example.test', enabled: true }, 'alert-op@example.test')
       const sentEmails: Array<{ to: string, subject: string }> = []
       const emailDelivery = await sendTestAlert(emailCh.id, 'alert-op@example.test', {
-        emailTransport: (mail) => { sentEmails.push({ to: mail.to, subject: mail.subject }) },
+        emailTransport: (message) => { sentEmails.push({ to: message.to, subject: message.subject }) },
       })
       expect(emailDelivery.status).toBe('delivered')
       expect(sentEmails[0]?.to).toBe('soc@example.test')
@@ -333,10 +337,10 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
     }
   })
 
-  it('refuses loopback webhook destinations unless private destinations are enabled', () => {
+  it('refuses loopback webhook destinations unless private destinations are enabled', async () => {
     expect(process.env.GUARDIAN_ALLOW_PRIVATE_WEBHOOKS).toBeUndefined()
-    expect(() => upsertAlertChannel({ name: 'Loopback', kind: 'webhook', url: 'http://127.0.0.1:9/hook' }, 'alert-op@example.test')).toThrow(/private or loopback/)
-    expect(() => upsertAlertChannel({ name: 'Metadata', kind: 'webhook', url: 'http://169.254.169.254/' }, 'alert-op@example.test')).toThrow(/metadata/)
+    await expect(upsertAlertChannel({ name: 'Loopback', kind: 'webhook', url: 'http://127.0.0.1:9/hook' }, 'alert-op@example.test')).rejects.toThrow(/private or loopback/)
+    await expect(upsertAlertChannel({ name: 'Metadata', kind: 'webhook', url: 'http://169.254.169.254/' }, 'alert-op@example.test')).rejects.toThrow(/metadata/)
   })
 
   it('treats a redirecting receiver as a failed delivery without following it', async () => {
@@ -346,7 +350,7 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
         followed = true
       return new Response(null, { status: 307, headers: { Location: 'http://169.254.169.254/' } })
     }) as unknown as typeof fetch
-    const ch = upsertAlertChannel({ name: 'Redirector', kind: 'webhook', url: 'https://hooks.example.com/r' }, 'alert-op@example.test')
+    const ch = await upsertAlertChannel({ name: 'Redirector', kind: 'webhook', url: 'https://hooks.example.com/r' }, 'alert-op@example.test')
     const delivery = await sendTestAlert(ch.id, 'alert-op@example.test', { fetchImpl: redirecting, maxRetries: 3, baseDelayMs: 0 })
     expect(followed).toBe(false)
     expect(delivery.status).toBe('failed')
@@ -355,7 +359,7 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
   })
 
   it('sends email alerts through the framework mailer and reports a refused message as failed', async () => {
-    const ch = upsertAlertChannel({ name: 'SOC Mailbox', kind: 'email', emailTo: 'soc-mailbox@example.test', enabled: true }, 'alert-op@example.test')
+    const ch = await upsertAlertChannel({ name: 'SOC Mailbox', kind: 'email', emailTo: 'soc-mailbox@example.test', enabled: true }, 'alert-op@example.test')
 
     mailFake()
     try {
@@ -385,13 +389,65 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
     expect(refused.error).toContain('550 mailbox unavailable')
   })
 
-  it('accepts exactly one plain recipient address for an email channel', () => {
+  it('does not call an email delivered that the log mailer only wrote to a file', async () => {
+    const ch = await upsertAlertChannel({ name: 'Log Mailbox', kind: 'email', emailTo: 'soc-log@example.test' }, 'alert-op@example.test')
+    const previous = mail.fake()
+    mail.restoreDriver('log')
+    try {
+      const delivery = await sendTestAlert(ch.id, 'alert-op@example.test', { baseDelayMs: 0, maxRetries: 3 })
+      expect(delivery).toMatchObject({ status: 'failed', attempts: 1, error: expect.stringContaining('MAIL_MAILER is log') })
+    }
+    finally {
+      mail.restoreDriver(previous)
+    }
+  })
+
+  it('stores channel URLs and secrets encrypted, and encrypts those stored before', async () => {
+    const url = 'https://hooks.example.com/services/T0/B0/url-that-lets-anyone-post'
+    const ch = await upsertAlertChannel({ name: 'Sealed', kind: 'webhook', url, secret: 'whsec_sealed_value' }, 'alert-op@example.test')
+    expect(ch).toMatchObject({ urlConfigured: true, urlHost: 'hooks.example.com', secretConfigured: true })
+    const stored = () => getSettingRaw('alert_channels')!
+    expect(stored()).not.toContain('url-that-lets-anyone-post')
+    expect(stored()).not.toContain('whsec_sealed_value')
+
+    const deliver = async () => {
+      let sent: { url: string, signature: string, timestamp: string, body: string } | undefined
+      const fetchImpl = (async (to: string, init: RequestInit) => {
+        const headers = init.headers as Record<string, string>
+        sent = { url: String(to), signature: headers['X-Guardian-Signature']!, timestamp: headers['X-Guardian-Timestamp']!, body: String(init.body) }
+        return new Response('ok')
+      }) as unknown as typeof fetch
+      expect((await sendTestAlert(ch.id, 'alert-op@example.test', { fetchImpl })).status).toBe('delivered')
+      return sent!
+    }
+    const first = await deliver()
+    expect(first.url).toBe(url)
+    expect(verifyAlertSignature('whsec_sealed_value', first.timestamp, first.body, first.signature)).toBe(true)
+
+    // Renaming keeps both.
+    expect(await updateAlertChannel(ch.id, { name: 'Renamed' }, 'alert-op@example.test')).toMatchObject({ name: 'Renamed', urlHost: 'hooks.example.com', secretConfigured: true })
+    expect((await deliver()).url).toBe(url)
+
+    // A channel as an earlier version stored it still sends, and is encrypted by the next sweep.
+    const legacy = (JSON.parse(stored()) as Array<Record<string, unknown>>).map(c => c.id === ch.id ? { ...c, url, urlHost: undefined, secret: 'whsec_sealed_value' } : c)
+    setSetting('alert_channels', JSON.stringify(legacy), 'legacy')
+    expect(listAlertConfig().channels.find(c => c.id === ch.id)?.urlHost).toBe('hooks.example.com')
+    expect((await deliver()).url).toBe(url)
+    await resealAlertChannels()
+    expect(stored()).not.toContain('url-that-lets-anyone-post')
+    expect(stored()).not.toContain('whsec_sealed_value')
+    expect(listAlertConfig().channels.find(c => c.id === ch.id)?.urlHost).toBe('hooks.example.com')
+    expect((await deliver()).url).toBe(url)
+    deleteAlertChannel(ch.id, 'alert-op@example.test')
+  })
+
+  it('accepts exactly one plain recipient address for an email channel', async () => {
     for (const bad of ['not-an-address', 'a@b.test, c@d.test', 'SOC <soc@example.test>', 'soc@example.test\r\nBcc: x@evil.test'])
-      expect(() => upsertAlertChannel({ name: 'Bad mail', kind: 'email', emailTo: bad }, 'alert-op@example.test')).toThrow(/one email address/)
+      await expect(upsertAlertChannel({ name: 'Bad mail', kind: 'email', emailTo: bad }, 'alert-op@example.test')).rejects.toThrow(/one email address/)
   })
 
   it('sends Slack channels the escaped message', async () => {
-    const slack = upsertAlertChannel({ name: 'SOC Slack', kind: 'slack', url: 'https://hooks.slack.example.test/services/T0/B0/x', enabled: true }, 'alert-op@example.test')
+    const slack = await upsertAlertChannel({ name: 'SOC Slack', kind: 'slack', url: 'https://hooks.slack.example.test/services/T0/B0/x', enabled: true }, 'alert-op@example.test')
     upsertAlertRule({ id: 'slack-only', name: 'Slack', enabled: true, eventKinds: ['incident'], minSeverity: 'low', cooldownMinutes: 0, channelIds: [slack.id] }, 'alert-op@example.test')
     let sent = ''
     const capture = (async (_url: string | URL | Request, init?: RequestInit) => {

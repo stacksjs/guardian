@@ -101,9 +101,32 @@ function isSecretConfigured(key: SecretSettingKey): boolean {
   return (getSettingRaw(key) ?? '').length > 0
 }
 
+/** A secret as it is stored: encrypted with the app key, or '' for none. */
+export async function sealSecret(value: string): Promise<string> {
+  return value ? `${ENCRYPTED}${await encrypt(value)}` : ''
+}
+
+/**
+ * A stored secret in plaintext. `stale` says to store it again: it was stored before secrets were
+ * encrypted, or under a previous app key. `what` names it in the error when it cannot be read.
+ */
+export async function openSecret(stored: string, what: string): Promise<{ value: string, stale: boolean }> {
+  if (!stored.startsWith(ENCRYPTED))
+    return { value: stored, stale: stored.length > 0 }
+  const ciphertext = stored.slice(ENCRYPTED.length)
+  let value: string
+  try {
+    value = await decrypt(ciphertext)
+  }
+  catch {
+    throw new HttpError(500, `The stored ${what} cannot be decrypted with APP_KEY. If the key was rotated, list the old one in APP_PREVIOUS_KEYS; otherwise enter the secret again.`)
+  }
+  return { value, stale: await needsReencryption(ciphertext) }
+}
+
 /** Store a secret encrypted with the app key; an empty value clears it. */
 export async function setSecretSetting(key: SecretSettingKey, value: string, updatedBy: string): Promise<void> {
-  setSetting(key, value ? `${ENCRYPTED}${await encrypt(value)}` : '', updatedBy)
+  setSetting(key, await sealSecret(value), updatedBy)
 }
 
 /**
@@ -111,24 +134,10 @@ export async function setSecretSetting(key: SecretSettingKey, value: string, upd
  * or under a previous app key, is encrypted again under the current key as it is read.
  */
 export async function getSecretSetting(key: SecretSettingKey): Promise<string> {
-  const stored = getSettingRaw(key) ?? ''
-  if (!stored)
-    return ''
-  if (!stored.startsWith(ENCRYPTED)) {
-    await setSecretSetting(key, stored, 'system:encrypt-secrets')
-    return stored
-  }
-  const ciphertext = stored.slice(ENCRYPTED.length)
-  let plaintext: string
-  try {
-    plaintext = await decrypt(ciphertext)
-  }
-  catch {
-    throw new HttpError(500, `The stored ${key} cannot be decrypted with APP_KEY. If the key was rotated, list the old one in APP_PREVIOUS_KEYS; otherwise enter the secret again.`)
-  }
-  if (await needsReencryption(ciphertext))
-    await setSecretSetting(key, plaintext, 'system:encrypt-secrets')
-  return plaintext
+  const { value, stale } = await openSecret(getSettingRaw(key) ?? '', key)
+  if (stale)
+    await setSecretSetting(key, value, 'system:encrypt-secrets')
+  return value
 }
 
 /** Whether a bearer token may go to this URL: over https, or to this machine. */
@@ -210,18 +219,25 @@ export async function updateSettings(body: Record<string, unknown>, actor: strin
   if (problems.length > 0)
     throw new HttpError(422, `Settings not saved: ${problems.join('; ')}.`)
 
+  // The form sends every field, so only the values that differ count as changed.
   const changed: string[] = []
   for (const [key, value] of numbers) {
+    if (Number(getSetting(key)) !== value)
+      changed.push(key)
     setSetting(key, value, actor)
-    changed.push(key)
   }
   if (url !== undefined) {
+    if (getSetting('waf_controller_url') !== url)
+      changed.push('waf_controller_url')
     setSetting('waf_controller_url', url, actor)
-    changed.push('waf_controller_url')
   }
   if (token !== undefined) {
-    await setSecretSetting('waf_controller_token', token, actor)
-    changed.push('waf_controller_token')
+    // One that cannot be decrypted is being replaced, which is a change.
+    const current = await getSecretSetting('waf_controller_token').catch(() => null)
+    if (current !== token) {
+      await setSecretSetting('waf_controller_token', token, actor)
+      changed.push('waf_controller_token')
+    }
   }
   return { snapshot: getSettingsSnapshot(), changed }
 }

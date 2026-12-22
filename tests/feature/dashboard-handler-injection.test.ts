@@ -31,7 +31,7 @@ describe('dashboard event handlers never carry attacker-controlled strings', () 
       path: HOSTILE_PATH,
       messages: [],
     }])
-    upsertAlertChannel({ id: HOSTILE_CHANNEL_ID, name: 'On-call', kind: 'email', emailTo: 'soc@example.com' }, 'test')
+    await upsertAlertChannel({ id: HOSTILE_CHANNEL_ID, name: 'On-call', kind: 'email', emailTo: 'soc@example.com' }, 'test')
   }, 60_000)
 
   it('keeps WAF site names and request paths out of handler attributes', async () => {
