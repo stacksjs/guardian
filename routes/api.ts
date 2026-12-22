@@ -1,6 +1,4 @@
-import { response, route } from '@stacksjs/router'
-import { checkGuardianReadiness } from '../app/Guardian/observability'
-import { buildGuardianOpenApiSpec } from '../app/Guardian/openapi'
+import { route } from '@stacksjs/router'
 
 /**
  * Guardian's public API routes. A route file is mounted only when app/Routes.ts lists it, and
@@ -16,15 +14,10 @@ import { buildGuardianOpenApiSpec } from '../app/Guardian/openapi'
 // Public readiness probe: 200 when the database answers, 503 when it does not.
 // It reports nothing else and reaches no other system, so it is safe to leave
 // open and to poll often. The detailed report is GET /api/operator/health.
-route.get('/health', async () => {
-  const { httpStatus, report } = await checkGuardianReadiness()
-  return response.json(report, httpStatus)
-})
+route.get('/health', 'Actions/Api/ReadinessAction')
 
 // Machine-readable OpenAPI 3.1.0 specification covering Guardian's API surface (#63).
-route.get('/openapi.json', () => {
-  return response.json(buildGuardianOpenApiSpec())
-})
+route.get('/openapi.json', 'Actions/Api/OpenApiSpecAction')
 
 // `/coming-soon` is served as an STX view from
 // `storage/framework/defaults/resources/views/coming-soon.stx`. The

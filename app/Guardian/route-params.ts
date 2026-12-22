@@ -1,4 +1,5 @@
 import { HttpError } from '@stacksjs/error-handling'
+import { readJsonBody } from '@stacksjs/router/body'
 
 /**
  * The row id a path names, as the whole number it is written as: digits only, no sign, point,
@@ -24,4 +25,37 @@ export function textField(body: Record<string, unknown>, field: string): string 
   if (typeof value !== 'string')
     throw new HttpError(422, `${field} must be text.`)
   return value
+}
+
+/** The largest body an operator request sends. */
+export const OPERATOR_BODY_LIMIT = 256 * 1024
+
+/** A query string parameter, or undefined when the request does not give it. */
+export function queryParam(request: any, key: string): string | undefined {
+  try {
+    const url = new URL(request.url ?? 'http://localhost/')
+    return url.searchParams.get(key) ?? undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** A whole number of at least 1 from the query string, absent when not given; anything else is a 422. */
+export function positiveIntParam(request: any, key: string): number | undefined {
+  const value = queryParam(request, key)
+  if (value === undefined || value === '')
+    return undefined
+  if (!/^\d{1,15}$/.test(value) || Number(value) < 1)
+    throw new HttpError(422, `${key} must be a whole number of at least 1`)
+  return Number(value)
+}
+
+/**
+ * The fields of a JSON body the request may leave out, as on a DELETE: an absent, unreadable or
+ * non-object body has no fields, rather than refusing a request that needs none.
+ */
+export async function readOptionalJsonBody(request: Parameters<typeof readJsonBody>[0], maxBytes: number): Promise<Record<string, unknown>> {
+  const body = await readJsonBody(request, maxBytes).catch(() => null)
+  return body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {}
 }
