@@ -26,6 +26,7 @@ import {
   type ScanOutcome,
   type ScanReport,
   type Severity,
+  type FolderWatcher,
   type ZavFfiWatcherHandle,
   defaultPolicy,
   enrolmentServerUrl,
@@ -37,6 +38,7 @@ import {
   shouldExcludePath,
   validatePolicy,
   verdictOutcome,
+  watchFolder,
 } from '../../packages/core/src/index'
 import { FULL_DISK_ACCESS_SETTINGS_URL } from './bundle'
 import {
@@ -145,11 +147,10 @@ export class DesktopAgentService {
   private readonly onNotification: ((title: string, body: string) => void) | undefined
   private readonly fetchImpl: typeof fetch | undefined
 
-  private watchers: fs.FSWatcher[] = []
+  private watchers: FolderWatcher[] = []
   private nativeWatcher: ZavFfiWatcherHandle | null = null
   private nativeWatchedCount = 0
   private watchMode: 'zav-fsevents' | 'fs-watch' | 'stopped' = 'stopped'
-  private debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private watchEvents: WatchEventEntry[] = []
   private scanHistory: ScanReport[] = []
   private lastHostReport: HostCheckReport | null = null
@@ -456,21 +457,11 @@ export class DesktopAgentService {
     const policy = this.loadPolicy()
     for (const dir of existingDirs) {
       try {
-        const watcher = fs.watch(dir, { recursive: process.platform === 'darwin' || process.platform === 'win32' }, (_event, filename) => {
-          if (!filename)
-            return
-          const fullPath = path.join(dir, String(filename))
-          if (this.isExcludedFromWatch(fullPath, policy))
-            return
-          const prev = this.debounceTimers.get(fullPath)
-          if (prev)
-            clearTimeout(prev)
-          this.debounceTimers.set(fullPath, setTimeout(() => {
-            this.debounceTimers.delete(fullPath)
-            void this.inspectWatchedFile(fullPath)
-          }, this.debounceMs))
-        })
-        this.watchers.push(watcher)
+        this.watchers.push(watchFolder(dir, {
+          debounceMs: this.debounceMs,
+          skip: candidate => this.isExcludedFromWatch(candidate, policy),
+          onChange: (changed) => { void this.inspectWatchedFile(changed) },
+        }))
       }
       catch {
         // Folder may require Full Disk Access; skip cleanly without crashing.
@@ -480,9 +471,6 @@ export class DesktopAgentService {
   }
 
   stopWatching(): void {
-    for (const timer of this.debounceTimers.values())
-      clearTimeout(timer)
-    this.debounceTimers.clear()
     if (this.nativeWatcher) {
       this.nativeWatcher.stop()
       this.nativeWatcher = null

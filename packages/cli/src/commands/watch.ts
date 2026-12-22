@@ -6,11 +6,13 @@ import {
   EngineClient,
   EngineUnavailableError,
   exitCodeForSeverity,
+  type FolderWatcher,
   GuardianApiClient,
   loadEnrolmentConfig,
   maxSeverity,
   quarantineDetections,
   QuarantineStore,
+  watchFolder,
 } from '@guardian/core'
 import { resolveHostPolicy } from '../host-policy'
 import { type CliContext, commandError, type CommandResult, resolvePaths } from './context'
@@ -78,14 +80,10 @@ export async function runWatchCommand(
   let eventsProcessed = 0
   let limited = 0
   let errors = 0
-  const watchers: fs.FSWatcher[] = []
-  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const watchers: FolderWatcher[] = []
   const debounceMs = options.debounceMs ?? 120
 
   const finish = () => {
-    for (const timer of timers.values())
-      clearTimeout(timer)
-    timers.clear()
     for (const w of watchers)
       w.close()
   }
@@ -107,15 +105,9 @@ export async function runWatchCommand(
     for (const dir of resolvedTargets) {
       if (!fs.existsSync(dir))
         continue
-      const watcher = fs.watch(dir, { recursive: process.platform === 'darwin' || process.platform === 'win32' }, (_event, filename) => {
-        if (!filename)
-          return
-        const fullPath = path.join(dir, String(filename))
-        const prev = timers.get(fullPath)
-        if (prev)
-          clearTimeout(prev)
-        timers.set(fullPath, setTimeout(async () => {
-          timers.delete(fullPath)
+      watchers.push(watchFolder(dir, {
+        debounceMs,
+        onChange: async (fullPath) => {
           if (!fs.existsSync(fullPath))
             return
           let stat: fs.Stats
@@ -159,9 +151,8 @@ export async function runWatchCommand(
 
           if (options.maxEvents && eventsProcessed >= options.maxEvents)
             done()
-        }, debounceMs))
-      })
-      watchers.push(watcher)
+        },
+      }))
     }
 
     if (watchers.length === 0)

@@ -62,19 +62,20 @@ function makeZip(filename: string, content: Uint8Array): Uint8Array {
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
 }
 
-/**
- * `guardian watch` over `dir`, once it is known to see changes there. The system attaches a watcher
- * at its own pace, so a clean file is written again until the command says it scanned one: only then
- * is a file dropped once sure to be seen.
- */
+/** `guardian watch` over `dir`, once it says it is watching: a file dropped from then on is seen. */
 async function watchLive(dir: string, options: Parameters<typeof runWatchCommand>[1], ctx: Parameters<typeof runWatchCommand>[2]) {
   const scans: string[] = []
   const controller = new AbortController()
+  const live = Promise.withResolvers<void>()
   const result = runWatchCommand([dir], { ...options, json: true, debounceMs: 50, signal: controller.signal }, {
     ...ctx,
     stdout: line => scans.push((JSON.parse(line) as { path: string }).path),
+    stderr: (line) => {
+      if (line.startsWith('Watching '))
+        live.resolve()
+    },
   })
-  const scanned = async (file: string, whileWaiting?: () => void): Promise<void> => {
+  const scanned = async (file: string): Promise<void> => {
     const deadline = Date.now() + 15_000
     while (!scans.includes(file)) {
       if (Date.now() > deadline) {
@@ -82,12 +83,10 @@ async function watchLive(dir: string, options: Parameters<typeof runWatchCommand
         await result
         throw new Error(`${file} was not scanned within 15 seconds`)
       }
-      whileWaiting?.()
       await Bun.sleep(100)
     }
   }
-  const probe = path.join(dir, 'probe.txt')
-  await scanned(probe, () => fs.writeFileSync(probe, `${Date.now()}\n`))
+  await Promise.race([live.promise, result])
   return {
     scanned,
     stop: () => {
