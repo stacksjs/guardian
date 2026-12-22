@@ -10,3 +10,10 @@ dependencies:
   git: ^2.56.1
   sqlite: ^3.47.2
   github.com/mail-os/mail: ^0.3.2
+  postgresql.org: ^17.10
+
+services:
+  enabled: true
+  groups:
+    test:
+      - postgres

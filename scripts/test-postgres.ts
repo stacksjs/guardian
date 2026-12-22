@@ -52,9 +52,12 @@ function canonical(dir: string): string {
   }
 }
 
-/** This project's Postgres, started through pantry, on the port pantry assigned it. */
+/**
+ * This project's Postgres, on the port pantry assigned it. `pantry start test` starts the
+ * services in the `test` group of deps.yaml, which names Postgres.
+ */
 function pantryServer(): Server {
-  run(['pantry', 'start', 'postgres'])
+  run(['pantry', 'start', 'test'])
   const { assignments = [] } = JSON.parse(run(['pantry', 'services:ports', '--json'])) as { assignments?: PortAssignment[] }
   const here = canonical(root)
   const assigned = assignments.find(a => a.service === 'postgres' && !!a.root && canonical(a.root) === here)

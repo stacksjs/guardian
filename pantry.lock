@@ -16,13 +16,15 @@
         "@actions/expressions": "0.3.61",
         "@stacksjs/components": "0.2.1053",
         "better-dx": "^0.2.39",
-        "bun-plugin-stx": "0.2.1053"
+        "bun-plugin-stx": "0.2.1053",
+        "ts-pantry": "^0.11.236"
       },
       "system": {
         "bun.sh": "1.4.4",
         "curl.se": "^8.23.0.2",
         "git-scm.org": "^2.56.1",
         "github.com/mail-os/mail": "^0.3.2",
+        "postgresql.org": "^17.10",
         "sqlite.org": "^3.47.2"
       }
     },
@@ -74,6 +76,12 @@
       "source": "pantry",
       "resolved": "registry:git-scm.org@2.56.1.1"
     },
+    "github.com/axboe/liburing@2.15": {
+      "name": "github.com/axboe/liburing",
+      "version": "2.15",
+      "source": "pantry",
+      "resolved": "registry:github.com/axboe/liburing@2.15"
+    },
     "github.com/google/brotli@1.2.0.1": {
       "name": "github.com/google/brotli",
       "version": "1.2.0.1",
@@ -91,6 +99,24 @@
       "version": "2.13.9",
       "source": "pantry",
       "resolved": "registry:gnome.org/libxml2@2.13.9"
+    },
+    "gnome.org/libxml2@2.15.4": {
+      "name": "gnome.org/libxml2",
+      "version": "2.15.4",
+      "source": "pantry",
+      "resolved": "registry:gnome.org/libxml2@2.15.4",
+      "artifacts": {
+        "darwin-arm64": "sha256:90e09ebcf1f7436eb55b3d186d1de17cde26d6ebbbe68fcbdfc55de82bf5e2d3"
+      }
+    },
+    "gnome.org/libxslt@1.1.45": {
+      "name": "gnome.org/libxslt",
+      "version": "1.1.45",
+      "source": "pantry",
+      "resolved": "registry:gnome.org/libxslt@1.1.45",
+      "artifacts": {
+        "darwin-arm64": "sha256:64d6e3e5a0a58a15fa1dacf02802edb29bd2eaee728726b7be7148cf365c75bc"
+      }
     },
     "gnu.org/binutils@2.46.0.1": {
       "name": "gnu.org/binutils",
@@ -188,6 +214,15 @@
       "source": "pantry",
       "resolved": "registry:perl.org@5.44.0"
     },
+    "postgresql.org@17.12": {
+      "name": "postgresql.org",
+      "version": "17.12",
+      "source": "pantry",
+      "resolved": "registry:postgresql.org@17.12",
+      "artifacts": {
+        "darwin-arm64": "sha256:006ba0aabdd0ddf11c5d16b5e0a086480e02ee605113fb163e019213bc967e8c"
+      }
+    },
     "sqlite.org@3.54.1": {
       "name": "sqlite.org",
       "version": "3.54.1",
@@ -199,6 +234,15 @@
       "version": "5.8.2.1",
       "source": "pantry",
       "resolved": "registry:tukaani.org/xz@5.8.2.1"
+    },
+    "unicode.org@73.2.0": {
+      "name": "unicode.org",
+      "version": "73.2.0",
+      "source": "pantry",
+      "resolved": "registry:unicode.org@73.2.0",
+      "artifacts": {
+        "darwin-arm64": "sha256:5d4d30128bf61e374761b8de089954d547c0a9bbe24036fdacfc45517f2bb0e4"
+      }
     },
     "zlib.net@1.4": {
       "name": "zlib.net",

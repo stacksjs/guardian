@@ -90,7 +90,8 @@
     "@actions/expressions": "0.3.61",
     "@stacksjs/components": "0.2.1053",
     "better-dx": "^0.2.39",
-    "bun-plugin-stx": "0.2.1053"
+    "bun-plugin-stx": "0.2.1053",
+    "ts-pantry": "^0.11.236"
   },
   "overrides": {
     "ts-images": "0.2.36",

@@ -66,6 +66,15 @@ export const config: PantryConfig = {
     autoStart: true,
 
     /**
+     * Named sets of services. `pantry start test` starts the Postgres the
+     * suite runs against (`bun run test:postgres`), and the engine it names
+     * is installed alongside the SQLite the app itself uses.
+     */
+    groups: {
+      test: ['postgres'],
+    },
+
+    /**
      * Database configuration
      * Automatically provisions and starts the database
      */
