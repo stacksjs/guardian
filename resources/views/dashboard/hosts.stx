@@ -216,6 +216,11 @@ async function unsuppressFindingById(fid: number): Promise<void> {
                   <span class="gd-badge {{ host.stale ? 'gd-badge-stale' : (host.protection.realtime ? 'gd-badge-ok' : 'gd-badge-warn') }}">
                     {{ host.stale ? 'Stale' : (host.protection.realtime ? 'Real-time on' : 'Real-time off') }}
                   </span>
+                  @if(host.protection.coverage === 'baseline')
+                    <span class="gd-badge gd-badge-critical" title="{{ host.protection.degradedReason || 'No signature database' }}">No malware signatures</span>
+                  @elseif(host.protection.degradedReason)
+                    <span class="gd-badge gd-badge-warn" title="{{ host.protection.degradedReason }}">Degraded</span>
+                  @endif
                 </td>
                 <td class="text-xs whitespace-nowrap gd-muted">
                   @if(host.lastSeenAt)
@@ -287,6 +292,12 @@ async function unsuppressFindingById(fid: number): Promise<void> {
         <div>
           <h2 id="host-detail-title" class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
           <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail.risk.formula }}</p>
+          @if(detail.host.protection.degradedReason)
+            <p class="mt-0.5 text-xs" data-stat="degraded-reason">Protection: {{ detail.host.protection.degradedReason }}</p>
+          @endif
+          @if(detail.host.protection.rulesFeedVersion)
+            <p class="mt-0.5 text-xs gd-muted">Rules feed v{{ detail.host.protection.rulesFeedVersion }} installed</p>
+          @endif
         </div>
         <div class="flex flex-wrap gap-2 items-center">
           <span class="gd-badge {{ detail.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail.risk.score }}/100</span>

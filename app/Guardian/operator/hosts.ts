@@ -52,6 +52,9 @@ export function listHosts(nowMs = Date.now()) {
       protection: {
         realtime: Boolean(protection.realtime),
         daemonHealthy: protection.daemonHealthy !== false && !risk.stale,
+        // `baseline` detects the EICAR test file only; null when the agent has not said.
+        coverage: typeof protection.coverage === 'string' ? protection.coverage : null,
+        degradedReason: typeof protection.degradedReason === 'string' ? protection.degradedReason : null,
       },
       findingsBySeverity: risk.counts.findingsBySeverity,
       kevExposures: risk.counts.kevExposures,
