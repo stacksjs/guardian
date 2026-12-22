@@ -35,7 +35,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
   const cap = Math.max(1, Math.min(50, Math.trunc(limitPerGroup)))
 
   const hosts = (db.selectFrom('hosts').selectAll()
-    .whereRaw(raw`(lower(name) LIKE ${p} ESCAPE '\\' OR lower(node_id) LIKE ${p} ESCAPE '\\' OR lower(platform) LIKE ${p} ESCAPE '\\')`)
+    .whereRaw(raw`(lower(name) LIKE ${p} ESCAPE '\\' OR lower(node_id) LIKE ${p} ESCAPE '\\' OR lower(CAST(platform AS TEXT)) LIKE ${p} ESCAPE '\\')`)
     .orderBy('id', 'asc')
     .limit(cap)
     .get() as Array<Record<string, unknown>>)
@@ -49,7 +49,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
     }))
 
   const detections = (db.selectFrom('detections').selectAll()
-    .whereRaw(raw`(lower(signature) LIKE ${p} ESCAPE '\\' OR lower(path) LIKE ${p} ESCAPE '\\' OR lower(sha256) LIKE ${p} ESCAPE '\\' OR lower(source) LIKE ${p} ESCAPE '\\')`)
+    .whereRaw(raw`(lower(signature) LIKE ${p} ESCAPE '\\' OR lower(path) LIKE ${p} ESCAPE '\\' OR lower(sha256) LIKE ${p} ESCAPE '\\' OR lower(CAST(source AS TEXT)) LIKE ${p} ESCAPE '\\')`)
     .orderBy('id', 'desc')
     .limit(cap)
     .get() as Array<Record<string, unknown>>)
@@ -70,7 +70,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
   while (cves.length < cap) {
     const page = db.selectFrom('cve_exposures').selectAll()
       .where('id', '>', afterId)
-      .whereRaw(raw`(lower(cve_id) LIKE ${p} ESCAPE '\\' OR lower(package) LIKE ${p} ESCAPE '\\' OR lower(ecosystem) LIKE ${p} ESCAPE '\\')`)
+      .whereRaw(raw`(lower(cve_id) LIKE ${p} ESCAPE '\\' OR lower(package) LIKE ${p} ESCAPE '\\' OR lower(CAST(ecosystem AS TEXT)) LIKE ${p} ESCAPE '\\')`)
       .orderBy('id', 'asc')
       .limit(200)
       .get() as Array<Record<string, unknown>>
@@ -94,7 +94,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
   }
 
   const findings = (db.selectFrom('findings').selectAll()
-    .whereRaw(raw`(lower(title) LIKE ${p} ESCAPE '\\' OR lower("check") LIKE ${p} ESCAPE '\\' OR lower(finding_key) LIKE ${p} ESCAPE '\\' OR lower(category) LIKE ${p} ESCAPE '\\')`)
+    .whereRaw(raw`(lower(title) LIKE ${p} ESCAPE '\\' OR lower("check") LIKE ${p} ESCAPE '\\' OR lower(finding_key) LIKE ${p} ESCAPE '\\' OR lower(CAST(category AS TEXT)) LIKE ${p} ESCAPE '\\')`)
     .orderBy('id', 'desc')
     .limit(cap)
     .get() as Array<Record<string, unknown>>)
