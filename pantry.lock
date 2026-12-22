@@ -5,12 +5,12 @@
     "": {
       "name": "guardian",
       "dependencies": {
-        "@stacksjs/actions": "^0.75.805",
-        "@stacksjs/desktop-build": "^0.75.805",
-        "@stacksjs/env": "^0.75.805",
-        "@stacksjs/path": "^0.75.805",
+        "@stacksjs/actions": "^0.75.886",
+        "@stacksjs/desktop-build": "^0.75.886",
+        "@stacksjs/env": "^0.75.886",
+        "@stacksjs/path": "^0.75.886",
         "@stacksjs/stx": "0.2.1053",
-        "stacks": "^0.75.805"
+        "stacks": "^0.75.886"
       },
       "devDependencies": {
         "@actions/expressions": "0.3.61",

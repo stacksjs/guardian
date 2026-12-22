@@ -35,6 +35,10 @@ const REVIEWED_OPEN_ROUTES: Record<string, string> = {
   'GET /email/change/{token}': 'the signed link is the credential',
   'GET /api/team-invitation-links/{token}': 'reads an invitation by its token; accepting it needs a session',
   'GET /api/dashboard/auth/me': 'answers who is signed in, which is nobody without a session',
+  // The first administrator's setup link: its one-time token is the credential, both refuse once
+  // an administrator exists, and only completing the setup consumes the link.
+  'POST /api/dashboard/setup/validate': 'checks a setup link\'s one-time token without using it',
+  'POST /api/dashboard/setup': 'the setup link\'s one-time token creates the first administrator',
   'POST /api/feedback/{token}': 'a reviewer\'s feedback link: the 256-bit token names one board and only adds a card',
 
   // OAuth: client credentials or tokens in the request are the credential.

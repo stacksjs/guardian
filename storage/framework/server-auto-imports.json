@@ -40,6 +40,8 @@
     "CourierPing": true,
     "Customer": true,
     "CveExposure": true,
+    "DashboardPreference": true,
+    "DashboardSetupToken": true,
     "DateTime": true,
     "DeliverWebhookJob": true,
     "DeliveryRoute": true,
