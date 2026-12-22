@@ -1,6 +1,6 @@
 {{-- The page's outcome banners: a status line for what worked and an alert for what failed, each
-  shown while the page's signal of that name holds a message. `status` and `alert` name the
-  signals, so a page passes the ones it has: `<FlashMessages status="message" alert="errorMsg" />`. --}}
+shown while the page's signal of that name holds a message. `status` and `alert` name the
+signals, so a page passes the ones it has: `<FlashMessages status="message" alert="errorMsg" />`. --}}
 <script server>
 const signalName = /^[A-Za-z_$][\w$]*$/
 
@@ -16,8 +16,14 @@ export const alert = signal($props.alert)
 </script>
 
 @if(status)
-<div role="status" :if="{{ status }}()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok" x-text="{{ status }}()"></div>
+  <div
+    role="status" :if="{{ status }}()" class="mb-6 p-4 text-sm rounded-lg gd-badge-ok"
+    x-text="{{ status }}()"
+  ></div>
 @endif
 @if(alert)
-<div role="alert" :if="{{ alert }}()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger" x-text="{{ alert }}()"></div>
+  <div
+    role="alert" :if="{{ alert }}()" class="mb-6 p-4 text-sm rounded-lg gd-badge-danger"
+    x-text="{{ alert }}()"
+  ></div>
 @endif

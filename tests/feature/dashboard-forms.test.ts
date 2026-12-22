@@ -2,11 +2,11 @@ import { beforeAll, describe, expect, it } from 'bun:test'
 import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { setSetting } from '../../app/Guardian/settings'
 import { freshDatabase } from '../support/database'
-import { clientValue, eventBindings, renderView } from '../support/render'
+import { clientValue, eventBindings, oneLineTags, renderView } from '../support/render'
 
 /** The `<input>` with this id, as rendered. */
 function input(html: string, id: string): string {
-  const match = html.match(new RegExp(`<input id="${id}"[^>]*>`))
+  const match = oneLineTags(html).match(new RegExp(`<input id="${id}"[^>]*>`))
   expect(match).not.toBeNull()
   return match![0]
 }

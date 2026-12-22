@@ -1,6 +1,6 @@
 @extends('dashboard')
 @section('content')
-<script server>
+  <script server>
 import { buildCorrelatedIncidents } from '../../../app/Guardian/correlation'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { severityBadgeClass } from '../../functions/severity'
@@ -15,54 +15,54 @@ const { data, loadError } = loadPageData('incidents', () => buildCorrelatedIncid
 const incidents = data ?? []
 </script>
 @if(!loadError)
-<PageHeader title="Correlated incidents" description="Groups file detections, WAF anomalies, and host findings across shared host, source IP, time window, and SHA-256 hash.">
-  <div class="flex flex-wrap gap-2 items-center">
-    <a href="/api/operator/incidents?format=stix" class="gd-btn gd-btn-secondary">Export STIX 2.1</a>
-    <a href="/dashboard/settings" class="gd-btn gd-btn-secondary">Correlation window</a>
-  </div>
-</PageHeader>
+  <PageHeader title="Correlated incidents" description="Groups file detections, WAF anomalies, and host findings across shared host, source IP, time window, and SHA-256 hash.">
+    <div class="flex flex-wrap gap-2 items-center">
+      <a href="/api/operator/incidents?format=stix" class="gd-btn gd-btn-secondary">Export STIX 2.1</a>
+      <a href="/dashboard/settings" class="gd-btn gd-btn-secondary">Correlation window</a>
+    </div>
+  </PageHeader>
 
-@if(incidents.length === 0)
-  <EmptyState panel title="No correlated incidents">When related signals fire across file scans, WAF events, or host checks, Guardian stitches them into one timeline here.</EmptyState>
-@else
-  <div class="space-y-6">
-    @foreach(incidents as inc)
-      <section class="p-5 gd-panel">
-        <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
-          <div>
-            <h2 class="font-semibold text-base">{{ inc.title }}</h2>
-            <p class="mt-0.5 text-xs gd-muted">
-              Hosts: {{ inc.hostNames.join(', ') }} | Engines: {{ inc.engines.join(', ') }} | Window: <time datetime="{{ isoInstant(inc.startedAt) }}" title="{{ isoInstant(inc.startedAt) }}">{{ formatDateTime(inc.startedAt) }}</time> to <time datetime="{{ isoInstant(inc.endedAt) }}" title="{{ isoInstant(inc.endedAt) }}">{{ formatDateTime(inc.endedAt) }}</time>
-            </p>
-          </div>
-          <span class="gd-badge {{ severityBadgeClass(inc.severity) }}">{{ inc.severity }}</span>
-        </div>
-
-        <div class="mb-4 space-y-2">
-          @foreach(inc.timeline as ev)
-            <div class="flex flex-wrap gap-2 items-center justify-between p-2.5 text-xs rounded gd-surface">
-              <div>
-                <span class="mr-2 gd-badge gd-badge-neutral">{{ ev.engine }}</span>
-                <a href="{{ ev.href }}" class="font-medium gd-link">{{ ev.title }}</a>
-                <span class="ml-2 gd-muted">{{ ev.detail }}</span>
-              </div>
-              <span class="whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(ev.occurredAt) }}" title="{{ isoInstant(ev.occurredAt) }}">{{ formatDateTime(ev.occurredAt) }}</time></span>
+  @if(incidents.length === 0)
+    <EmptyState panel title="No correlated incidents">When related signals fire across file scans, WAF events, or host checks, Guardian stitches them into one timeline here.</EmptyState>
+  @else
+    <div class="space-y-6">
+      @foreach(incidents as inc)
+        <section class="p-5 gd-panel">
+          <div class="flex flex-wrap gap-3 items-center justify-between mb-4">
+            <div>
+              <h2 class="font-semibold text-base">{{ inc.title }}</h2>
+              <p class="mt-0.5 text-xs gd-muted">
+                Hosts: {{ inc.hostNames.join(', ') }} | Engines: {{ inc.engines.join(', ') }} | Window: <time datetime="{{ isoInstant(inc.startedAt) }}" title="{{ isoInstant(inc.startedAt) }}">{{ formatDateTime(inc.startedAt) }}</time> to <time datetime="{{ isoInstant(inc.endedAt) }}" title="{{ isoInstant(inc.endedAt) }}">{{ formatDateTime(inc.endedAt) }}</time>
+              </p>
             </div>
-          @endforeach
-        </div>
+            <span class="gd-badge {{ severityBadgeClass(inc.severity) }}">{{ inc.severity }}</span>
+          </div>
 
-        @if(inc.suggestedBlocklist.length > 0)
-          <div class="p-4 border rounded-lg gd-border">
-            <h3 class="mb-2 font-semibold text-xs">Suggested ts-cloud blocklist change (reviewed, never automatic)</h3>
-            @foreach(inc.suggestedBlocklist as prop)
-              <p class="mb-2 text-xs gd-muted">Repeat offender IP <code class="font-mono">{{ prop.clientIp }}</code> ({{ prop.hitCount }} hit(s)): {{ prop.reason }}</p>
-              <pre class="overflow-x-auto p-3 font-mono text-xs rounded gd-surface">{{ prop.tsCloudDdosSnippet }}</pre>
+          <div class="mb-4 space-y-2">
+            @foreach(inc.timeline as ev)
+              <div class="flex flex-wrap gap-2 items-center justify-between p-2.5 text-xs rounded gd-surface">
+                <div>
+                  <span class="mr-2 gd-badge gd-badge-neutral">{{ ev.engine }}</span>
+                  <a href="{{ ev.href }}" class="font-medium gd-link">{{ ev.title }}</a>
+                  <span class="ml-2 gd-muted">{{ ev.detail }}</span>
+                </div>
+                <span class="whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(ev.occurredAt) }}" title="{{ isoInstant(ev.occurredAt) }}">{{ formatDateTime(ev.occurredAt) }}</time></span>
+              </div>
             @endforeach
           </div>
-        @endif
-      </section>
-    @endforeach
-  </div>
-@endif
+
+          @if(inc.suggestedBlocklist.length > 0)
+            <div class="p-4 border rounded-lg gd-border">
+              <h3 class="mb-2 font-semibold text-xs">Suggested ts-cloud blocklist change (reviewed, never automatic)</h3>
+              @foreach(inc.suggestedBlocklist as prop)
+                <p class="mb-2 text-xs gd-muted">Repeat offender IP <code class="font-mono">{{ prop.clientIp }}</code> ({{ prop.hitCount }} hit(s)): {{ prop.reason }}</p>
+                <pre class="overflow-x-auto p-3 font-mono text-xs rounded gd-surface">{{ prop.tsCloudDdosSnippet }}</pre>
+              @endforeach
+            </div>
+          @endif
+        </section>
+      @endforeach
+    </div>
+  @endif
 @endif
 @endsection

@@ -183,14 +183,20 @@ onMount(() => {
   </View>
 
   <View class="flex-1 flex-col gap-4 p-6" testID="guardian-content">
-    <Text :if="bannerMessage()" class="text-[13px]" :text="bannerMessage()" testID="banner" />
+    <Text
+      :if="bannerMessage()" class="text-[13px]" :text="bannerMessage()"
+      testID="banner"
+    />
 
     <View :if="activeSection() === 'overview'" class="flex-col gap-3" testID="section-overview">
       <Text class="font-semibold text-[22px]" :text="'Protection overview'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.realtimeEnabled ? 'Real-time protection is active.' : 'Real-time protection is paused.'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection active.'" />
       <Text :if="status() && !status()!.protection?.fullDiskAccessGranted" class="text-[13px]" :text="'Grant Full Disk Access in System Settings -> Privacy & Security so Guardian can scan protected folders.'" />
-      <Button :if="status() && !status()!.protection?.fullDiskAccessGranted" :title="'Open Full Disk Access'" @click="openSettings('full-disk-access')" testID="overview-open-fda" />
+      <Button
+        :if="status() && !status()!.protection?.fullDiskAccessGranted" :title="'Open Full Disk Access'" @click="openSettings('full-disk-access')"
+        testID="overview-open-fda"
+      />
       <Button :title="scanning() ? 'Scanning...' : 'Run Quick Scan'" @click="triggerQuickScan()" testID="overview-quick-scan" />
       <Text class="text-[13px]" :text="lastScanText()" />
     </View>
@@ -218,7 +224,10 @@ onMount(() => {
       <Text class="font-semibold text-[22px]" :text="'Host checks'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="'Runs zav host checks for macOS persistence, unsigned Library binaries, and quarantine attributes.'" />
       <Button :title="'Run host checks'" @click="runHostChecks()" testID="host-run" />
-      <Text :if="hostError()" class="text-[13px]" :text="`Host checks did not run: ${hostError()}`" testID="host-error" />
+      <Text
+        :if="hostError()" class="text-[13px]" :text="`Host checks did not run: ${hostError()}`"
+        testID="host-error"
+      />
       <Text :if="!hostError()" class="text-[13px]" :text="hostReport() ? `Host score: ${hostReport()!.score}/100 (${(hostReport()!.findings || []).length} findings)` : 'Not run yet.'" />
     </View>
 
@@ -226,7 +235,10 @@ onMount(() => {
       <Text class="font-semibold text-[22px]" :text="'Vulnerabilities'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="'Checks installed Homebrew and pantry packages and macOS apps against the CVE index.'" />
       <Button :title="'Run CVE audit'" @click="runVulnAudit()" testID="vuln-run" />
-      <Text :if="cveError()" class="text-[13px]" :text="cveError()" testID="vuln-error" />
+      <Text
+        :if="cveError()" class="text-[13px]" :text="cveError()"
+        testID="vuln-error"
+      />
       <Text :if="!cveError()" class="text-[13px]" :text="cveReport() ? `Exposures: ${(cveReport()!.exposures || []).length}` : 'Not run yet.'" />
     </View>
 
@@ -240,12 +252,30 @@ onMount(() => {
       <Text class="font-semibold text-[22px]" :text="'Settings'" />
       <Text class="text-[13px]" style="color: secondaryLabel" :text="`Schedule: ${settingsData()?.settings?.schedule || '0 3 * * *'} | MalwareBazaar: ${settingsData()?.settings?.malwareBazaarEnabled ? 'On' : 'Off by default'}`" />
       <Text class="font-semibold text-[15px]" :text="status()?.protection?.blockingMode === 'endpoint-security' ? 'Blocking mode: on' : 'Blocking mode: off'" testID="es-mode" />
-      <Text class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection is active.'" testID="es-note" />
-      <Button :if="esInfo().canActivate" :title="activating() ? 'Requesting...' : 'Turn on blocking mode'" @click="activateBlocking()" testID="es-activate" />
-      <Button :if="esInfo().needsApproval" :title="'Open Login Items & Extensions'" @click="openSettings('endpoint-security')" testID="es-open-settings" />
-      <Text :if="(esInfo().blocked || 0) > 0" class="text-[13px]" :text="`${esInfo().blocked} file(s) blocked before they could run or open.`" testID="es-blocked" />
-      <Text :if="(esInfo().deadlineMisses || 0) > 0" class="text-[13px]" :text="`${esInfo().deadlineMisses} scan(s) could not finish before the Endpoint Security deadline and were allowed, so the Mac never stalls.`" testID="es-deadline-misses" />
-      <Text :if="(esInfo().closeScansDropped || 0) > 0" class="text-[13px]" :text="`${esInfo().closeScansDropped} written file(s) were not scanned when closed because the scan queue was full. Each is still checked the next time it opens or runs.`" testID="es-close-scans-dropped" />
+      <Text
+        class="text-[13px]" style="color: secondaryLabel" :text="status()?.protection?.endpointSecurityNote || 'FSEvents detection is active.'"
+        testID="es-note"
+      />
+      <Button
+        :if="esInfo().canActivate" :title="activating() ? 'Requesting...' : 'Turn on blocking mode'" @click="activateBlocking()"
+        testID="es-activate"
+      />
+      <Button
+        :if="esInfo().needsApproval" :title="'Open Login Items & Extensions'" @click="openSettings('endpoint-security')"
+        testID="es-open-settings"
+      />
+      <Text
+        :if="(esInfo().blocked || 0) > 0" class="text-[13px]" :text="`${esInfo().blocked} file(s) blocked before they could run or open.`"
+        testID="es-blocked"
+      />
+      <Text
+        :if="(esInfo().deadlineMisses || 0) > 0" class="text-[13px]" :text="`${esInfo().deadlineMisses} scan(s) could not finish before the Endpoint Security deadline and were allowed, so the Mac never stalls.`"
+        testID="es-deadline-misses"
+      />
+      <Text
+        :if="(esInfo().closeScansDropped || 0) > 0" class="text-[13px]" :text="`${esInfo().closeScansDropped} written file(s) were not scanned when closed because the scan queue was full. Each is still checked the next time it opens or runs.`"
+        testID="es-close-scans-dropped"
+      />
     </View>
   </View>
 </View>

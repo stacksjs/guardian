@@ -1,6 +1,6 @@
 @extends('dashboard')
 @section('content')
-<script server>
+  <script server>
 import { listQuarantineItems } from '../../../app/Guardian/operator/quarantine'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
@@ -26,6 +26,7 @@ const stateCounts = {
 const { canMutate } = await pageAccess()
 defineClientPayload({ canMutate, heldIds })
 </script>
+
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 
@@ -137,88 +138,133 @@ async function confirmQuarantineAction(): Promise<void> {
 }
 </script>
 @if(!loadError)
-<PageHeader title="Quarantine" description="Held files stay on each host. Restore and delete commands are sent to the host and confirmed on the next report.">
-  <div class="flex gap-2 items-center">
-    <button type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore', undefined, $event)" :disabled="!canMutate || selectedIds().length === 0">Restore selected</button>
-    <button type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete', undefined, $event)" :disabled="!canMutate || selectedIds().length === 0">Delete selected permanently</button>
-  </div>
-</PageHeader>
-
-<FlashMessages status="feedback" alert="errorMsg" />
-
-<section :if="pendingAction()" class="mb-6 p-5 border-2 gd-panel" role="dialog" aria-labelledby="q-confirm-title" aria-describedby="q-confirm-detail" @keydown.escape="cancelAction()">
-  <h2 id="q-confirm-title" class="font-semibold text-base" x-text="pendingAction() === 'delete' ? 'Confirm permanent deletion' : 'Confirm file restore'"></h2>
-  <p id="q-confirm-detail" class="mt-1 text-sm gd-muted" x-text="pendingAction() === 'delete' ? 'Permanent delete cannot be undone. This queues deletion for ' + actionIds().length + ' file(s).' : 'This queues restore for ' + actionIds().length + ' file(s) back to their original path.'"></p>
-  <form class="mt-4 space-y-3 max-w-lg" @submit.prevent="confirmQuarantineAction()">
-    <label :if="pendingAction() === 'restore'" class="flex gap-2 items-start text-sm cursor-pointer">
-      <input type="checkbox" class="mt-1" :checked="overrideSignature()" @change="overrideSignature.set($event.target.checked)">
-      <span>Explicitly override active malware signature match (recorded in the operator audit log).</span>
-    </label>
-    <div>
-      <label class="block mb-1 font-medium text-xs gd-muted" for="q-reason">Audit reason</label>
-      <input id="q-reason" type="text" :required="pendingAction() === 'restore' && overrideSignature()" class="gd-input" placeholder="Explain why this action is safe" :value="actionReason()" @input="actionReason.set($event.target.value)">
-    </div>
+  <PageHeader title="Quarantine" description="Held files stay on each host. Restore and delete commands are sent to the host and confirmed on the next report.">
     <div class="flex gap-2 items-center">
-      <button type="submit" class="gd-btn" :class="pendingAction() === 'delete' ? 'gd-btn-danger' : 'gd-btn-primary'" :disabled="!canMutate || submitting()">
-        <span x-text="submitting() ? 'Queueing...' : (pendingAction() === 'delete' ? 'Confirm permanent delete' : 'Confirm restore')"></span>
-      </button>
-      <button type="button" class="gd-btn gd-btn-secondary" @click="cancelAction()">Cancel</button>
+      <button
+        type="button" class="gd-btn gd-btn-secondary" @click="beginAction('restore', undefined, $event)"
+        :disabled="!canMutate || selectedIds().length === 0"
+      >Restore selected</button>
+      <button
+        type="button" class="gd-btn gd-btn-danger" @click="beginAction('delete', undefined, $event)"
+        :disabled="!canMutate || selectedIds().length === 0"
+      >Delete selected permanently</button>
     </div>
-  </form>
-</section>
+  </PageHeader>
 
-<div class="flex flex-wrap gap-2 mb-4" role="group" aria-label="Show files by state">
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'all' ? 'true' : 'false'" @click="showState('all')">All ({{ items.length }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'held' ? 'true' : 'false'" @click="showState('held')">Held ({{ stateCounts.held }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'restored' ? 'true' : 'false'" @click="showState('restored')">Restored ({{ stateCounts.restored }})</button>
-  <button type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'" :aria-pressed="stateFilter() === 'deleted' ? 'true' : 'false'" @click="showState('deleted')">Deleted ({{ stateCounts.deleted }})</button>
-</div>
+  <FlashMessages status="feedback" alert="errorMsg" />
 
-<section class="overflow-hidden gd-panel">
-  @if(items.length === 0)
-    <EmptyState title="Quarantine is empty">Infected files moved out of reach by enrolled hosts appear here for review.</EmptyState>
-  @else
-    <div class="overflow-x-auto">
-      <table class="gd-table">
-        <caption class="sr-only">Quarantined files</caption>
-        <thead>
-          <tr>
-            <th scope="col">
-              <input type="checkbox" aria-label="Select every held file" :checked="allHeldSelected()" :disabled="!heldShown() || heldIds.length === 0" @change="toggleAllHeld($event.target.checked)">
-            </th>
-            <th scope="col">Original path</th>
-            <th scope="col">Signature</th>
-            <th scope="col">Host</th>
-            <th scope="col">Size</th>
-            <th scope="col">State</th>
-            <th scope="col">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          @foreach(items as item)
-            <tr x-show="stateFilter() === 'all' || stateFilter() === '{{ item.state }}'">
-              <td>
-                @if(item.state === 'held')
-                  <input type="checkbox" aria-label="Select {{ item.originalPath }}" :checked="selectedIds().includes({{ item.id }})" @change="toggleSelection({{ item.id }}, $event.target.checked)">
-                @endif
-              </td>
-              <td class="font-mono text-xs">{{ item.originalPath }}</td>
-              <td class="font-medium text-xs">{{ item.signature || 'Unknown' }}</td>
-              <td class="text-xs">{{ item.hostName }}</td>
-              <td class="text-xs whitespace-nowrap gd-muted" title="{{ item.size }} bytes">{{ formatBytes(item.size) }}</td>
-              <td><span class="gd-badge {{ item.state === 'held' ? 'gd-badge-warn' : (item.state === 'restored' ? 'gd-badge-ok' : 'gd-badge-neutral') }}">{{ item.state }}</span></td>
-              <td class="space-x-2 whitespace-nowrap">
-                @if(item.state === 'held')
-                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="beginAction('restore', {{ item.id }}, $event)" :disabled="!canMutate">Restore</button>
-                  <button type="button" class="text-xs gd-btn gd-btn-danger" @click="beginAction('delete', {{ item.id }}, $event)" :disabled="!canMutate">Delete</button>
-                @endif
-              </td>
+  <section
+    :if="pendingAction()" class="mb-6 p-5 border-2 gd-panel" role="dialog"
+    aria-labelledby="q-confirm-title" aria-describedby="q-confirm-detail" @keydown.escape="cancelAction()"
+  >
+    <h2 id="q-confirm-title" class="font-semibold text-base" x-text="pendingAction() === 'delete' ? 'Confirm permanent deletion' : 'Confirm file restore'"></h2>
+    <p id="q-confirm-detail" class="mt-1 text-sm gd-muted" x-text="pendingAction() === 'delete' ? 'Permanent delete cannot be undone. This queues deletion for ' + actionIds().length + ' file(s).' : 'This queues restore for ' + actionIds().length + ' file(s) back to their original path.'"></p>
+    <form class="mt-4 space-y-3 max-w-lg" @submit.prevent="confirmQuarantineAction()">
+      <label :if="pendingAction() === 'restore'" class="flex gap-2 items-start text-sm cursor-pointer">
+        <input
+          type="checkbox" class="mt-1" :checked="overrideSignature()"
+          @change="overrideSignature.set($event.target.checked)"
+        >
+        <span>Explicitly override active malware signature match (recorded in the operator audit log).</span>
+      </label>
+      <div>
+        <label class="block mb-1 font-medium text-xs gd-muted" for="q-reason">Audit reason</label>
+        <input
+          id="q-reason" type="text" :required="pendingAction() === 'restore' && overrideSignature()"
+          class="gd-input" placeholder="Explain why this action is safe" :value="actionReason()"
+          @input="actionReason.set($event.target.value)"
+        >
+      </div>
+      <div class="flex gap-2 items-center">
+        <button
+          type="submit" class="gd-btn" :class="pendingAction() === 'delete' ? 'gd-btn-danger' : 'gd-btn-primary'"
+          :disabled="!canMutate || submitting()"
+        >
+          <span x-text="submitting() ? 'Queueing...' : (pendingAction() === 'delete' ? 'Confirm permanent delete' : 'Confirm restore')"></span>
+        </button>
+        <button type="button" class="gd-btn gd-btn-secondary" @click="cancelAction()">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <div class="flex flex-wrap gap-2 mb-4" role="group" aria-label="Show files by state">
+    <button
+      type="button" class="text-xs gd-btn" :class="stateFilter() === 'all' ? 'gd-btn-primary' : 'gd-btn-secondary'"
+      :aria-pressed="stateFilter() === 'all' ? 'true' : 'false'" @click="showState('all')"
+    >All ({{ items.length }})</button>
+    <button
+      type="button" class="text-xs gd-btn" :class="stateFilter() === 'held' ? 'gd-btn-primary' : 'gd-btn-secondary'"
+      :aria-pressed="stateFilter() === 'held' ? 'true' : 'false'" @click="showState('held')"
+    >Held ({{ stateCounts.held }})</button>
+    <button
+      type="button" class="text-xs gd-btn" :class="stateFilter() === 'restored' ? 'gd-btn-primary' : 'gd-btn-secondary'"
+      :aria-pressed="stateFilter() === 'restored' ? 'true' : 'false'" @click="showState('restored')"
+    >Restored ({{ stateCounts.restored }})</button>
+    <button
+      type="button" class="text-xs gd-btn" :class="stateFilter() === 'deleted' ? 'gd-btn-primary' : 'gd-btn-secondary'"
+      :aria-pressed="stateFilter() === 'deleted' ? 'true' : 'false'" @click="showState('deleted')"
+    >Deleted ({{ stateCounts.deleted }})</button>
+  </div>
+
+  <section class="overflow-hidden gd-panel">
+    @if(items.length === 0)
+      <EmptyState title="Quarantine is empty">Infected files moved out of reach by enrolled hosts appear here for review.</EmptyState>
+    @else
+      <div class="overflow-x-auto">
+        <table class="gd-table">
+          <caption class="sr-only">Quarantined files</caption>
+          <thead>
+            <tr>
+              <th scope="col">
+                <input
+                  type="checkbox" aria-label="Select every held file" :checked="allHeldSelected()"
+                  :disabled="!heldShown() || heldIds.length === 0" @change="toggleAllHeld($event.target.checked)"
+                >
+              </th>
+              <th scope="col">Original path</th>
+              <th scope="col">Signature</th>
+              <th scope="col">Host</th>
+              <th scope="col">Size</th>
+              <th scope="col">State</th>
+              <th scope="col">Actions</th>
             </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @endif
-</section>
+          </thead>
+          <tbody>
+            @foreach(items as item)
+              <tr x-show="stateFilter() === 'all' || stateFilter() === '{{ item.state }}'">
+                <td>
+                  @if(item.state === 'held')
+                    <input
+                      type="checkbox" aria-label="Select {{ item.originalPath }}" :checked="selectedIds().includes({{ item.id }})"
+                      @change="toggleSelection({{ item.id }}, $event.target.checked)"
+                    >
+                  @endif
+                </td>
+                <td class="font-mono text-xs">{{ item.originalPath }}</td>
+                <td class="font-medium text-xs">{{ item.signature || 'Unknown' }}</td>
+                <td class="text-xs">{{ item.hostName }}</td>
+                <td class="text-xs whitespace-nowrap gd-muted" title="{{ item.size }} bytes">{{ formatBytes(item.size) }}</td>
+                <td>
+                  <span class="gd-badge {{ item.state === 'held' ? 'gd-badge-warn' : (item.state === 'restored' ? 'gd-badge-ok' : 'gd-badge-neutral') }}">{{ item.state }}</span>
+                </td>
+                <td class="space-x-2 whitespace-nowrap">
+                  @if(item.state === 'held')
+                    <button
+                      type="button" class="text-xs gd-btn gd-btn-secondary" @click="beginAction('restore', {{ item.id }}, $event)"
+                      :disabled="!canMutate"
+                    >Restore</button>
+                    <button
+                      type="button" class="text-xs gd-btn gd-btn-danger" @click="beginAction('delete', {{ item.id }}, $event)"
+                      :disabled="!canMutate"
+                    >Delete</button>
+                  @endif
+                </td>
+              </tr>
+            @endforeach
+          </tbody>
+        </table>
+      </div>
+    @endif
+  </section>
 @endif
 @endsection

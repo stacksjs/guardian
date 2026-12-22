@@ -1,7 +1,7 @@
 @extends('dashboard')
 @section('content')
-<script server>
-import { SCAN_SURFACES, defaultPolicy } from '../../../packages/core/src/policy'
+  <script server>
+import { defaultPolicy, SCAN_SURFACES } from '../../../packages/core/src/policy'
 import { listPoliciesWithAssignments } from '../../../app/Guardian/operator/policies'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
@@ -34,6 +34,7 @@ const defaultSurfaces = [...defaultPolicy().surfaces]
 const { canMutate } = await pageAccess()
 defineClientPayload({ canMutate, policyNames, assignmentTargets, defaultSurfaces })
 </script>
+
 <script client>
 import { formatBytes } from '../../functions/format'
 import { errorText, operatorApi } from '../../functions/operator-api'
@@ -207,162 +208,204 @@ async function deletePolicy(policyId: number): Promise<void> {
 }
 </script>
 @if(!loadError)
-<PageHeader title="Policies" description="Configure scan surfaces, exclusions, fail-closed posture, and schedules, then assign policies to hosts or roles." />
+  <PageHeader title="Policies" description="Configure scan surfaces, exclusions, fail-closed posture, and schedules, then assign policies to hosts or roles." />
 
-<FlashMessages alert="errorMsg" />
+  <FlashMessages alert="errorMsg" />
 
-<div class="grid gap-6 grid-cols-1 lg:grid-cols-3">
-  <section class="lg:col-span-2 p-5 gd-panel">
-    <h2 class="mb-4 font-semibold text-base">Fleet policies</h2>
-    @if(policies.length === 0)
-      <p class="text-sm gd-muted">No policies created yet. Create a policy on the right to govern enrolled hosts.</p>
-    @else
-      <div class="space-y-3">
-        @foreach(policies as pol)
-          <div class="p-4 border rounded-lg gd-border">
-            <div class="flex flex-wrap gap-2 items-center justify-between">
-              <div>
-                <h3 class="font-semibold text-sm">{{ pol.name }}</h3>
-                @if(pol.description)
-                  <p class="mt-0.5 text-xs gd-muted">{{ pol.description }}</p>
-                @endif
+  <div class="grid gap-6 grid-cols-1 lg:grid-cols-3">
+    <section class="lg:col-span-2 p-5 gd-panel">
+      <h2 class="mb-4 font-semibold text-base">Fleet policies</h2>
+      @if(policies.length === 0)
+        <p class="text-sm gd-muted">No policies created yet. Create a policy on the right to govern enrolled hosts.</p>
+      @else
+        <div class="space-y-3">
+          @foreach(policies as pol)
+            <div class="p-4 border rounded-lg gd-border">
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <div>
+                  <h3 class="font-semibold text-sm">{{ pol.name }}</h3>
+                  @if(pol.description)
+                    <p class="mt-0.5 text-xs gd-muted">{{ pol.description }}</p>
+                  @endif
+                </div>
+                <div class="flex gap-2 items-center">
+                  <span class="gd-badge {{ pol.failClosed ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ pol.failClosed ? 'Fail-closed' : 'Fail-open' }}</span>
+                  <button
+                    type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set({{ pol.id }})"
+                    :disabled="!canMutate"
+                  >Assign</button>
+                  @if(pol.assignments.length === 0)
+                    <button
+                      type="button" class="text-xs gd-btn gd-btn-secondary" @click="deletePolicy({{ pol.id }})"
+                      :disabled="!canMutate"
+                    >Delete</button>
+                  @endif
+                </div>
               </div>
-              <div class="flex gap-2 items-center">
-                <span class="gd-badge {{ pol.failClosed ? 'gd-badge-ok' : 'gd-badge-warn' }}">{{ pol.failClosed ? 'Fail-closed' : 'Fail-open' }}</span>
-                <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set({{ pol.id }})" :disabled="!canMutate">Assign</button>
-                @if(pol.assignments.length === 0)
-                  <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="deletePolicy({{ pol.id }})" :disabled="!canMutate">Delete</button>
-                @endif
+              <div class="mt-2 text-xs gd-muted">
+                Surfaces: {{ pol.surfaces.join(', ') }} | Schedule: <code class="font-mono">{{ pol.schedule || 'manual' }}</code>
               </div>
+              @if(pol.assignments.length > 0)
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                  @foreach(pol.assignments as a)
+                    <span class="inline-flex gap-1 items-center gd-badge gd-badge-neutral">
+                      {{ a.targetType }}: {{ a.targetValue }}
+                      <button
+                        type="button" class="gd-link" aria-label="Remove assignment {{ a.targetType }} {{ a.targetValue }}"
+                        @click="unassignPolicy({{ pol.id }}, {{ a.id }})" :disabled="!canMutate"
+                      >Remove</button>
+                    </span>
+                  @endforeach
+                </div>
+              @endif
             </div>
-            <div class="mt-2 text-xs gd-muted">
-              Surfaces: {{ pol.surfaces.join(', ') }} | Schedule: <code class="font-mono">{{ pol.schedule || 'manual' }}</code>
-            </div>
-            @if(pol.assignments.length > 0)
-              <div class="flex flex-wrap gap-1.5 mt-2">
-                @foreach(pol.assignments as a)
-                  <span class="inline-flex gap-1 items-center gd-badge gd-badge-neutral">
-                    {{ a.targetType }}: {{ a.targetValue }}
-                    <button type="button" class="gd-link" aria-label="Remove assignment {{ a.targetType }} {{ a.targetValue }}" @click="unassignPolicy({{ pol.id }}, {{ a.id }})" :disabled="!canMutate">Remove</button>
-                  </span>
-                @endforeach
-              </div>
-            @endif
+          @endforeach
+        </div>
+      @endif
+
+      <form :if="assignPolicyId()" class="mt-5 p-4 rounded-lg gd-surface" @submit.prevent="assignPolicy()">
+        <h3 class="mb-3 font-semibold text-sm">Assign policy to targets</h3>
+        <div class="grid gap-3 grid-cols-1 sm:grid-cols-2">
+          <div>
+            <label class="block mb-1 text-xs gd-muted" for="assign-type">Target type</label>
+            <select
+              id="assign-type" class="gd-input" :value="assignTargetType()"
+              @change="assignTargetType.set($event.target.value)"
+            >
+              <option value="all">All hosts</option>
+              <option value="role">Role (server or desktop)</option>
+              <option value="platform">Platform (linux, macos, windows)</option>
+              <option value="host">Specific host ID</option>
+            </select>
           </div>
-        @endforeach
-      </div>
-    @endif
+          <div :if="assignTargetType() !== 'all'">
+            <label class="block mb-1 text-xs gd-muted" for="assign-value">Target value</label>
+            <input
+              id="assign-value" type="text" required
+              class="gd-input" placeholder="server, linux, or host id" :value="assignTargetValue()"
+              @input="assignTargetValue.set($event.target.value)"
+            >
+          </div>
+        </div>
+        <div class="flex gap-2 mt-3">
+          <button type="submit" class="text-xs gd-btn gd-btn-primary" :disabled="!canMutate">Confirm assignment</button>
+          <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set(null)">Cancel</button>
+        </div>
+      </form>
+    </section>
 
-    <form :if="assignPolicyId()" class="mt-5 p-4 rounded-lg gd-surface" @submit.prevent="assignPolicy()">
-      <h3 class="mb-3 font-semibold text-sm">Assign policy to targets</h3>
-      <div class="grid gap-3 grid-cols-1 sm:grid-cols-2">
+    <section class="p-5 gd-panel">
+      <h2 class="mb-4 font-semibold text-base">New policy</h2>
+      <form class="space-y-3" @submit.prevent="createPolicy()">
         <div>
-          <label class="block mb-1 text-xs gd-muted" for="assign-type">Target type</label>
-          <select id="assign-type" class="gd-input" :value="assignTargetType()" @change="assignTargetType.set($event.target.value)">
-            <option value="all">All hosts</option>
-            <option value="role">Role (server or desktop)</option>
-            <option value="platform">Platform (linux, macos, windows)</option>
-            <option value="host">Specific host ID</option>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="pol-name">Policy name</label>
+          <input
+            id="pol-name" type="text" required
+            maxlength="120" class="gd-input" placeholder="production-servers"
+            :value="name()" @input="name.set($event.target.value)"
+          >
+        </div>
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="pol-desc">Description</label>
+          <input
+            id="pol-desc" type="text" class="gd-input"
+            placeholder="Strict scanning for Linux servers" :value="description()" @input="description.set($event.target.value)"
+          >
+        </div>
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="pol-sched">Cron schedule</label>
+          <input
+            id="pol-sched" type="text" class="font-mono text-xs gd-input"
+            :value="schedule()" @input="schedule.set($event.target.value)"
+          >
+        </div>
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="pol-ex">Exclusions (one glob per line)</label>
+          <textarea
+            id="pol-ex" rows="3" class="font-mono text-xs gd-input"
+            :value="exclusionsText()" @input="exclusionsText.set($event.target.value)"
+          ></textarea>
+        </div>
+        <fieldset>
+          <legend class="mb-1 font-medium text-xs gd-muted">Surfaces to scan</legend>
+          <div class="grid gap-1.5 grid-cols-2">
+            @foreach(surfaceOptions as opt)
+              <label class="flex gap-2 items-center text-sm cursor-pointer">
+                <input type="checkbox" :checked="surfaces().includes('{{ opt.key }}')" @change="toggleSurface('{{ opt.key }}', $event.target.checked)">
+                <span>{{ opt.label }}</span>
+              </label>
+            @endforeach
+          </div>
+        </fieldset>
+        <label class="flex gap-2 items-center text-sm cursor-pointer">
+          <input type="checkbox" :checked="failClosed()" @change="failClosed.set($event.target.checked)">
+          <span>Fail closed when scanner is unavailable</span>
+        </label>
+        <button type="submit" class="w-full gd-btn gd-btn-primary" :disabled="!canMutate">Create policy</button>
+      </form>
+    </section>
+  </div>
+
+  <section class="mt-6 p-5 gd-panel">
+    <h2 class="mb-1 font-semibold text-base">Policy dry-run simulator</h2>
+    <p class="mb-4 text-xs gd-muted">See what a policy would scan, skip and suppress before you roll it out: the draft in the form above, or a saved policy with its suppressions.</p>
+    <form @submit.prevent="runPolicySimulation()">
+      <div class="grid gap-4 grid-cols-1 md:grid-cols-2 mb-4">
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="sim-policy">Policy to simulate</label>
+          <select
+            id="sim-policy" class="gd-input" :value="simPolicyId()"
+            @change="simPolicyId.set($event.target.value)"
+          >
+            <option value="">The draft in the form above</option>
+            @foreach(policies as pol)
+              <option value="{{ pol.id }}">{{ pol.name }}</option>
+            @endforeach
           </select>
         </div>
-        <div :if="assignTargetType() !== 'all'">
-          <label class="block mb-1 text-xs gd-muted" for="assign-value">Target value</label>
-          <input id="assign-value" type="text" required class="gd-input" placeholder="server, linux, or host id" :value="assignTargetValue()" @input="assignTargetValue.set($event.target.value)">
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="sim-size">Sample file size (MB)</label>
+          <input
+            id="sim-size" type="number" min="0"
+            step="any" class="gd-input" :value="simSizeMb()"
+            @input="simSizeMb.set($event.target.value)"
+          >
         </div>
       </div>
-      <div class="flex gap-2 mt-3">
-        <button type="submit" class="text-xs gd-btn gd-btn-primary" :disabled="!canMutate">Confirm assignment</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="assignPolicyId.set(null)">Cancel</button>
-      </div>
-    </form>
-  </section>
-
-  <section class="p-5 gd-panel">
-    <h2 class="mb-4 font-semibold text-base">New policy</h2>
-    <form class="space-y-3" @submit.prevent="createPolicy()">
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="pol-name">Policy name</label>
-        <input id="pol-name" type="text" required maxlength="120" class="gd-input" placeholder="production-servers" :value="name()" @input="name.set($event.target.value)">
-      </div>
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="pol-desc">Description</label>
-        <input id="pol-desc" type="text" class="gd-input" placeholder="Strict scanning for Linux servers" :value="description()" @input="description.set($event.target.value)">
-      </div>
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="pol-sched">Cron schedule</label>
-        <input id="pol-sched" type="text" class="font-mono text-xs gd-input" :value="schedule()" @input="schedule.set($event.target.value)">
-      </div>
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="pol-ex">Exclusions (one glob per line)</label>
-        <textarea id="pol-ex" rows="3" class="font-mono text-xs gd-input" :value="exclusionsText()" @input="exclusionsText.set($event.target.value)"></textarea>
-      </div>
-      <fieldset>
-        <legend class="mb-1 font-medium text-xs gd-muted">Surfaces to scan</legend>
-        <div class="grid gap-1.5 grid-cols-2">
-          @foreach(surfaceOptions as opt)
-            <label class="flex gap-2 items-center text-sm cursor-pointer">
-              <input type="checkbox" :checked="surfaces().includes('{{ opt.key }}')" @change="toggleSurface('{{ opt.key }}', $event.target.checked)">
-              <span>{{ opt.label }}</span>
-            </label>
-          @endforeach
+      <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="sim-paths">Sample file paths (one per line)</label>
+          <textarea
+            id="sim-paths" rows="3" class="font-mono text-xs gd-input"
+            :value="simPathsText()" @input="simPathsText.set($event.target.value)"
+          ></textarea>
         </div>
-      </fieldset>
-      <label class="flex gap-2 items-center text-sm cursor-pointer">
-        <input type="checkbox" :checked="failClosed()" @change="failClosed.set($event.target.checked)">
-        <span>Fail closed when scanner is unavailable</span>
-      </label>
-      <button type="submit" class="w-full gd-btn gd-btn-primary" :disabled="!canMutate">Create policy</button>
+        <div>
+          <label class="block mb-1 font-medium text-xs gd-muted" for="sim-findings">Sample finding keys (one per line)</label>
+          <textarea
+            id="sim-findings" rows="3" class="font-mono text-xs gd-input"
+            :value="simFindingsText()" @input="simFindingsText.set($event.target.value)"
+          ></textarea>
+        </div>
+      </div>
+      <div class="mt-3">
+        <button type="submit" class="gd-btn gd-btn-secondary" :disabled="simBusy()">
+          <span x-text="simBusy() ? 'Simulating...' : 'Simulate policy'">Simulate policy</span>
+        </button>
+      </div>
     </form>
+    <div :if="simResult()" class="mt-4 pt-4 space-y-2 text-xs border-t gd-border">
+      <div class="font-semibold" x-text="'Simulation for ' + (simResult()?.policyName || 'draft')"></div>
+      <p class="gd-muted" x-text="'Files over ' + formatBytes(simResult()?.maxFileSizeBytes ?? null) + ' are skipped. ' + (simResult()?.failClosed ? 'Fails closed: a file is refused when the scanner cannot be reached.' : 'Fails open: a file is let through when the scanner cannot be reached.')"></p>
+      <div x-for="(row, i) in (simResult()?.pathResults || [])" :key="i + ':' + row.path" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
+        <span class="break-all font-mono" x-text="row.path"></span>
+        <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="pathDecision(row, simResult()?.maxFileSizeBytes ?? 0)"></span>
+      </div>
+      <div x-for="(row, i) in (simResult()?.findingResults || [])" :key="i + ':' + row.findingKey" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
+        <span class="break-all font-mono" x-text="row.findingKey"></span>
+        <span class="gd-badge" :class="row.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn'" x-text="findingDecision(row)"></span>
+      </div>
+    </div>
   </section>
-</div>
-
-<section class="mt-6 p-5 gd-panel">
-  <h2 class="mb-1 font-semibold text-base">Policy dry-run simulator</h2>
-  <p class="mb-4 text-xs gd-muted">See what a policy would scan, skip and suppress before you roll it out: the draft in the form above, or a saved policy with its suppressions.</p>
-  <form @submit.prevent="runPolicySimulation()">
-    <div class="grid gap-4 grid-cols-1 md:grid-cols-2 mb-4">
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="sim-policy">Policy to simulate</label>
-        <select id="sim-policy" class="gd-input" :value="simPolicyId()" @change="simPolicyId.set($event.target.value)">
-          <option value="">The draft in the form above</option>
-          @foreach(policies as pol)
-            <option value="{{ pol.id }}">{{ pol.name }}</option>
-          @endforeach
-        </select>
-      </div>
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="sim-size">Sample file size (MB)</label>
-        <input id="sim-size" type="number" min="0" step="any" class="gd-input" :value="simSizeMb()" @input="simSizeMb.set($event.target.value)">
-      </div>
-    </div>
-    <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="sim-paths">Sample file paths (one per line)</label>
-        <textarea id="sim-paths" rows="3" class="font-mono text-xs gd-input" :value="simPathsText()" @input="simPathsText.set($event.target.value)"></textarea>
-      </div>
-      <div>
-        <label class="block mb-1 font-medium text-xs gd-muted" for="sim-findings">Sample finding keys (one per line)</label>
-        <textarea id="sim-findings" rows="3" class="font-mono text-xs gd-input" :value="simFindingsText()" @input="simFindingsText.set($event.target.value)"></textarea>
-      </div>
-    </div>
-    <div class="mt-3">
-      <button type="submit" class="gd-btn gd-btn-secondary" :disabled="simBusy()">
-        <span x-text="simBusy() ? 'Simulating...' : 'Simulate policy'">Simulate policy</span>
-      </button>
-    </div>
-  </form>
-  <div :if="simResult()" class="mt-4 pt-4 space-y-2 text-xs border-t gd-border">
-    <div class="font-semibold" x-text="'Simulation for ' + (simResult()?.policyName || 'draft')"></div>
-    <p class="gd-muted" x-text="'Files over ' + formatBytes(simResult()?.maxFileSizeBytes ?? null) + ' are skipped. ' + (simResult()?.failClosed ? 'Fails closed: a file is refused when the scanner cannot be reached.' : 'Fails open: a file is let through when the scanner cannot be reached.')"></p>
-    <div x-for="(row, i) in (simResult()?.pathResults || [])" :key="i + ':' + row.path" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
-      <span class="break-all font-mono" x-text="row.path"></span>
-      <span class="gd-badge" :class="row.decision === 'scan' ? 'gd-badge-ok' : 'gd-badge-neutral'" x-text="pathDecision(row, simResult()?.maxFileSizeBytes ?? 0)"></span>
-    </div>
-    <div x-for="(row, i) in (simResult()?.findingResults || [])" :key="i + ':' + row.findingKey" class="flex gap-3 items-center justify-between p-2 rounded gd-surface">
-      <span class="break-all font-mono" x-text="row.findingKey"></span>
-      <span class="gd-badge" :class="row.suppressed ? 'gd-badge-neutral' : 'gd-badge-warn'" x-text="findingDecision(row)"></span>
-    </div>
-  </div>
-</section>
 @endif
 @endsection

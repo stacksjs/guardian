@@ -1,6 +1,6 @@
 @extends('dashboard')
 @section('content')
-<script server>
+  <script server>
 import { getHostDetail, listHosts } from '../../../app/Guardian/operator/hosts'
 import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageData } from '../../../app/Guardian/page-load'
@@ -42,6 +42,7 @@ const hostNames = Object.fromEntries(hosts.map(h => [h.id, h.name]))
 const { canMutate } = await pageAccess()
 defineClientPayload({ canMutate, hostNames })
 </script>
+
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 
@@ -161,211 +162,252 @@ async function unsuppressFindingById(fid: number): Promise<void> {
 }
 </script>
 @if(!loadError)
-<PageHeader title="Hosts and findings" description="Enrolled servers and desktops, liveness state, categorized host findings, and explainable risk scores.">
-  <form class="flex gap-2 items-center" @submit.prevent="mintToken()">
-    <input type="text" maxlength="120" class="max-w-44 gd-input" placeholder="Token label" :value="tokenLabel()" @input="tokenLabel.set($event.target.value)" aria-label="Enrolment token label">
-    <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Mint enrolment token</button>
-  </form>
-</PageHeader>
+  <PageHeader title="Hosts and findings" description="Enrolled servers and desktops, liveness state, categorized host findings, and explainable risk scores.">
+    <form class="flex gap-2 items-center" @submit.prevent="mintToken()">
+      <input
+        type="text" maxlength="120" class="max-w-44 gd-input"
+        placeholder="Token label" :value="tokenLabel()" @input="tokenLabel.set($event.target.value)"
+        aria-label="Enrolment token label"
+      >
+      <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Mint enrolment token</button>
+    </form>
+  </PageHeader>
 
-<div role="status" :if="mintedToken()" class="mb-6 p-4 gd-panel">
-  <div class="font-semibold text-xs">Single-use enrolment token (shown once)</div>
-  <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="mintedToken()"></code>
-  <p class="mt-2 text-xs gd-muted">On the host, run <code class="font-mono">guardian enrol https://&lt;this server&gt; --token-stdin</code> and paste it, so it stays out of the process list and shell history.</p>
-</div>
-<div role="status" :if="rotatedCredential()" class="mb-6 p-4 gd-panel">
-  <div class="font-semibold text-xs">Rotated host credential (shown once)</div>
-  <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="rotatedCredential()"></code>
-</div>
-<FlashMessages status="message" alert="errorMsg" />
+  <div role="status" :if="mintedToken()" class="mb-6 p-4 gd-panel">
+    <div class="font-semibold text-xs">Single-use enrolment token (shown once)</div>
+    <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="mintedToken()"></code>
+    <p class="mt-2 text-xs gd-muted">On the host, run <code class="font-mono">guardian enrol https://&lt;this server&gt; --token-stdin</code> and paste it, so it stays out of the process list and shell history.</p>
+  </div>
+  <div role="status" :if="rotatedCredential()" class="mb-6 p-4 gd-panel">
+    <div class="font-semibold text-xs">Rotated host credential (shown once)</div>
+    <code class="block mt-2 p-2 break-all font-mono text-xs rounded gd-surface" x-text="rotatedCredential()"></code>
+  </div>
+  <FlashMessages status="message" alert="errorMsg" />
 
-<section class="overflow-hidden mb-6 gd-panel">
-  @if(hosts.length === 0)
-    <EmptyState title="No hosts enrolled">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; --token-stdin</code> on the host.</EmptyState>
-  @else
-    <div class="overflow-x-auto">
-      <table class="gd-table">
-        <caption class="sr-only">Enrolled hosts</caption>
-        <thead>
-          <tr>
-            <th scope="col">Host</th>
-            <th scope="col">Platform</th>
-            <th scope="col">Role</th>
-            <th scope="col">Protection</th>
-            <th scope="col">Last seen</th>
-            <th scope="col">Open findings</th>
-            <th scope="col">Score</th>
-            <th scope="col">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          @foreach(hosts as host)
+  <section class="overflow-hidden mb-6 gd-panel">
+    @if(hosts.length === 0)
+      <EmptyState title="No hosts enrolled">Mint an enrolment token above and run <code class="font-mono text-xs">guardian enrol &lt;server&gt; --token-stdin</code> on the host.</EmptyState>
+    @else
+      <div class="overflow-x-auto">
+        <table class="gd-table">
+          <caption class="sr-only">Enrolled hosts</caption>
+          <thead>
             <tr>
-              <td>
-                <a href="/dashboard/hosts?host={{ host.id }}#host-detail" class="font-medium text-left gd-link" aria-current="{{ host.id === openHostId ? 'true' : 'false' }}">{{ host.name }}</a>
-                <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || 'version unknown' }} / db {{ host.databaseVersion || 'n/a' }}</div>
-              </td>
-              <td class="text-xs">{{ host.platform }}</td>
-              <td class="text-xs">{{ host.role }}</td>
-              <td>
-                <span class="gd-badge {{ host.stale ? 'gd-badge-stale' : (host.protection.realtime ? 'gd-badge-ok' : 'gd-badge-warn') }}">
-                  {{ host.stale ? 'Stale' : (host.protection.realtime ? 'Real-time on' : 'Real-time off') }}
-                </span>
-              </td>
-              <td class="text-xs whitespace-nowrap gd-muted">
-                @if(host.lastSeenAt)
-                  <time datetime="{{ isoInstant(host.lastSeenAt) }}" title="{{ isoInstant(host.lastSeenAt) }}">{{ formatDateTime(host.lastSeenAt) }}</time>
-                @else
-                  Never
-                @endif
-              </td>
-              <td class="text-xs">
-                {{ host.findingsBySeverity.critical }} critical, {{ host.findingsBySeverity.high }} high, {{ host.findingsBySeverity.medium }} medium
-              </td>
-              <td>
-                <span class="gd-badge {{ host.status === 'healthy' ? 'gd-badge-ok' : (host.status === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn') }}">
-                  {{ host.score }}
-                </span>
-              </td>
-              <td class="whitespace-nowrap">
-                <div class="flex gap-1.5 items-center">
-                  <a href="/dashboard/hosts?host={{ host.id }}#host-detail" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary">Inspect</a>
-                  <button type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})" :disabled="!canMutate">Revoke</button>
-                </div>
-              </td>
+              <th scope="col">Host</th>
+              <th scope="col">Platform</th>
+              <th scope="col">Role</th>
+              <th scope="col">Protection</th>
+              <th scope="col">Last seen</th>
+              <th scope="col">Open findings</th>
+              <th scope="col">Score</th>
+              <th scope="col">Actions</th>
             </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @endif
-</section>
-
-<form :if="suppressFindingId()" class="mb-6 p-5 gd-panel" aria-labelledby="sup-title" @submit.prevent="submitSuppression()">
-  <h2 id="sup-title" class="font-semibold text-base">Suppress host finding</h2>
-  <p class="mt-1 text-xs gd-muted">Suppressions sync to the host policy and are recorded in the audit trail.</p>
-  <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 mt-4 max-w-2xl">
-    <div>
-      <label class="block mb-1 font-medium text-xs gd-muted" for="sup-reason">Reason</label>
-      <input id="sup-reason" type="text" required minlength="4" maxlength="1000" class="gd-input" placeholder="Document why this check is accepted" :value="suppressReason()" @input="suppressReason.set($event.target.value)">
-    </div>
-    <div>
-      <label class="block mb-1 font-medium text-xs gd-muted" for="sup-exp">Optional expiry (ISO 8601)</label>
-      <input id="sup-exp" type="text" class="gd-input" placeholder="2027-01-01T00:00:00Z" :value="suppressExpires()" @input="suppressExpires.set($event.target.value)">
-    </div>
-  </div>
-  <div class="flex gap-2 mt-4">
-    <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Save suppression</button>
-    <button type="button" class="gd-btn gd-btn-secondary" @click="suppressFindingId.set(null)">Cancel</button>
-  </div>
-</form>
-
-@foreach(hostPanels as detail)
-  <section id="host-detail" tabindex="-1" aria-labelledby="host-detail-title" class="p-5 gd-panel" data-host-id="{{ detail.host.id }}">
-    <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
-      <div>
-        <h2 id="host-detail-title" class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
-        <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail.risk.formula }}</p>
-      </div>
-      <div class="flex flex-wrap gap-2 items-center">
-        <span class="gd-badge {{ detail.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail.risk.score }}/100</span>
-        <form class="flex gap-2 items-center" @submit.prevent="queueHostAction({{ detail.host.id }}, 'scan_now')">
-          <input type="text" required class="max-w-36 gd-input" placeholder="Path on the host" :value="scanTargetPath()" @input="scanTargetPath.set($event.target.value)" aria-label="Remote scan path">
-          <button type="submit" class="text-xs gd-btn gd-btn-primary" :disabled="!canMutate">Scan now</button>
-        </form>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'feed_update')" :disabled="!canMutate">Update feeds</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'policy_sync')" :disabled="!canMutate">Sync policy</button>
-        <button type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail.host.id }})" :disabled="!canMutate">Rotate key</button>
-      </div>
-    </div>
-
-    @if(detail.risk.penalties.length > 0)
-      <div class="mb-5">
-        <h3 class="mb-2 font-semibold text-xs gd-muted">Score deductions</h3>
-        <div class="space-y-1.5">
-          @foreach(detail.risk.penalties as pen)
-            <div class="flex items-center justify-between p-2 text-xs rounded gd-surface">
-              <a href="{{ pen.href }}" class="gd-link">{{ pen.label }}</a>
-              <span class="font-mono font-semibold">{{ pen.points }}</span>
-            </div>
-          @endforeach
-        </div>
-      </div>
-    @endif
-
-    @if(detail.categories.length === 0)
-      <p class="text-xs gd-muted">No host check findings.</p>
-    @endif
-    <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
-      @foreach(detail.categories as category)
-        <div class="p-3 border rounded-lg gd-border">
-          <div class="flex items-center justify-between mb-2">
-            <h3 class="font-semibold text-xs uppercase">{{ category.name }}</h3>
-            <span class="text-xs gd-muted">{{ category.findings.length }}</span>
-          </div>
-          @if(category.findings.length === 0)
-            <p class="text-xs gd-muted">No findings in this category.</p>
-          @else
-            <div class="space-y-2">
-              @foreach(category.findings as f)
-                <div id="finding-{{ f.id }}" class="p-2 text-xs rounded target:ring-2 scroll-mt-24 gd-surface">
-                  <div class="flex gap-2 items-center justify-between">
-                    <span class="font-medium">{{ f.title }}</span>
-                    <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : severityBadgeClass(f.severity) }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>
-                  </div>
-                  @if(f.resolvedAt)
-                    <p class="mt-1 gd-muted">No longer reported since <time datetime="{{ isoInstant(f.resolvedAt) }}" title="{{ isoInstant(f.resolvedAt) }}">{{ formatDateTime(f.resolvedAt) }}</time>.</p>
-                  @elseif(f.remediation)
-                    <p class="mt-1 gd-muted">{{ f.remediation }}</p>
-                  @endif
-                  @if(!f.suppressed && !f.resolvedAt)
-                    <button type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})" :disabled="!canMutate">Suppress finding</button>
-                  @elseif(f.suppressed)
-                    <button type="button" class="mt-1 text-xs gd-link" @click="unsuppressFindingById({{ f.id }})" :disabled="!canMutate">Unsuppress</button>
-                  @endif
-                </div>
-              @endforeach
-            </div>
-          @endif
-        </div>
-      @endforeach
-    </div>
-
-    @if(detail.recentCommands.length > 0)
-      <div class="mt-5 pt-4 border-t gd-border">
-        <h3 class="mb-2 font-semibold text-xs gd-muted">Recent remote commands</h3>
-        <div class="overflow-x-auto">
-          <table class="gd-table">
-            <caption class="sr-only">Recent remote commands for {{ detail.host.name }}</caption>
-            <thead>
+          </thead>
+          <tbody>
+            @foreach(hosts as host)
               <tr>
-                <th scope="col">Command</th>
-                <th scope="col">Status</th>
-                <th scope="col">Issued by</th>
-                <th scope="col">Completed</th>
+                <td>
+                  <a href="/dashboard/hosts?host={{ host.id }}#host-detail" class="font-medium text-left gd-link" aria-current="{{ host.id === openHostId ? 'true' : 'false' }}">{{ host.name }}</a>
+                  <div class="font-mono text-[11px] gd-muted">{{ host.agentVersion || 'version unknown' }} / db {{ host.databaseVersion || 'n/a' }}</div>
+                </td>
+                <td class="text-xs">{{ host.platform }}</td>
+                <td class="text-xs">{{ host.role }}</td>
+                <td>
+                  <span class="gd-badge {{ host.stale ? 'gd-badge-stale' : (host.protection.realtime ? 'gd-badge-ok' : 'gd-badge-warn') }}">
+                    {{ host.stale ? 'Stale' : (host.protection.realtime ? 'Real-time on' : 'Real-time off') }}
+                  </span>
+                </td>
+                <td class="text-xs whitespace-nowrap gd-muted">
+                  @if(host.lastSeenAt)
+                    <time datetime="{{ isoInstant(host.lastSeenAt) }}" title="{{ isoInstant(host.lastSeenAt) }}">{{ formatDateTime(host.lastSeenAt) }}</time>
+                  @else
+                    Never
+                  @endif
+                </td>
+                <td class="text-xs">
+                  {{ host.findingsBySeverity.critical }} critical, {{ host.findingsBySeverity.high }} high, {{ host.findingsBySeverity.medium }} medium
+                </td>
+                <td>
+                  <span class="gd-badge {{ host.status === 'healthy' ? 'gd-badge-ok' : (host.status === 'critical' ? 'gd-badge-critical' : 'gd-badge-warn') }}">
+                    {{ host.score }}
+                  </span>
+                </td>
+                <td class="whitespace-nowrap">
+                  <div class="flex gap-1.5 items-center">
+                    <a href="/dashboard/hosts?host={{ host.id }}#host-detail" class="px-2.5 py-1 text-xs gd-btn gd-btn-secondary">Inspect</a>
+                    <button
+                      type="button" class="px-2.5 py-1 text-xs gd-btn gd-btn-danger" @click="revokeHost({{ host.id }})"
+                      :disabled="!canMutate"
+                    >Revoke</button>
+                  </div>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              @foreach(detail.recentCommands as cmd)
-                <tr>
-                  <td class="font-mono text-xs">{{ cmd.kind }}</td>
-                  <td><span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' || cmd.status === 'expired' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span></td>
-                  <td class="text-xs gd-muted">{{ cmd.issuedBy || 'system' }}</td>
-                  <td class="text-xs whitespace-nowrap gd-muted">
-                    @if(cmd.completedAt || cmd.createdAt)
-                      <time datetime="{{ isoInstant(cmd.completedAt || cmd.createdAt) }}" title="{{ isoInstant(cmd.completedAt || cmd.createdAt) }}">{{ formatDateTime(cmd.completedAt || cmd.createdAt) }}</time>
-                    @else
-                      pending
-                    @endif
-                  </td>
-                </tr>
-              @endforeach
-            </tbody>
-          </table>
-        </div>
+            @endforeach
+          </tbody>
+        </table>
       </div>
     @endif
   </section>
-@endforeach
+
+  <form
+    :if="suppressFindingId()" class="mb-6 p-5 gd-panel" aria-labelledby="sup-title"
+    @submit.prevent="submitSuppression()"
+  >
+    <h2 id="sup-title" class="font-semibold text-base">Suppress host finding</h2>
+    <p class="mt-1 text-xs gd-muted">Suppressions sync to the host policy and are recorded in the audit trail.</p>
+    <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 mt-4 max-w-2xl">
+      <div>
+        <label class="block mb-1 font-medium text-xs gd-muted" for="sup-reason">Reason</label>
+        <input
+          id="sup-reason" type="text" required
+          minlength="4" maxlength="1000" class="gd-input"
+          placeholder="Document why this check is accepted" :value="suppressReason()" @input="suppressReason.set($event.target.value)"
+        >
+      </div>
+      <div>
+        <label class="block mb-1 font-medium text-xs gd-muted" for="sup-exp">Optional expiry (ISO 8601)</label>
+        <input
+          id="sup-exp" type="text" class="gd-input"
+          placeholder="2027-01-01T00:00:00Z" :value="suppressExpires()" @input="suppressExpires.set($event.target.value)"
+        >
+      </div>
+    </div>
+    <div class="flex gap-2 mt-4">
+      <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Save suppression</button>
+      <button type="button" class="gd-btn gd-btn-secondary" @click="suppressFindingId.set(null)">Cancel</button>
+    </div>
+  </form>
+
+  @foreach(hostPanels as detail)
+    <section
+      id="host-detail" tabindex="-1" aria-labelledby="host-detail-title"
+      class="p-5 gd-panel" data-host-id="{{ detail.host.id }}"
+    >
+      <div class="flex flex-wrap gap-2 items-center justify-between mb-4">
+        <div>
+          <h2 id="host-detail-title" class="font-semibold text-base">Host detail: {{ detail.host.name }}</h2>
+          <p class="mt-0.5 text-xs gd-muted">Formula: {{ detail.risk.formula }}</p>
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <span class="gd-badge {{ detail.risk.status === 'healthy' ? 'gd-badge-ok' : 'gd-badge-warn' }}">Score {{ detail.risk.score }}/100</span>
+          <form class="flex gap-2 items-center" @submit.prevent="queueHostAction({{ detail.host.id }}, 'scan_now')">
+            <input
+              type="text" required class="max-w-36 gd-input"
+              placeholder="Path on the host" :value="scanTargetPath()" @input="scanTargetPath.set($event.target.value)"
+              aria-label="Remote scan path"
+            >
+            <button type="submit" class="text-xs gd-btn gd-btn-primary" :disabled="!canMutate">Scan now</button>
+          </form>
+          <button
+            type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'feed_update')"
+            :disabled="!canMutate"
+          >Update feeds</button>
+          <button
+            type="button" class="text-xs gd-btn gd-btn-secondary" @click="queueHostAction({{ detail.host.id }}, 'policy_sync')"
+            :disabled="!canMutate"
+          >Sync policy</button>
+          <button
+            type="button" class="text-xs gd-btn gd-btn-secondary" @click="rotateHostKey({{ detail.host.id }})"
+            :disabled="!canMutate"
+          >Rotate key</button>
+        </div>
+      </div>
+
+      @if(detail.risk.penalties.length > 0)
+        <div class="mb-5">
+          <h3 class="mb-2 font-semibold text-xs gd-muted">Score deductions</h3>
+          <div class="space-y-1.5">
+            @foreach(detail.risk.penalties as pen)
+              <div class="flex items-center justify-between p-2 text-xs rounded gd-surface">
+                <a href="{{ pen.href }}" class="gd-link">{{ pen.label }}</a>
+                <span class="font-mono font-semibold">{{ pen.points }}</span>
+              </div>
+            @endforeach
+          </div>
+        </div>
+      @endif
+
+      @if(detail.categories.length === 0)
+        <p class="text-xs gd-muted">No host check findings.</p>
+      @endif
+      <div class="grid gap-4 grid-cols-1 md:grid-cols-2">
+        @foreach(detail.categories as category)
+          <div class="p-3 border rounded-lg gd-border">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="font-semibold text-xs uppercase">{{ category.name }}</h3>
+              <span class="text-xs gd-muted">{{ category.findings.length }}</span>
+            </div>
+            @if(category.findings.length === 0)
+              <p class="text-xs gd-muted">No findings in this category.</p>
+            @else
+              <div class="space-y-2">
+                @foreach(category.findings as f)
+                  <div id="finding-{{ f.id }}" class="p-2 text-xs rounded target:ring-2 scroll-mt-24 gd-surface">
+                    <div class="flex gap-2 items-center justify-between">
+                      <span class="font-medium">{{ f.title }}</span>
+                      <span class="gd-badge {{ f.resolvedAt || f.suppressed ? 'gd-badge-neutral' : severityBadgeClass(f.severity) }}">{{ f.resolvedAt ? 'Resolved' : (f.suppressed ? 'Suppressed' : f.severity) }}</span>
+                    </div>
+                    @if(f.resolvedAt)
+                      <p class="mt-1 gd-muted">No longer reported since <time datetime="{{ isoInstant(f.resolvedAt) }}" title="{{ isoInstant(f.resolvedAt) }}">{{ formatDateTime(f.resolvedAt) }}</time>.</p>
+                    @elseif(f.remediation)
+                      <p class="mt-1 gd-muted">{{ f.remediation }}</p>
+                    @endif
+                    @if(!f.suppressed && !f.resolvedAt)
+                      <button
+                        type="button" class="mt-1 text-xs gd-link" @click="suppressFindingId.set({{ f.id }})"
+                        :disabled="!canMutate"
+                      >Suppress finding</button>
+                    @elseif(f.suppressed)
+                      <button
+                        type="button" class="mt-1 text-xs gd-link" @click="unsuppressFindingById({{ f.id }})"
+                        :disabled="!canMutate"
+                      >Unsuppress</button>
+                    @endif
+                  </div>
+                @endforeach
+              </div>
+            @endif
+          </div>
+        @endforeach
+      </div>
+
+      @if(detail.recentCommands.length > 0)
+        <div class="mt-5 pt-4 border-t gd-border">
+          <h3 class="mb-2 font-semibold text-xs gd-muted">Recent remote commands</h3>
+          <div class="overflow-x-auto">
+            <table class="gd-table">
+              <caption class="sr-only">Recent remote commands for {{ detail.host.name }}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Command</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Issued by</th>
+                  <th scope="col">Completed</th>
+                </tr>
+              </thead>
+              <tbody>
+                @foreach(detail.recentCommands as cmd)
+                  <tr>
+                    <td class="font-mono text-xs">{{ cmd.kind }}</td>
+                    <td>
+                      <span class="gd-badge {{ cmd.status === 'completed' ? 'gd-badge-ok' : (cmd.status === 'failed' || cmd.status === 'expired' ? 'gd-badge-danger' : 'gd-badge-neutral') }}">{{ cmd.status }}</span>
+                    </td>
+                    <td class="text-xs gd-muted">{{ cmd.issuedBy || 'system' }}</td>
+                    <td class="text-xs whitespace-nowrap gd-muted">
+                      @if(cmd.completedAt || cmd.createdAt)
+                        <time datetime="{{ isoInstant(cmd.completedAt || cmd.createdAt) }}" title="{{ isoInstant(cmd.completedAt || cmd.createdAt) }}">{{ formatDateTime(cmd.completedAt || cmd.createdAt) }}</time>
+                      @else
+                        pending
+                      @endif
+                    </td>
+                  </tr>
+                @endforeach
+              </tbody>
+            </table>
+          </div>
+        </div>
+      @endif
+    </section>
+  @endforeach
 @endif
 @endsection

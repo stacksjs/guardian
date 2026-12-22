@@ -1,5 +1,5 @@
 {{-- What a list shows when it has nothing to list: a title saying so, and the slot, one line on what
-  would fill it. `panel` draws it as a panel of its own, for a list that has no panel around it. --}}
+would fill it. `panel` draws it as a panel of its own, for a list that has no panel around it. --}}
 <script server>
 export const title = String($props.title ?? '')
 export const panel = $props.panel !== undefined && $props.panel !== false && $props.panel !== 'false'
@@ -7,5 +7,7 @@ export const panel = $props.panel !== undefined && $props.panel !== false && $pr
 
 <section class="p-8 text-center {{ panel ? 'gd-panel' : '' }}">
   <h2 class="font-semibold text-base">{{ title }}</h2>
-  <p class="mt-1 text-sm gd-muted"><slot /></p>
+  <p class="mt-1 text-sm gd-muted">
+    <slot />
+  </p>
 </section>

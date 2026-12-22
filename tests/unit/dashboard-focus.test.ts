@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { oneLineTags } from '../support/render'
 
 const views = path.resolve(import.meta.dir, '../../resources/views/dashboard')
-const source = (page: string): string => readFileSync(path.join(views, page), 'utf8')
+const source = (page: string): string => oneLineTags(readFileSync(path.join(views, page), 'utf8'))
 
 // A panel that opens below a long list is out of sight: focus has to go to it, and come back.
 describe('panels that open further down the page', () => {

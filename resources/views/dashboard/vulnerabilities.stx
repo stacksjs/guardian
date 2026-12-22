@@ -1,6 +1,6 @@
 @extends('dashboard')
 @section('content')
-<script server>
+  <script server>
 import { listCveExposures } from '../../../app/Guardian/operator/cves'
 import { listHosts } from '../../../app/Guardian/operator/hosts'
 import { pageAccess } from '../../../app/Guardian/page-access'
@@ -24,6 +24,7 @@ const hosts = page?.hosts ?? []
 const { canMutate } = await pageAccess()
 defineClientPayload({ canMutate })
 </script>
+
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 
@@ -112,108 +113,121 @@ async function rollbackPatch(id: number): Promise<void> {
 }
 </script>
 @if(cveData)
-<PageHeader title="CVE exposure" description="Ordered with CISA KEV vulnerabilities first, then by CVSS score. Virtual patches always start in detection mode and require operator approval.">
-  <form class="flex flex-wrap gap-2 items-center" @submit.prevent="proposePatches()">
-    <a href="/api/operator/cves?format=cyclonedx" class="gd-btn gd-btn-secondary">Export CycloneDX VEX</a>
-    <select required class="max-w-48 gd-input" :value="selectedHostId()" @change="selectedHostId.set($event.target.value)" aria-label="Select host for virtual patch proposals">
-      <option value="">Select host...</option>
-      @foreach(hosts as host)
-        <option value="{{ host.id }}">{{ host.name }}</option>
-      @endforeach
-    </select>
-    <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate || busy() || !selectedHostId()">Propose virtual patches</button>
-  </form>
-</PageHeader>
+  <PageHeader title="CVE exposure" description="Ordered with CISA KEV vulnerabilities first, then by CVSS score. Virtual patches always start in detection mode and require operator approval.">
+    <form class="flex flex-wrap gap-2 items-center" @submit.prevent="proposePatches()">
+      <a href="/api/operator/cves?format=cyclonedx" class="gd-btn gd-btn-secondary">Export CycloneDX VEX</a>
+      <select
+        required class="max-w-48 gd-input" :value="selectedHostId()"
+        @change="selectedHostId.set($event.target.value)" aria-label="Select host for virtual patch proposals"
+      >
+        <option value="">Select host...</option>
+        @foreach(hosts as host)
+          <option value="{{ host.id }}">{{ host.name }}</option>
+        @endforeach
+      </select>
+      <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate || busy() || !selectedHostId()">Propose virtual patches</button>
+    </form>
+  </PageHeader>
 
-<FlashMessages status="message" alert="errorMsg" />
+  <FlashMessages status="message" alert="errorMsg" />
 
-@if(filtered)
-  <div class="flex flex-wrap gap-3 items-center justify-between mb-4 p-3 text-sm rounded-lg gd-surface">
-    <span>Showing {{ cveFilter.cveId ? cveFilter.cveId : 'known exploited (KEV) vulnerabilities' }}{{ cveFilter.cveId && cveFilter.kevOnly ? ', KEV only' : '' }}: {{ cveData.items.length }} {{ cveData.items.length === 1 ? 'exposure' : 'exposures' }}.</span>
-    <a href="/dashboard/vulnerabilities" class="gd-link">Show every exposure</a>
-  </div>
-@endif
+  @if(filtered)
+    <div class="flex flex-wrap gap-3 items-center justify-between mb-4 p-3 text-sm rounded-lg gd-surface">
+      <span>Showing {{ cveFilter.cveId ? cveFilter.cveId : 'known exploited (KEV) vulnerabilities' }}{{ cveFilter.cveId && cveFilter.kevOnly ? ', KEV only' : '' }}: {{ cveData.items.length }} {{ cveData.items.length === 1 ? 'exposure' : 'exposures' }}.</span>
+      <a href="/dashboard/vulnerabilities" class="gd-link">Show every exposure</a>
+    </div>
+  @endif
 
-<section class="overflow-hidden mb-6 gd-panel">
-  @if(cveData.items.length === 0 && filtered)
-    <EmptyState title="Nothing matches this filter">No host reports an exposure that matches it now.</EmptyState>
-  @elseif(cveData.items.length === 0)
-    <EmptyState title="No CVE exposures reported">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</EmptyState>
-  @else
-    <div class="overflow-x-auto">
-      <table class="gd-table">
-        <caption class="sr-only">CVE exposures</caption>
-        <thead>
-          <tr>
-            <th scope="col">CVE</th>
-            <th scope="col">Package</th>
-            <th scope="col">Ecosystem</th>
-            <th scope="col">Installed</th>
-            <th scope="col">Fixed in</th>
-            <th scope="col">CVSS</th>
-            <th scope="col">Hosts</th>
-            <th scope="col">KEV due</th>
-          </tr>
-        </thead>
-        <tbody>
-          @foreach(cveData.items as cve)
+  <section class="overflow-hidden mb-6 gd-panel">
+    @if(cveData.items.length === 0 && filtered)
+      <EmptyState title="Nothing matches this filter">No host reports an exposure that matches it now.</EmptyState>
+    @elseif(cveData.items.length === 0)
+      <EmptyState title="No CVE exposures reported">Run <code class="font-mono text-xs">guardian audit --report</code> on enrolled hosts to inventory vulnerable packages.</EmptyState>
+    @else
+      <div class="overflow-x-auto">
+        <table class="gd-table">
+          <caption class="sr-only">CVE exposures</caption>
+          <thead>
             <tr>
-              <td class="font-mono font-semibold text-xs">
-                <span>{{ cve.cveId }}</span>
-                @if(cve.kev)
-                  <span class="ml-1.5 gd-badge gd-badge-critical">KEV</span>
-                @endif
-              </td>
-              <td class="font-medium text-sm">{{ cve.package }}</td>
-              <td class="text-xs gd-muted">{{ cve.ecosystem }}</td>
-              <td class="font-mono text-xs">{{ cve.installedVersions.join(', ') }}</td>
-              <td class="font-mono text-xs">{{ cve.fixedVersion || 'none' }}</td>
-              <td class="font-semibold text-xs">{{ cve.cvss === null ? 'n/a' : cve.cvss.toFixed(1) }}</td>
-              <td class="text-xs">{{ cve.hostsAffected }}</td>
-              <td class="text-xs whitespace-nowrap gd-muted">{{ formatDate(cve.kevDueDate, 'n/a') }}</td>
+              <th scope="col">CVE</th>
+              <th scope="col">Package</th>
+              <th scope="col">Ecosystem</th>
+              <th scope="col">Installed</th>
+              <th scope="col">Fixed in</th>
+              <th scope="col">CVSS</th>
+              <th scope="col">Hosts</th>
+              <th scope="col">KEV due</th>
             </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @endif
-</section>
+          </thead>
+          <tbody>
+            @foreach(cveData.items as cve)
+              <tr>
+                <td class="font-mono font-semibold text-xs">
+                  <span>{{ cve.cveId }}</span>
+                  @if(cve.kev)
+                    <span class="ml-1.5 gd-badge gd-badge-critical">KEV</span>
+                  @endif
+                </td>
+                <td class="font-medium text-sm">{{ cve.package }}</td>
+                <td class="text-xs gd-muted">{{ cve.ecosystem }}</td>
+                <td class="font-mono text-xs">{{ cve.installedVersions.join(', ') }}</td>
+                <td class="font-mono text-xs">{{ cve.fixedVersion || 'none' }}</td>
+                <td class="font-semibold text-xs">{{ cve.cvss === null ? 'n/a' : cve.cvss.toFixed(1) }}</td>
+                <td class="text-xs">{{ cve.hostsAffected }}</td>
+                <td class="text-xs whitespace-nowrap gd-muted">{{ formatDate(cve.kevDueDate, 'n/a') }}</td>
+              </tr>
+            @endforeach
+          </tbody>
+        </table>
+      </div>
+    @endif
+  </section>
 
-<section class="p-5 gd-panel">
-  <h2 class="mb-3 font-semibold text-base">Virtual-patch proposals</h2>
-  @if(cveData.virtualPatches.length === 0)
-    <p class="text-sm gd-muted">No virtual patches proposed yet. Select a web-facing host above to generate proposals from its KEV and critical exposures.</p>
-  @else
-    <div class="space-y-3">
-      @foreach(cveData.virtualPatches as vp)
-        <div class="p-4 border rounded-lg gd-border">
-          <div class="flex flex-wrap gap-2 items-center justify-between">
-            <div>
-              <span class="font-mono font-semibold text-xs">{{ vp.cveId }}</span>
-              <span class="ml-2 font-medium text-sm">{{ vp.packageName }} on {{ vp.site }}</span>
-              <span class="gd-badge ml-2 {{ vp.status === 'rolled_out' ? 'gd-badge-ok' : (vp.status === 'rolled_back' ? 'gd-badge-neutral' : 'gd-badge-warn') }}">{{ vp.status }}</span>
-              <span class="ml-1 gd-badge gd-badge-neutral">{{ vp.mode }}</span>
+  <section class="p-5 gd-panel">
+    <h2 class="mb-3 font-semibold text-base">Virtual-patch proposals</h2>
+    @if(cveData.virtualPatches.length === 0)
+      <p class="text-sm gd-muted">No virtual patches proposed yet. Select a web-facing host above to generate proposals from its KEV and critical exposures.</p>
+    @else
+      <div class="space-y-3">
+        @foreach(cveData.virtualPatches as vp)
+          <div class="p-4 border rounded-lg gd-border">
+            <div class="flex flex-wrap gap-2 items-center justify-between">
+              <div>
+                <span class="font-mono font-semibold text-xs">{{ vp.cveId }}</span>
+                <span class="ml-2 font-medium text-sm">{{ vp.packageName }} on {{ vp.site }}</span>
+                <span class="gd-badge ml-2 {{ vp.status === 'rolled_out' ? 'gd-badge-ok' : (vp.status === 'rolled_back' ? 'gd-badge-neutral' : 'gd-badge-warn') }}">{{ vp.status }}</span>
+                <span class="ml-1 gd-badge gd-badge-neutral">{{ vp.mode }}</span>
+              </div>
+              <div class="flex gap-2 items-center">
+                @if(vp.status === 'proposed' || vp.status === 'approved')
+                  <button
+                    type="submit" form="vp-form-{{ vp.id }}" class="text-xs gd-btn gd-btn-primary"
+                    :disabled="!canMutate"
+                  >Approve and roll out</button>
+                @endif
+                @if(vp.status === 'rolled_out')
+                  <button
+                    type="submit" form="vp-form-{{ vp.id }}" class="text-xs gd-btn gd-btn-secondary"
+                    :disabled="!canMutate"
+                  >Roll back</button>
+                @endif
+              </div>
             </div>
-            <div class="flex gap-2 items-center">
-              @if(vp.status === 'proposed' || vp.status === 'approved')
-                <button type="submit" form="vp-form-{{ vp.id }}" class="text-xs gd-btn gd-btn-primary" :disabled="!canMutate">Approve and roll out</button>
-              @endif
-              @if(vp.status === 'rolled_out')
-                <button type="submit" form="vp-form-{{ vp.id }}" class="text-xs gd-btn gd-btn-secondary" :disabled="!canMutate">Roll back</button>
-              @endif
-            </div>
+            @if(vp.status === 'proposed' || vp.status === 'approved' || vp.status === 'rolled_out')
+              <form id="vp-form-{{ vp.id }}" class="mt-3" @submit.prevent="{{ vp.status === 'rolled_out' ? 'rollbackPatch' : 'approvePatch' }}({{ vp.id }})">
+                <label class="block mb-1 text-xs gd-muted" for="vp-reason-{{ vp.id }}">{{ vp.status === 'rolled_out' ? 'Why roll it back' : 'Why roll it out' }} (required)</label>
+                <input
+                  id="vp-reason-{{ vp.id }}" type="text" required
+                  maxlength="1000" class="text-xs gd-input" placeholder="Recorded in the audit log"
+                  :value="patchReasonFor({{ vp.id }})" @input="setPatchReason({{ vp.id }}, $event.target.value)"
+                >
+              </form>
+            @endif
+            <pre class="overflow-x-auto mt-3 p-3 font-mono text-xs rounded gd-surface">{{ vp.secRule }}</pre>
           </div>
-          @if(vp.status === 'proposed' || vp.status === 'approved' || vp.status === 'rolled_out')
-            <form id="vp-form-{{ vp.id }}" class="mt-3" @submit.prevent="{{ vp.status === 'rolled_out' ? 'rollbackPatch' : 'approvePatch' }}({{ vp.id }})">
-              <label class="block mb-1 text-xs gd-muted" for="vp-reason-{{ vp.id }}">{{ vp.status === 'rolled_out' ? 'Why roll it back' : 'Why roll it out' }} (required)</label>
-              <input id="vp-reason-{{ vp.id }}" type="text" required maxlength="1000" class="text-xs gd-input" placeholder="Recorded in the audit log" :value="patchReasonFor({{ vp.id }})" @input="setPatchReason({{ vp.id }}, $event.target.value)">
-            </form>
-          @endif
-          <pre class="overflow-x-auto mt-3 p-3 font-mono text-xs rounded gd-surface">{{ vp.secRule }}</pre>
-        </div>
-      @endforeach
-    </div>
-  @endif
-</section>
+        @endforeach
+      </div>
+    @endif
+  </section>
 @endif
 @endsection

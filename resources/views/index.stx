@@ -1,6 +1,6 @@
 @extends('default')
 @section('content')
-<script server>
+  <script server>
 const pageTitle = 'Low-memory malware scanning, macOS protection, and web firewall'
 const pageDescription = 'Guardian by Stacks.js, Inc. pairs the 4.09 MiB zav scan engine and zig-waf firewall with a native macOS app, Endpoint Security extension, CLI, and operator console.'
 const canonicalPath = '/'

@@ -30,6 +30,7 @@ const navItems = [
   { key: 'settings', label: 'Settings', href: '/dashboard/settings', icon: 'i-hugeicons-settings-01' },
 ]
 </script>
+
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 import { quickSearchHits } from '../../functions/quick-search'
@@ -71,6 +72,7 @@ function toggleTheme(): void {
   colorMode.toggle()
 }
 </script>
+
 <!DOCTYPE html>
 <html lang="en">
   <head>
@@ -88,10 +90,16 @@ function toggleTheme(): void {
           <span>Guardian</span>
         </a>
         <div class="flex gap-2 items-center">
-          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Dark theme" :aria-pressed="darkTheme() ? 'true' : 'false'">
+          <button
+            type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="toggleTheme()"
+            aria-label="Dark theme" :aria-pressed="darkTheme() ? 'true' : 'false'"
+          >
             <i aria-hidden="true" class="h-4 w-4" :class="darkTheme() ? 'i-hugeicons-sun-03' : 'i-hugeicons-moon-02'"></i>
           </button>
-          <button type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="mobileNavOpen.set(!mobileNavOpen())" aria-label="Navigation menu" aria-controls="dashboard-nav" :aria-expanded="mobileNavOpen() ? 'true' : 'false'">
+          <button
+            type="button" class="inline-flex items-center justify-center h-10 w-10 rounded-md gd-icon-btn" @click="mobileNavOpen.set(!mobileNavOpen())"
+            aria-label="Navigation menu" aria-controls="dashboard-nav" :aria-expanded="mobileNavOpen() ? 'true' : 'false'"
+          >
             <i aria-hidden="true" class="h-5 w-5 i-hugeicons-menu-01"></i>
           </button>
         </div>
@@ -105,16 +113,25 @@ function toggleTheme(): void {
             </span>
             <span>Guardian</span>
           </a>
-          <button type="button" class="inline-flex items-center justify-center h-8 w-8 rounded-md gd-icon-btn" @click="toggleTheme()" aria-label="Dark theme" :aria-pressed="darkTheme() ? 'true' : 'false'" :title="darkTheme() ? 'Use the light theme' : 'Use the dark theme'">
+          <button
+            type="button" class="inline-flex items-center justify-center h-8 w-8 rounded-md gd-icon-btn" @click="toggleTheme()"
+            aria-label="Dark theme" :aria-pressed="darkTheme() ? 'true' : 'false'" :title="darkTheme() ? 'Use the light theme' : 'Use the dark theme'"
+          >
             <i aria-hidden="true" class="h-4 w-4" :class="darkTheme() ? 'i-hugeicons-sun-03' : 'i-hugeicons-moon-02'"></i>
           </button>
         </div>
         <div class="pt-3 px-3">
           <form role="search" class="flex gap-1.5" @submit.prevent="runQuickSearch()">
-            <input type="search" class="text-xs gd-input" placeholder="Search IP, CVE, hash..." :value="quickQuery()" @input="quickQuery.set($event.target.value)" aria-label="Search fleet telemetry">
+            <input
+              type="search" class="text-xs gd-input" placeholder="Search IP, CVE, hash..."
+              :value="quickQuery()" @input="quickQuery.set($event.target.value)" aria-label="Search fleet telemetry"
+            >
             <button type="submit" class="px-2.5 text-xs gd-btn gd-btn-secondary" :disabled="quickSearching()">Go</button>
           </form>
-          <p :if="quickError()" role="alert" class="mt-2 text-xs gd-danger" x-text="quickError()"></p>
+          <p
+            :if="quickError()" role="alert" class="mt-2 text-xs gd-danger"
+            x-text="quickError()"
+          ></p>
           <div :if="quickResults()" class="mt-2 p-2.5 space-y-1.5 text-xs border rounded-lg gd-border gd-panel">
             <div class="flex items-center justify-between">
               <span role="status" class="font-semibold" x-text="quickHits().length === 0 ? 'No matches' : (quickHits().length + (quickHits().length === 1 ? ' match' : ' matches'))"></span>

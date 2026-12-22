@@ -20,6 +20,16 @@ export function renderView(view: string): Promise<string> {
   })
 }
 
+/**
+ * Markup with every tag written on one line: runs of whitespace between a tag's attributes
+ * become one space. A formatter that wraps a long tag moves no attribute, so a test can look
+ * for attributes in the order the template writes them however the tag is laid out.
+ */
+export function oneLineTags(html: string): string {
+  return html.replace(/<[a-z][\w:-]*(?:"[^"]*"|'[^']*'|[^'">])*>/gi, tag =>
+    tag.replace(/"[^"]*"|'[^']*'|\s+/g, token => /^\s/.test(token) ? ' ' : token).replace(/ >$/, '>'))
+}
+
 /** Every value of an attribute whose name starts with `@` (an event binding). */
 export function eventBindings(html: string): string[] {
   return [...html.matchAll(/\s@[\w.:-]+="([^"]*)"/g)].map(m => m[1]!)

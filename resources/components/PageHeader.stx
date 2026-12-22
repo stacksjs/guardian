@@ -1,5 +1,5 @@
 {{-- The heading every dashboard page opens with: its title, one line on what the page is for, and
-  the page's own actions, passed as the slot, on the right. --}}
+the page's own actions, passed as the slot, on the right. --}}
 <script server>
 export const title = String($props.title ?? '')
 export const description = String($props.description ?? '')

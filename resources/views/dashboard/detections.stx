@@ -1,6 +1,6 @@
 @extends('dashboard')
 @section('content')
-<script server>
+  <script server>
 import { getDetectionDetail, listDetections } from '../../../app/Guardian/operator/detections'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
@@ -28,6 +28,7 @@ if (requestedDetectionId) {
 }
 defineClientPayload({ openedDetection, missingDetectionId })
 </script>
+
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 import { severityBadgeClass } from '../../functions/severity'
@@ -139,160 +140,219 @@ function closeDetail(): void {
 }
 </script>
 @if(initial)
-<PageHeader title="Detections" description="Malware detections reported across all enrolled hosts.">
-  <div class="flex flex-wrap gap-2 items-center">
-    <a href="/api/operator/detections?format=csv" class="gd-btn gd-btn-secondary">Export CSV</a>
-    <a href="/api/operator/detections?format=sarif" class="gd-btn gd-btn-secondary">Export SARIF</a>
-    <a href="/dashboard/quarantine" class="gd-btn gd-btn-primary">Open Quarantine</a>
-  </div>
-</PageHeader>
-
-<section class="mb-6 p-4 gd-panel">
-  <form role="search" aria-label="Filter detections" class="grid gap-3 grid-cols-1 items-end sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="loadDetections()">
-    <div>
-      <label class="block mb-1 font-medium text-xs gd-muted" for="det-search">Signature or SHA-256</label>
-      <input id="det-search" type="search" class="gd-input" placeholder="Eicar or sha256..." :value="filterSearch()" @input="filterSearch.set($event.target.value)">
+  <PageHeader title="Detections" description="Malware detections reported across all enrolled hosts.">
+    <div class="flex flex-wrap gap-2 items-center">
+      <a href="/api/operator/detections?format=csv" class="gd-btn gd-btn-secondary">Export CSV</a>
+      <a href="/api/operator/detections?format=sarif" class="gd-btn gd-btn-secondary">Export SARIF</a>
+      <a href="/dashboard/quarantine" class="gd-btn gd-btn-primary">Open Quarantine</a>
     </div>
-    <div>
-      <label class="block mb-1 font-medium text-xs gd-muted" for="det-severity">Severity</label>
-      <select id="det-severity" class="gd-input" :value="filterSeverity()" @change="filterSeverity.set($event.target.value)">
-        <option value="">All severities</option>
-        <option value="critical">Critical</option>
-        <option value="high">High</option>
-        <option value="medium">Medium</option>
-        <option value="low">Low</option>
-      </select>
+  </PageHeader>
+
+  <section class="mb-6 p-4 gd-panel">
+    <form
+      role="search" aria-label="Filter detections" class="grid gap-3 grid-cols-1 items-end sm:grid-cols-2 lg:grid-cols-5"
+      @submit.prevent="loadDetections()"
+    >
+      <div>
+        <label class="block mb-1 font-medium text-xs gd-muted" for="det-search">Signature or SHA-256</label>
+        <input
+          id="det-search" type="search" class="gd-input"
+          placeholder="Eicar or sha256..." :value="filterSearch()" @input="filterSearch.set($event.target.value)"
+        >
+      </div>
+      <div>
+        <label class="block mb-1 font-medium text-xs gd-muted" for="det-severity">Severity</label>
+        <select
+          id="det-severity" class="gd-input" :value="filterSeverity()"
+          @change="filterSeverity.set($event.target.value)"
+        >
+          <option value="">All severities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+      <div>
+        <label class="block mb-1 font-medium text-xs gd-muted" for="det-source">Source</label>
+        <select
+          id="det-source" class="gd-input" :value="filterSource()"
+          @change="filterSource.set($event.target.value)"
+        >
+          <option value="">All sources</option>
+          <option value="clamav">ClamAV</option>
+          <option value="guardian">Guardian rules</option>
+          <option value="malwarebazaar">MalwareBazaar</option>
+          <option value="heuristic">Heuristic</option>
+        </select>
+      </div>
+      <label class="flex gap-2 items-center py-2 text-sm cursor-pointer">
+        <input type="checkbox" :checked="groupBySignature()" @change="groupBySignature.set($event.target.checked)">
+        <span>Group by signature</span>
+      </label>
+      <div class="flex gap-2 items-center">
+        <button type="submit" class="flex-1 gd-btn gd-btn-primary" :disabled="loading()">
+          <span x-text="loading() ? 'Filtering...' : 'Apply filters'">Apply filters</span>
+        </button>
+        <button
+          type="button" :if="hasFiltered()" class="gd-btn gd-btn-secondary"
+          @click="resetFilters()"
+        >Reset</button>
+      </div>
+    </form>
+  </section>
+
+  <FlashMessages alert="errorMsg" />
+
+  <section :if="hasFiltered() && groupBySignature()" class="overflow-hidden mb-6 gd-panel">
+    <div class="p-4 border-b gd-border">
+      <h2 class="font-semibold text-sm">Grouped by signature (<span x-text="grouped().length"></span>)</h2>
     </div>
-    <div>
-      <label class="block mb-1 font-medium text-xs gd-muted" for="det-source">Source</label>
-      <select id="det-source" class="gd-input" :value="filterSource()" @change="filterSource.set($event.target.value)">
-        <option value="">All sources</option>
-        <option value="clamav">ClamAV</option>
-        <option value="guardian">Guardian rules</option>
-        <option value="malwarebazaar">MalwareBazaar</option>
-        <option value="heuristic">Heuristic</option>
-      </select>
-    </div>
-    <label class="flex gap-2 items-center py-2 text-sm cursor-pointer">
-      <input type="checkbox" :checked="groupBySignature()" @change="groupBySignature.set($event.target.checked)">
-      <span>Group by signature</span>
-    </label>
-    <div class="flex gap-2 items-center">
-      <button type="submit" class="flex-1 gd-btn gd-btn-primary" :disabled="loading()">
-        <span x-text="loading() ? 'Filtering...' : 'Apply filters'">Apply filters</span>
-      </button>
-      <button type="button" :if="hasFiltered()" class="gd-btn gd-btn-secondary" @click="resetFilters()">Reset</button>
-    </div>
-  </form>
-</section>
-
-<FlashMessages alert="errorMsg" />
-
-<section :if="hasFiltered() && groupBySignature()" class="overflow-hidden mb-6 gd-panel">
-  <div class="p-4 border-b gd-border">
-    <h2 class="font-semibold text-sm">Grouped by signature (<span x-text="grouped().length"></span>)</h2>
-  </div>
-  <div class="overflow-x-auto">
-    <table class="gd-table">
-      <caption class="sr-only">Detections grouped by signature</caption>
-      <thead>
-        <tr>
-          <th scope="col">Signature</th>
-          <th scope="col">Severity</th>
-          <th scope="col">Source</th>
-          <th scope="col">Count</th>
-          <th scope="col">Hosts</th>
-          <th scope="col">Latest</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr x-for="grp in grouped()" :key="grp.signature">
-          <td class="font-medium" x-text="grp.signature"></td>
-          <td><span class="gd-badge" :class="severityBadgeClass(grp.severity)" x-text="grp.severity"></span></td>
-          <td class="text-xs" x-text="grp.source"></td>
-          <td class="font-mono font-semibold text-xs" x-text="grp.count"></td>
-          <td class="text-xs" x-text="(grp.hosts || []).join(', ')"></td>
-          <td class="text-xs whitespace-nowrap gd-muted"><time :datetime="isoInstant(grp.latestAt)" :title="isoInstant(grp.latestAt)" x-text="formatDateTime(grp.latestAt)"></time></td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<section :if="hasFiltered() && !groupBySignature()" class="overflow-hidden mb-6 gd-panel">
-  <div class="p-4 border-b gd-border">
-    <h2 class="font-semibold text-sm">Filtered detections (<span x-text="nextBefore() ? `newest ${items().length}` : items().length"></span>)</h2>
-  </div>
-  <div class="overflow-x-auto">
-    <table class="gd-table">
-      <caption class="sr-only">Detections matching the filter</caption>
-      <DetectionColumns />
-      <tbody>
-        <tr x-for="det in items()" :key="det.id">
-          <td class="font-medium">
-            <button type="button" class="text-left gd-link" @click="openDetail(det.id, $event)" x-text="det.signature"></button>
-            <div :if="det.sha256" class="mt-0.5 font-mono text-[11px] gd-muted" x-text="`${(det.sha256 || '').slice(0, 16)}...`"></div>
-          </td>
-          <td><span class="gd-badge" :class="severityBadgeClass(det.severity)" x-text="det.severity"></span></td>
-          <td class="text-xs" x-text="det.source"></td>
-          <td><a :href="`/dashboard/hosts?host=${det.hostId}#host-detail`" class="text-xs gd-link" x-text="det.hostName"></a></td>
-          <td class="max-w-xs font-mono text-xs truncate" :title="det.path" x-text="det.path"></td>
-          <td><span class="gd-badge gd-badge-neutral" x-text="det.action"></span></td>
-          <td class="text-xs whitespace-nowrap gd-muted"><time :datetime="isoInstant(det.createdAt)" :title="isoInstant(det.createdAt)" x-text="formatDateTime(det.createdAt)"></time></td>
-        </tr>
-      </tbody>
-    </table>
-  </div>
-  <div :if="nextBefore()" class="p-4 border-t gd-border">
-    <button type="button" class="gd-btn gd-btn-secondary" @click="loadOlder()" :disabled="loading()">Load older detections</button>
-  </div>
-</section>
-
-<section :if="!hasFiltered()" class="overflow-hidden mb-6 gd-panel">
-  @if(initial.items.length === 0)
-    <EmptyState title="No detections recorded">When enrolled hosts flag a file during upload, mail, scheduled, or real-time scans, detections appear here.</EmptyState>
-  @else
     <div class="overflow-x-auto">
       <table class="gd-table">
-        <caption class="sr-only">Newest detections</caption>
-        <DetectionColumns />
+        <caption class="sr-only">Detections grouped by signature</caption>
+        <thead>
+          <tr>
+            <th scope="col">Signature</th>
+            <th scope="col">Severity</th>
+            <th scope="col">Source</th>
+            <th scope="col">Count</th>
+            <th scope="col">Hosts</th>
+            <th scope="col">Latest</th>
+          </tr>
+        </thead>
         <tbody>
-          @foreach(initial.items as det)
-            <tr>
-              <td class="font-medium">
-                <button type="button" class="text-left gd-link" @click="openDetail({{ det.id }}, $event)">{{ det.signature }}</button>
-                @if(det.sha256)
-                  <div class="mt-0.5 font-mono text-[11px] gd-muted">{{ det.sha256.slice(0, 16) }}...</div>
-                @endif
-              </td>
-              <td><span class="gd-badge {{ severityBadgeClass(det.severity) }}">{{ det.severity }}</span></td>
-              <td class="text-xs">{{ det.source }}</td>
-              <td><a href="/dashboard/hosts?host={{ det.hostId }}#host-detail" class="text-xs gd-link">{{ det.hostName }}</a></td>
-              <td class="max-w-xs font-mono text-xs truncate" title="{{ det.path }}">{{ det.path }}</td>
-              <td><span class="gd-badge gd-badge-neutral">{{ det.action }}</span></td>
-              <td class="text-xs whitespace-nowrap gd-muted"><time datetime="{{ isoInstant(det.createdAt) }}" title="{{ isoInstant(det.createdAt) }}">{{ formatDateTime(det.createdAt) }}</time></td>
-            </tr>
-          @endforeach
+          <tr x-for="grp in grouped()" :key="grp.signature">
+            <td class="font-medium" x-text="grp.signature"></td>
+            <td>
+              <span class="gd-badge" :class="severityBadgeClass(grp.severity)" x-text="grp.severity"></span>
+            </td>
+            <td class="text-xs" x-text="grp.source"></td>
+            <td class="font-mono font-semibold text-xs" x-text="grp.count"></td>
+            <td class="text-xs" x-text="(grp.hosts || []).join(', ')"></td>
+            <td class="text-xs whitespace-nowrap gd-muted">
+              <time :datetime="isoInstant(grp.latestAt)" :title="isoInstant(grp.latestAt)" x-text="formatDateTime(grp.latestAt)"></time>
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
-    @if(initial.nextBefore)
-      <p class="p-4 text-xs border-t gd-border gd-muted">Showing the newest {{ initial.items.length }} detections. Apply a filter to narrow them, or export CSV for every one.</p>
-    @endif
-  @endif
-</section>
+  </section>
 
-<section :if="selectedDetail()" class="p-5 gd-panel" aria-labelledby="detection-detail-title" @keydown.escape="closeDetail()">
-  <div class="flex items-center justify-between mb-4">
-    <h2 id="detection-detail-title" tabindex="-1" class="font-semibold text-base" x-text="selectedDetail()?.detection?.signature || 'Detection detail'"></h2>
-    <button type="button" class="gd-btn gd-btn-secondary" @click="closeDetail()">Close</button>
-  </div>
-  <dl class="grid gap-3 grid-cols-1 md:grid-cols-2 text-sm">
-    <div><dt class="text-xs gd-muted">Path</dt><dd class="mt-1 font-mono text-xs" x-text="selectedDetail()?.detection?.path"></dd></div>
-    <div><dt class="text-xs gd-muted">SHA-256</dt><dd class="mt-1 break-all font-mono text-xs" x-text="selectedDetail()?.detection?.sha256 || 'n/a'"></dd></div>
-    <div><dt class="text-xs gd-muted">Host</dt><dd class="mt-1" x-text="selectedDetail()?.host?.name || 'unknown'"></dd></div>
-    <div><dt class="text-xs gd-muted">Related WAF events in window</dt><dd class="mt-1" x-text="(selectedDetail()?.relatedWaf || []).length"></dd></div>
-  </dl>
-</section>
+  <section :if="hasFiltered() && !groupBySignature()" class="overflow-hidden mb-6 gd-panel">
+    <div class="p-4 border-b gd-border">
+      <h2 class="font-semibold text-sm">Filtered detections (<span x-text="nextBefore() ? `newest ${items().length}` : items().length"></span>)</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="gd-table">
+        <caption class="sr-only">Detections matching the filter</caption>
+        <DetectionColumns />
+        <tbody>
+          <tr x-for="det in items()" :key="det.id">
+            <td class="font-medium">
+              <button
+                type="button" class="text-left gd-link" @click="openDetail(det.id, $event)"
+                x-text="det.signature"
+              ></button>
+              <div :if="det.sha256" class="mt-0.5 font-mono text-[11px] gd-muted" x-text="`${(det.sha256 || '').slice(0, 16)}...`"></div>
+            </td>
+            <td>
+              <span class="gd-badge" :class="severityBadgeClass(det.severity)" x-text="det.severity"></span>
+            </td>
+            <td class="text-xs" x-text="det.source"></td>
+            <td>
+              <a :href="`/dashboard/hosts?host=${det.hostId}#host-detail`" class="text-xs gd-link" x-text="det.hostName"></a>
+            </td>
+            <td class="max-w-xs font-mono text-xs truncate" :title="det.path" x-text="det.path"></td>
+            <td>
+              <span class="gd-badge gd-badge-neutral" x-text="det.action"></span>
+            </td>
+            <td class="text-xs whitespace-nowrap gd-muted">
+              <time :datetime="isoInstant(det.createdAt)" :title="isoInstant(det.createdAt)" x-text="formatDateTime(det.createdAt)"></time>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div :if="nextBefore()" class="p-4 border-t gd-border">
+      <button
+        type="button" class="gd-btn gd-btn-secondary" @click="loadOlder()"
+        :disabled="loading()"
+      >Load older detections</button>
+    </div>
+  </section>
+
+  <section :if="!hasFiltered()" class="overflow-hidden mb-6 gd-panel">
+    @if(initial.items.length === 0)
+      <EmptyState title="No detections recorded">When enrolled hosts flag a file during upload, mail, scheduled, or real-time scans, detections appear here.</EmptyState>
+    @else
+      <div class="overflow-x-auto">
+        <table class="gd-table">
+          <caption class="sr-only">Newest detections</caption>
+          <DetectionColumns />
+          <tbody>
+            @foreach(initial.items as det)
+              <tr>
+                <td class="font-medium">
+                  <button type="button" class="text-left gd-link" @click="openDetail({{ det.id }}, $event)">{{ det.signature }}</button>
+                  @if(det.sha256)
+                    <div class="mt-0.5 font-mono text-[11px] gd-muted">{{ det.sha256.slice(0, 16) }}...</div>
+                  @endif
+                </td>
+                <td>
+                  <span class="gd-badge {{ severityBadgeClass(det.severity) }}">{{ det.severity }}</span>
+                </td>
+                <td class="text-xs">{{ det.source }}</td>
+                <td>
+                  <a href="/dashboard/hosts?host={{ det.hostId }}#host-detail" class="text-xs gd-link">{{ det.hostName }}</a>
+                </td>
+                <td class="max-w-xs font-mono text-xs truncate" title="{{ det.path }}">{{ det.path }}</td>
+                <td>
+                  <span class="gd-badge gd-badge-neutral">{{ det.action }}</span>
+                </td>
+                <td class="text-xs whitespace-nowrap gd-muted">
+                  <time datetime="{{ isoInstant(det.createdAt) }}" title="{{ isoInstant(det.createdAt) }}">{{ formatDateTime(det.createdAt) }}</time>
+                </td>
+              </tr>
+            @endforeach
+          </tbody>
+        </table>
+      </div>
+      @if(initial.nextBefore)
+        <p class="p-4 text-xs border-t gd-border gd-muted">Showing the newest {{ initial.items.length }} detections. Apply a filter to narrow them, or export CSV for every one.</p>
+      @endif
+    @endif
+  </section>
+
+  <section
+    :if="selectedDetail()" class="p-5 gd-panel" aria-labelledby="detection-detail-title"
+    @keydown.escape="closeDetail()"
+  >
+    <div class="flex items-center justify-between mb-4">
+      <h2
+        id="detection-detail-title" tabindex="-1" class="font-semibold text-base"
+        x-text="selectedDetail()?.detection?.signature || 'Detection detail'"
+      ></h2>
+      <button type="button" class="gd-btn gd-btn-secondary" @click="closeDetail()">Close</button>
+    </div>
+    <dl class="grid gap-3 grid-cols-1 md:grid-cols-2 text-sm">
+      <div>
+        <dt class="text-xs gd-muted">Path</dt>
+        <dd class="mt-1 font-mono text-xs" x-text="selectedDetail()?.detection?.path"></dd>
+      </div>
+      <div>
+        <dt class="text-xs gd-muted">SHA-256</dt>
+        <dd class="mt-1 break-all font-mono text-xs" x-text="selectedDetail()?.detection?.sha256 || 'n/a'"></dd>
+      </div>
+      <div>
+        <dt class="text-xs gd-muted">Host</dt>
+        <dd class="mt-1" x-text="selectedDetail()?.host?.name || 'unknown'"></dd>
+      </div>
+      <div>
+        <dt class="text-xs gd-muted">Related WAF events in window</dt>
+        <dd class="mt-1" x-text="(selectedDetail()?.relatedWaf || []).length"></dd>
+      </div>
+    </dl>
+  </section>
 @endif
 @endsection

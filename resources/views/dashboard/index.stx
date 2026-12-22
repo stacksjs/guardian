@@ -1,6 +1,6 @@
 @extends('dashboard')
 @section('content')
-<script server>
+  <script server>
 import { getOverviewData } from '../../../app/Guardian/operator/overview'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { severityBadgeClass } from '../../functions/severity'
@@ -12,6 +12,7 @@ const pageTitle = 'Overview'
 const navKey = 'overview'
 const { data: initialOverview, loadError } = loadPageData('fleet overview figures', () => getOverviewData())
 </script>
+
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 
@@ -53,9 +54,15 @@ async function refreshOverview(): Promise<void> {
 
 <PageHeader title="Fleet overview" description="Combined security posture across file scanning, host checks, CVE exposure, and web firewall.">
   <div class="flex flex-wrap gap-2 items-center">
-    <a href="/api/operator/health" class="gd-badge" :class="healthStatus() === 'ok' ? 'gd-badge-ok' : (healthStatus() === 'degraded' ? 'gd-badge-warn' : 'gd-badge-neutral')" x-text="'Health: ' + healthStatus()">Health: checking</a>
+    <a
+      href="/api/operator/health" class="gd-badge" :class="healthStatus() === 'ok' ? 'gd-badge-ok' : (healthStatus() === 'degraded' ? 'gd-badge-warn' : 'gd-badge-neutral')"
+      x-text="'Health: ' + healthStatus()"
+    >Health: checking</a>
     <a href="/api/operator/reports/posture?format=markdown" class="gd-btn gd-btn-secondary">Posture report</a>
-    <button type="button" class="gd-btn gd-btn-secondary" @click="refreshOverview()" :disabled="refreshing()">
+    <button
+      type="button" class="gd-btn gd-btn-secondary" @click="refreshOverview()"
+      :disabled="refreshing()"
+    >
       <i aria-hidden="true" class="h-4 w-4 i-hugeicons-refresh"></i>
       <span x-text="refreshing() ? 'Refreshing...' : 'Refresh'">Refresh</span>
     </button>
@@ -151,23 +158,33 @@ async function refreshOverview(): Promise<void> {
         </div>
         <dl class="space-y-3 text-sm">
           <div class="flex items-center justify-between">
-            <dt><span class="gd-badge gd-badge-healthy">Healthy</span></dt>
+            <dt>
+              <span class="gd-badge gd-badge-healthy">Healthy</span>
+            </dt>
             <dd class="font-semibold">{{ initialOverview.hostStates.healthy }}</dd>
           </div>
           <div class="flex items-center justify-between">
-            <dt><span class="gd-badge gd-badge-warn">Attention</span></dt>
+            <dt>
+              <span class="gd-badge gd-badge-warn">Attention</span>
+            </dt>
             <dd class="font-semibold">{{ initialOverview.hostStates.attention }}</dd>
           </div>
           <div class="flex items-center justify-between">
-            <dt><span class="gd-badge gd-badge-critical">Critical</span></dt>
+            <dt>
+              <span class="gd-badge gd-badge-critical">Critical</span>
+            </dt>
             <dd class="font-semibold">{{ initialOverview.hostStates.critical }}</dd>
           </div>
           <div class="flex items-center justify-between">
-            <dt><span class="gd-badge gd-badge-stale">Stale</span></dt>
+            <dt>
+              <span class="gd-badge gd-badge-stale">Stale</span>
+            </dt>
             <dd class="font-semibold">{{ initialOverview.hostStates.stale }}</dd>
           </div>
           <div class="flex items-center justify-between">
-            <dt><span class="gd-badge gd-badge-neutral">Revoked</span></dt>
+            <dt>
+              <span class="gd-badge gd-badge-neutral">Revoked</span>
+            </dt>
             <dd class="font-semibold">{{ initialOverview.hostStates.revoked }}</dd>
           </div>
         </dl>
@@ -224,7 +241,9 @@ async function refreshOverview(): Promise<void> {
                 <td class="font-medium">{{ feed.name }}</td>
                 <td class="font-mono text-xs">{{ feed.version || 'unversioned' }}</td>
                 <td class="text-xs gd-muted">{{ feed.ageHours === null ? 'never' : `${feed.ageHours}h ago` }}</td>
-                <td><span class="gd-badge {{ feed.enabled ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ feed.enabled ? 'Enabled' : 'Off' }}</span></td>
+                <td>
+                  <span class="gd-badge {{ feed.enabled ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ feed.enabled ? 'Enabled' : 'Off' }}</span>
+                </td>
               </tr>
             @endforeach
           </tbody>

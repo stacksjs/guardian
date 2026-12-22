@@ -1,6 +1,6 @@
 @extends('tray-shell')
 @section('body')
-<script client>
+  <script client>
 interface DesktopStatus {
   hostname: string
   trayState: 'protected' | 'attention' | 'scanning'
@@ -154,12 +154,21 @@ useEventListener('focus', () => {
         <span class="text-xs" style="color: var(--muted);" x-text="status()?.hostname || 'This Mac'">This Mac</span>
       </div>
     </div>
-    <span data-stat="protection-state" class="tray-pill" :class="status()?.trayState === 'protected' ? 'tray-pill-ok' : 'tray-pill-warn'" x-text="protectionLabel()">Checking protection...</span>
+    <span
+      data-stat="protection-state" class="tray-pill" :class="status()?.trayState === 'protected' ? 'tray-pill-ok' : 'tray-pill-warn'"
+      x-text="protectionLabel()"
+    >Checking protection...</span>
   </header>
 
-  <div role="status" :if="statusError()" class="text-xs tray-pill tray-pill-danger" x-text="statusError()"></div>
+  <div
+    role="status" :if="statusError()" class="text-xs tray-pill tray-pill-danger"
+    x-text="statusError()"
+  ></div>
 
-  <div role="alert" :if="status()?.protection.coverage === 'baseline'" data-stat="coverage" class="text-xs tray-pill tray-pill-danger" x-text="'Malware detection is off: ' + (status()?.protection.degradedReason ?? 'no signature database')"></div>
+  <div
+    role="alert" :if="status()?.protection.coverage === 'baseline'" data-stat="coverage"
+    class="text-xs tray-pill tray-pill-danger" x-text="'Malware detection is off: ' + (status()?.protection.degradedReason ?? 'no signature database')"
+  ></div>
 
   <div class="space-y-2 text-xs tray-card">
     <div class="flex items-center justify-between">
@@ -185,13 +194,19 @@ useEventListener('focus', () => {
     <div data-stat="last-scan" class="mt-1 font-medium" x-text="lastScanLabel()">Checking...</div>
   </div>
 
-  <button type="button" data-action="quick-scan" class="tray-btn tray-btn-primary" @click="runQuickScan()" :disabled="scanning()">
+  <button
+    type="button" data-action="quick-scan" class="tray-btn tray-btn-primary"
+    @click="runQuickScan()" :disabled="scanning()"
+  >
     <span x-text="scanning() ? 'Running Quick Scan...' : 'Quick Scan'">Quick Scan</span>
   </button>
 
   <div class="flex gap-2 items-center justify-between text-xs">
     <a href="/dashboard" class="text-center tray-btn tray-btn-secondary">Open Guardian</a>
-    <button type="button" data-action="refresh" class="tray-btn tray-btn-secondary" @click="refreshStatus()">Refresh</button>
+    <button
+      type="button" data-action="refresh" class="tray-btn tray-btn-secondary"
+      @click="refreshStatus()"
+    >Refresh</button>
   </div>
 </section>
 @endsection

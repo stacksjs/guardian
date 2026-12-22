@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { oneLineTags } from '../support/render'
 
 const root = path.resolve(import.meta.dir, '../../resources/views')
 const pages = [
@@ -10,7 +11,7 @@ const pages = [
 
 /** The source of a dashboard page, without its scripts. */
 function markup(page: string): string {
-  return readFileSync(path.join(root, page), 'utf8').replace(/<script\b[\s\S]*?<\/script>/g, '')
+  return oneLineTags(readFileSync(path.join(root, page), 'utf8').replace(/<script\b[\s\S]*?<\/script>/g, ''))
 }
 
 /** The text fields of the markup that sit outside every form. */

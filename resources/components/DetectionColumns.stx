@@ -1,6 +1,6 @@
 {{-- The column headings of a list of detections. The detections page draws the newest detections on
-  the server and filtered ones in the browser; both tables take their columns from here, and their
-  rows draw the same cells in the same order. --}}
+the server and filtered ones in the browser; both tables take their columns from here, and their
+rows draw the same cells in the same order. --}}
 <thead>
   <tr>
     <th scope="col">Signature</th>
