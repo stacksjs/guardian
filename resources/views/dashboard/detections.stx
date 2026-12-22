@@ -1,6 +1,7 @@
 @extends('dashboard')
 @section('content')
   <script server>
+import { HttpError } from '@stacksjs/error-handling'
 import { getDetectionDetail, listDetections } from '../../../app/Guardian/operator/detections'
 import { loadPageData } from '../../../app/Guardian/page-load'
 import { pageQuery, queryId } from '../../../app/Guardian/page-query'
@@ -12,20 +13,25 @@ definePageMeta({ middleware: ['auth', 'viewer'] })
 
 const pageTitle = 'Detections'
 const navKey = 'detections'
-const { data: initial, loadError } = loadPageData('detections', () => listDetections())
-
-// `?id=<detection>` opens that detection, as incidents and risk deductions link to it.
+// `?id=<detection>` opens that detection, as incidents and risk deductions link to it. Only one
+// that is gone is reported as gone: a database that cannot be read is the page's load error.
 const requestedDetectionId = queryId(pageQuery().id)
-let openedDetection: ReturnType<typeof getDetectionDetail> | null = null
-let missingDetectionId: number | null = null
-if (requestedDetectionId) {
+function openRequested(): ReturnType<typeof getDetectionDetail> | null {
+  if (!requestedDetectionId)
+    return null
   try {
-    openedDetection = getDetectionDetail(requestedDetectionId)
+    return getDetectionDetail(requestedDetectionId)
   }
-  catch {
-    missingDetectionId = requestedDetectionId
+  catch (error) {
+    if (error instanceof HttpError && error.status === 404)
+      return null
+    throw error
   }
 }
+const { data: page, loadError } = loadPageData('detections', () => ({ initial: listDetections(), opened: openRequested() }))
+const initial = page?.initial
+const openedDetection = page?.opened ?? null
+const missingDetectionId = page && requestedDetectionId && !openedDetection ? requestedDetectionId : null
 defineClientPayload({ openedDetection, missingDetectionId })
 </script>
 
