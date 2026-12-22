@@ -229,9 +229,9 @@ function promLabels(labels: Record<string, string>): string {
 export function renderPrometheusMetrics(nowMs = Date.now()): string {
   const overview = getOverviewData(nowMs)
   // Counted by the database, so a scrape costs one row per label set, not one per event.
-  const detections = db.selectFrom('detections').selectRaw(raw`severity, source, count(*) AS n`).groupBy('severity', 'source').get() as Array<{ severity?: string | null, source?: string | null, n: number | string }>
-  const exposures = db.selectFrom('cve_exposures').selectRaw(raw`kev, count(*) AS n`).groupBy('kev').get() as Array<{ kev?: boolean | number | null, n: number | string }>
-  const wafEvents = db.selectFrom('waf_events').selectRaw(raw`action, count(*) AS n`).groupBy('action').get() as Array<{ action?: string | null, n: number | string }>
+  const detections = db.selectFrom('detections').select(raw`severity, source, count(*) AS n`).groupBy('severity', 'source').get() as Array<{ severity?: string | null, source?: string | null, n: number | string }>
+  const exposures = db.selectFrom('cve_exposures').select(raw`kev, count(*) AS n`).groupBy('kev').get() as Array<{ kev?: boolean | number | null, n: number | string }>
+  const wafEvents = db.selectFrom('waf_events').select(raw`action, count(*) AS n`).groupBy('action').get() as Array<{ action?: string | null, n: number | string }>
   const feeds = db.selectFrom('signature_feeds').selectAll().get() as Array<Record<string, unknown>>
 
   const lines: string[] = []
