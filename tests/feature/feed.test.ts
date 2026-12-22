@@ -166,6 +166,12 @@ async function fixtureFeeds(ctx: { feedsDir: string }): Promise<void> {
   cpSync(join(CVE_FIXTURES, 'osv-npm.zip'), join(ctx.feedsDir, 'osv/npm/all.zip'))
 }
 
+/** Wait until zav would stamp an index compiled now with a newer version: a version is its compile time in seconds. */
+async function untilNewerThan(version: number): Promise<void> {
+  while (Math.floor(Date.now() / 1000) <= version)
+    await Bun.sleep(20)
+}
+
 beforeAll(async () => {
   writeFileSync(join(work, 'seed'), seed, { mode: 0o600 })
   process.env[SIGNING_KEY_ENV] = join(work, 'seed')
@@ -575,7 +581,7 @@ describe.skipIf(!HAVE_ARTIFACTS)('CVE index distribution', () => {
     // 4. Wait past the compile second, so a republish would carry a newer version, then run the
     //    job again over unchanged feeds: nothing new is published and the host gets 304.
     firstEtag = (await asHost('/api/feeds/cve/manifest')).headers.get('etag')!
-    await Bun.sleep(1100)
+    await untilNewerThan((first as { version: number }).version)
     const second = await runScheduledCveRebuild({ zav: ZAV, workDir, fetchFeeds: fixtureFeeds, log })
     expect(second).toMatchObject({ status: 'unchanged', version: (first as { version: number }).version })
     expect(log.lines.at(-1)).toContain('unchanged')
@@ -614,7 +620,7 @@ describe.skipIf(!HAVE_ARTIFACTS)('CVE index distribution', () => {
 
   it('publishes a newer version when the feeds change, and the host moves to it', async () => {
     const before = readFileSync(publishedBlobPath('cve').path)
-    await Bun.sleep(1100)
+    await untilNewerThan(Number(SignatureFeed.where('kind', 'cve').orderByDesc('id').first()!.version))
     const fewer = async (ctx: { feedsDir: string }) => {
       await fixtureFeeds(ctx)
       rmSync(join(ctx.feedsDir, 'nvd'), { recursive: true, force: true })
