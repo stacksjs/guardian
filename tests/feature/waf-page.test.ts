@@ -64,6 +64,17 @@ describe('the WAF page and the zig-waf controller', () => {
     expect(page).toContain('Generated config for shop.example')
     expect(page).toContain('ctl:ruleRemoveById=941100')
     expect(page).not.toMatch(/Ed25519 signed|Valid SecLang|waf-seclang-source/)
+    // Recording an exclusion leads here: the change to review, still there after a reload.
+    const recorded = await renderAt('/dashboard/waf?tab=wizard&recorded=shop.example')
+    expect(clientValue(recorded, 'openTab')).toBe('wizard')
+    // The browser reads this even with no filter: an undefined value would never reach it.
+    expect(clientValue(recorded, 'filteredSite')).toBeNull()
+    expect(clientValue(await renderAt('/dashboard/waf?site=shop.example'), 'filteredSite')).toBe('shop.example')
+    expect(recorded).toContain('Exclusion recorded for shop.example')
+    expect(recorded).toContain('ruleId: 941100,')
+    // A site with no exclusion, or no site at all, has no change to show.
+    expect(await renderAt('/dashboard/waf?tab=wizard&recorded=unknown.example')).not.toContain('Exclusion recorded for')
+    expect(page).not.toContain('Exclusion recorded for')
     // The impact preview is worked out from the recorded events, not given a fixed risk.
     expect(page).not.toMatch(/low risk|Blast radius preview/)
     expect((clientValue(page, 'exclusionSamples') as unknown[])[0]).toEqual({ site: 'shop.example', ruleId: 941100, path: '/editor', action: 'logged' })

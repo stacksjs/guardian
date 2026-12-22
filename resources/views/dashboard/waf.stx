@@ -7,7 +7,7 @@ import { pageAccess } from '../../../app/Guardian/page-access'
 import { loadPageDataAsync } from '../../../app/Guardian/page-load'
 import { pageQuery, queryText } from '../../../app/Guardian/page-query'
 import { renderWafConsoleSections } from '../../../app/Guardian/waf-console-adapter'
-import { renderWafConfig } from '../../../app/Guardian/waf-enforcement'
+import { renderExclusionConfigPatch, renderWafConfig } from '../../../app/Guardian/waf-enforcement'
 import { formatDateTime, isoInstant } from '../../functions/format'
 
 // Fleet data is rendered here, on the server: only a signed-in operator, viewer or auditor sees it.
@@ -42,6 +42,11 @@ const siteConfigs = wafData.sites.map((site) => {
   })
   return { site: site.site, mode: site.mode, exclusionCount: site.exclusions.length, config: rendered.config, warnings: rendered.warnings }
 })
+// `?tab=wizard&recorded=<site>` is where recording an exclusion leads: the config change to review,
+// written from everything recorded for the site, so it is still there after a reload.
+const recordedSite = pageQuery().tab === 'wizard' ? wafData.sites.find(site => site.site === queryText(pageQuery().recorded, 253) && site.exclusions.length > 0) : undefined
+const recorded = recordedSite ? { site: recordedSite.site, patch: renderExclusionConfigPatch(recordedSite).securityTsSnippet } : null
+const openTab = fleetOpened ? 'fleet' : pageQuery().tab === 'wizard' ? 'wizard' : 'sites'
 const fleetHref = `/dashboard/waf?tab=fleet${siteFilter ? `&site=${encodeURIComponent(siteFilter)}` : ''}`
 
 // Site names and request paths come from traffic hitting the protected sites,
@@ -66,19 +71,18 @@ const wafTargets = wafData.sites.map(site => ({
 }))
 // Which controls to offer: the API still decides, on every request.
 const { canMutate } = await pageAccess()
-defineClientPayload({ canMutate, wafTargets, fleetOpened, exclusionSamples, eventWindow: WAF_EVENT_WINDOW })
+defineClientPayload({ canMutate, wafTargets, openTab, filteredSite: siteFilter ?? null, exclusionSamples, eventWindow: WAF_EVENT_WINDOW })
 </script>
 
 <script client>
 import { errorText, operatorApi } from '../../functions/operator-api'
 import { exclusionImpact } from '../../functions/waf-exclusion'
 
-const activeTab = state<'sites' | 'events' | 'rulesets' | 'wizard' | 'fleet'>(fleetOpened ? 'fleet' : 'sites')
+const activeTab = state<'sites' | 'events' | 'rulesets' | 'wizard' | 'fleet'>(openTab)
 const wizardSite = state('')
 const wizardRuleId = state('')
 const wizardPath = state('')
 const wizardReason = state('')
-const generatedPatch = state('')
 
 // What the exclusion being typed would have done to the site's recorded events.
 const impact = derived(() => exclusionImpact(exclusionSamples, { site: wizardSite(), ruleId: wizardRuleId(), pathPattern: wizardPath() }))
@@ -177,7 +181,9 @@ function moveBetweenTabs(event: KeyboardEvent): void {
     activeTab.set(section)
 }
 
-function prefillWizard(siteIndex: number, ruleIndex: number): void {
+const wizardReasonField = useFocus('#wiz-reason')
+
+async function prefillWizard(siteIndex: number, ruleIndex: number): Promise<void> {
   const target = wafTargets[siteIndex]
   const rule = target?.rules[ruleIndex]
   if (!target || !rule)
@@ -187,6 +193,9 @@ function prefillWizard(siteIndex: number, ruleIndex: number): void {
   wizardPath.set(rule.pathPattern)
   wizardReason.set('')
   activeTab.set('wizard')
+  // The button that was pressed is on the section just hidden: the reason is what is left to type.
+  await nextTick()
+  wizardReasonField.focus()
 }
 
 async function submitExclusion(): Promise<void> {
@@ -196,7 +205,7 @@ async function submitExclusion(): Promise<void> {
     const site = wizardSite().trim()
     if (!site)
       throw new Error('Site is required.')
-    const data = await operatorApi<{ patch?: { securityTsSnippet?: string } }>(`/api/operator/waf/sites/${encodeURIComponent(site)}/exclusions`, {
+    await operatorApi(`/api/operator/waf/sites/${encodeURIComponent(site)}/exclusions`, {
       method: 'POST',
       json: {
         ruleId: Number(wizardRuleId()),
@@ -204,8 +213,9 @@ async function submitExclusion(): Promise<void> {
         reason: wizardReason().trim(),
       },
     })
-    generatedPatch.set(data.patch?.securityTsSnippet || '')
-    message.set(`Exclusion recorded for ${site}. Apply the reviewed config/security.ts patch below.`)
+    // Loads the page again: the sites, their checklists and their generated config hold the exclusion
+    // too now, and the change to review is drawn with them. A filter to another site would hide it.
+    await navigate(`/dashboard/waf?tab=wizard&recorded=${encodeURIComponent(site)}${filteredSite === site ? `&site=${encodeURIComponent(site)}` : ''}`)
   }
   catch (err) {
     errorMsg.set(errorText(err, 'Unable to create exclusion.'))
@@ -355,7 +365,7 @@ async function rollbackSite(siteIndex: number): Promise<void> {
               <h3 class="mb-2 font-semibold text-xs">Mode graduation checklist</h3>
               <ul class="space-y-2 text-xs">
                 @foreach(site.checklist.items as item)
-                  <li class="flex gap-2 items-center justify-between">
+                  <li class="flex flex-wrap gap-x-2 gap-y-1 items-center justify-between">
                     <span>{{ item.label }}</span>
                     <span class="gd-badge {{ item.passed ? 'gd-badge-ok' : 'gd-badge-neutral' }}">{{ item.detail }}</span>
                   </li>
@@ -503,6 +513,13 @@ async function rollbackSite(siteIndex: number): Promise<void> {
   id="waf-panel-wizard" role="tabpanel" aria-labelledby="waf-tab-wizard"
   tabindex="0" :if="activeTab() === 'wizard'" class="space-y-4"
 >
+  @if(recorded)
+    <section class="p-5 gd-panel" aria-labelledby="recorded-exclusion-title">
+      <h2 id="recorded-exclusion-title" class="font-semibold text-base">Exclusion recorded for {{ recorded.site }}</h2>
+      <p class="mt-1 text-xs gd-muted">Review this config/security.ts change and apply it to the site. It holds every exclusion recorded for it, the newest included.</p>
+      <pre class="overflow-x-auto mt-4 p-4 font-mono text-xs rounded-lg gd-surface" aria-label="Config change for {{ recorded.site }}">{{ recorded.patch }}</pre>
+    </section>
+  @endif
   <section class="p-5 gd-panel" aria-labelledby="exclusion-impact-title">
     <h2 id="exclusion-impact-title" class="font-semibold text-base">What the exclusion would match</h2>
     <p class="mt-1 text-sm" role="status" x-text="impactText()"></p>
@@ -550,7 +567,6 @@ async function rollbackSite(siteIndex: number): Promise<void> {
         <button type="submit" class="gd-btn gd-btn-primary" :disabled="!canMutate">Generate reviewed exclusion patch</button>
       </div>
     </form>
-    <pre :if="generatedPatch()" class="overflow-x-auto mt-4 p-4 font-mono text-xs rounded-lg gd-surface" x-text="generatedPatch()"></pre>
   </section>
 </div>
 
