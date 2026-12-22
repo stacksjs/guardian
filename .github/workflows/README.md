@@ -9,7 +9,7 @@ This folder contains the following GitHub Actions. Every action is pinned to a c
   - Test on Postgres: the app's suite again, on the Postgres server pantry installs and starts
   - Engine Integration: builds `zav` and `libzav` from zig-anti-virus and runs the suites that call them, on Linux
   - macOS Desktop: the same engine build, then the desktop, FSEvents and Endpoint Security suites, on macOS
-- [Release][Release]: on a `v*` tag, creates the GitHub release once the `release` environment approves it. Guardian publishes no npm packages.
+- [Release][Release]: on a `v*` tag, creates the GitHub release once a reviewer of the `release` environment approves it, and refuses to run while that environment has none. Guardian publishes no npm packages.
 - [Labeler][Labeler]: labels pull requests from `.github/labeler.yml`
 - [Deploy][Deploy]: deploys each green push to `main` with `buddy deploy`. A manual run deploys `main` only.
 - [Preview][Preview]: deploys a pull request labelled `preview` to `pr-<number>.<preview domain>` with `buddy deploy:preview`, comments the URL, and removes it when the pull request closes or loses the label

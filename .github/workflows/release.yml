@@ -2,9 +2,9 @@ name: Release
 
 # Guardian publishes no npm packages (every package.json is private and
 # config/library.ts sets `releaseable: false`), so a release is the GitHub
-# release alone. It waits on the `release` environment: give that environment
-# required reviewers, because AGENTS.md requires the maintainer to approve
-# each release.
+# release alone. It waits on the `release` environment, whose required reviewers
+# approve each one, as AGENTS.md asks. GitHub makes an environment nobody set up
+# on first use, with no reviewers, so the first step refuses to go on without.
 
 on:
   push:
@@ -36,6 +36,16 @@ jobs:
       accepted: ${{ steps.library.outputs.accepted }}
       tag: ${{ steps.tag.outputs.tag }}
     steps:
+      - name: Require an approver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length') || reviewers=0
+          if ! [ "$reviewers" -gt 0 ] 2>/dev/null; then
+            echo '::error::Nobody has to approve this release. Add required reviewers to the `release` environment in the repository settings, then run it again.'
+            exit 1
+          fi
       # Always execute the current verifier. Historical source is retained data.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
