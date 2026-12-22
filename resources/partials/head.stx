@@ -13,6 +13,7 @@ kept out of search results and carry no canonical, social or structured
 data, which would describe the public site on a page nobody else can open. --}}
 <script server>
 import { config } from '@stacksjs/config'
+import { APP_PALETTE } from '../theme/palette'
 
 interface InheritedContext {
   pageTitle?: string
@@ -90,8 +91,8 @@ const structuredData = JSON.stringify({
 <title>{{ headTitle }}</title>
 <meta name="description" content="{{ headDescription }}">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#171c19" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="{{ APP_PALETTE.canvas.light }}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="{{ APP_PALETTE.canvas.dark }}" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
