@@ -93,7 +93,7 @@ describe('native @zig-utils/anti-virus FFI and macOS FSEvents integration (#51)'
       await service.start()
       expect(service.getWatchMode()).toBe('zav-fsevents')
 
-      await Bun.sleep(80)
+      // The stream delivers everything from its creation on, so nothing written now is missed.
       const dropPath = path.join(watchedDir, 'eicar-drop.bin')
       const started = performance.now()
       fs.writeFileSync(dropPath, EICAR_TEST_STRING)

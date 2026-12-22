@@ -62,6 +62,41 @@ function makeZip(filename: string, content: Uint8Array): Uint8Array {
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
 }
 
+/**
+ * `guardian watch` over `dir`, once it is known to see changes there. The system attaches a watcher
+ * at its own pace, so a clean file is written again until the command says it scanned one: only then
+ * is a file dropped once sure to be seen.
+ */
+async function watchLive(dir: string, options: Parameters<typeof runWatchCommand>[1], ctx: Parameters<typeof runWatchCommand>[2]) {
+  const scans: string[] = []
+  const controller = new AbortController()
+  const result = runWatchCommand([dir], { ...options, json: true, debounceMs: 50, signal: controller.signal }, {
+    ...ctx,
+    stdout: line => scans.push((JSON.parse(line) as { path: string }).path),
+  })
+  const scanned = async (file: string, whileWaiting?: () => void): Promise<void> => {
+    const deadline = Date.now() + 15_000
+    while (!scans.includes(file)) {
+      if (Date.now() > deadline) {
+        controller.abort()
+        await result
+        throw new Error(`${file} was not scanned within 15 seconds`)
+      }
+      whileWaiting?.()
+      await Bun.sleep(100)
+    }
+  }
+  const probe = path.join(dir, 'probe.txt')
+  await scanned(probe, () => fs.writeFileSync(probe, `${Date.now()}\n`))
+  return {
+    scanned,
+    stop: () => {
+      controller.abort()
+      return result
+    },
+  }
+}
+
 describe('@guardian/cli commands', () => {
   let tmpDir: string
   let dataDir: string
@@ -187,24 +222,11 @@ describe('@guardian/cli commands', () => {
   it('watches a folder and detects a newly dropped EICAR file live', async () => {
     const watchDir = path.join(tmpDir, 'watched')
     fs.mkdirSync(watchDir, { recursive: true })
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 3000)
-
-    const watchPromise = runWatchCommand([watchDir], {
-      json: true,
-      quarantine: true,
-      debounceMs: 50,
-      maxEvents: 1,
-      signal: controller.signal,
-    }, { dataDir })
-
-    // Give fs.watch a brief moment to attach, then drop EICAR
-    await Bun.sleep(100)
+    const watching = await watchLive(watchDir, { quarantine: true }, { dataDir })
     const dropped = path.join(watchDir, 'live-eicar.com')
     fs.writeFileSync(dropped, EICAR_TEST_STRING, 'ascii')
-
-    const res = await watchPromise
-    clearTimeout(timer)
+    await watching.scanned(dropped)
+    const res = await watching.stop()
     expect(res.exitCode).toBe(2)
     expect(res.data.detections.length).toBeGreaterThanOrEqual(1)
     expect(res.data.detections[0]?.signature).toBe(EICAR_SIGNATURE)
@@ -764,12 +786,12 @@ describe('watching folders', () => {
       return new Response(JSON.stringify({ created: 1, replayed: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }) as unknown as typeof fetch
     try {
-      const watching = runWatchCommand([watched], { report: true, debounceMs: 50, maxEvents: 2 }, { dataDir: dir, fetchImpl })
-      await Bun.sleep(100)
-      fs.writeFileSync(path.join(watched, 'clean.txt'), 'nothing here\n')
-      await Bun.sleep(150)
-      fs.writeFileSync(path.join(watched, 'eicar.com'), EICAR_TEST_STRING, 'ascii')
-      const res = await watching
+      // It has scanned a clean file by the time it is live, and says nothing of it to the server.
+      const watching = await watchLive(watched, { report: true }, { dataDir: dir, fetchImpl })
+      const dropped = path.join(watched, 'eicar.com')
+      fs.writeFileSync(dropped, EICAR_TEST_STRING, 'ascii')
+      await watching.scanned(dropped)
+      const res = await watching.stop()
       expect(res.exitCode).toBe(2)
       expect(res.data.reported).toEqual({ sent: 1, queued: 0, failed: 0 })
       expect(sent).toHaveLength(1)
@@ -786,6 +808,8 @@ describe('watching folders', () => {
       env: { ...process.env, GUARDIAN_DATA_DIR: path.join(dir, '.guardian') },
       stdout: 'pipe',
       stderr: 'pipe',
+      timeout: 60_000,
+      killSignal: 'SIGKILL',
     })
     try {
       // It says so on stderr once it is watching; before that there is nothing to interrupt.

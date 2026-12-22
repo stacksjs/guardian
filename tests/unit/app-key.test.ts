@@ -34,6 +34,7 @@ describe('the production session cookie', () => {
       stdout: 'pipe',
       stderr: 'pipe',
       timeout: 60_000,
+      killSignal: 'SIGKILL',
     })
     return JSON.parse(run.stdout.toString().trim().split('\n').at(-1)!) as { secure?: boolean }
   }
