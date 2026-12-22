@@ -49,4 +49,19 @@ describe('rate limits that count the caller, not the address it shares', () => {
     expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
     expect((await http.get('/api/operator/me', { actingAs: second })).status).toBe(200)
   }, 60_000)
+
+  it('limits the operator host routes outside /api/operator per account, and keeps their secrets out of caches', async () => {
+    const operator = await User.create({ name: 'Rate Limited Operator', email: 'limit-op@example.test', password: 'password-for-limits' }) as { id: number }
+    if (!await findRole('admin', 'web'))
+      await createRole('admin', 'web')
+    await assignRole(operator.id, 'admin', 'web')
+    const { hostId } = enrolHost({ token: createEnrolmentToken('limit-rotate'), name: 'limit-rotate', platform: 'linux', role: 'server' })
+    const minted = await http.post('/api/hosts/enrolment-tokens', { actingAs: operator, body: { label: 'limits' } })
+    expect(minted.status).toBeLessThan(300)
+    expect(minted.headers.get('cache-control')).toContain('no-store')
+    const rotate = () => http.post(`/api/hosts/${hostId}/rotate`, { actingAs: operator })
+    const limited = await requestsUntilLimited(rotate, 700)
+    expect(limited).toBeGreaterThan(0)
+    expect(limited).toBeLessThanOrEqual(600)
+  }, 60_000)
 })

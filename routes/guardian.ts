@@ -18,11 +18,13 @@ const ADDRESS_LIMIT = 6000
 route.post('/hosts/enrol', 'Actions/Guardian/EnrolHostAction').parseBody(false).skipCsrf().rateLimit(10, 'minute')
 
 // Operator actions: signed-in accounts holding the operator role (app/Middleware/Operator.ts).
-route.post('/hosts/enrolment-tokens', 'Actions/Guardian/CreateEnrolmentTokenAction').parseBody(false).middleware('auth').middleware('operator')
+// They sit outside `/api/operator`, so they name what that prefix sets for its own routes
+// (app/Routes.ts): a limit per account, and no cached copy of the token or credential returned.
+route.post('/hosts/enrolment-tokens', 'Actions/Guardian/CreateEnrolmentTokenAction').parseBody(false).middleware('cache.headers:no_store').middleware('throttle:600,1').middleware('auth').middleware('operator')
 
-route.post('/hosts/{id}/rotate', 'Actions/Guardian/RotateHostCredentialAction').middleware('auth').middleware('operator')
+route.post('/hosts/{id}/rotate', 'Actions/Guardian/RotateHostCredentialAction').middleware('cache.headers:no_store').middleware('throttle:600,1').middleware('auth').middleware('operator')
 
-route.post('/hosts/{id}/revoke', 'Actions/Guardian/RevokeHostAction').middleware('auth').middleware('operator')
+route.post('/hosts/{id}/revoke', 'Actions/Guardian/RevokeHostAction').middleware('cache.headers:no_store').middleware('throttle:600,1').middleware('auth').middleware('operator')
 
 // Ingest (enrolled hosts).
 route.post('/ingest/heartbeat', 'Actions/Guardian/HeartbeatAction').parseBody(false).middleware('host').rateLimit(ADDRESS_LIMIT, 'minute')
