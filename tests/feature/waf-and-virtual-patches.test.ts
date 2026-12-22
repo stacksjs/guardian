@@ -5,7 +5,7 @@ import * as path from 'node:path'
 import { listAuditLogs } from '../../app/Guardian/audit'
 import { getWafOverview } from '../../app/Guardian/operator/waf'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestCveExposure, ingestWafEvents } from '../../app/Guardian/ingest'
-import { approveVirtualPatch, proposeVirtualPatchesForHost, rollbackVirtualPatch } from '../../app/Guardian/virtual-patch'
+import { approveVirtualPatch, listVirtualPatches, proposeVirtualPatchesForHost, rollbackVirtualPatch } from '../../app/Guardian/virtual-patch'
 import {
   addSiteExclusion,
   escapeSecLang,
@@ -95,7 +95,7 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
       },
     })
     controllerUrl = `http://127.0.0.1:${server.port}`
-  })
+  }, 60_000)
 
   afterAll(() => {
     server?.stop(true)
@@ -186,23 +186,24 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
     const rolled = await approveVirtualPatch(first!.id, 'ops@example.com', '  Mitigate KEV until upgrade ', controller)
     expect(rolled.status).toBe('rolled_out')
     expect(rolled.approvedBy).toBe('ops@example.com')
-    expect(rolled.policyVersion).toBe('4')
+    expect(rolled.policyVersion).toBe('1')
+    expect(rolled.policyName).toMatch(/^site-shop-example-[0-9a-f]{12}$/)
     const both = await approveVirtualPatch(second!.id, 'ops@example.com', 'Mitigate httpd too', controller)
-    expect(both.policyVersion).toBe('5')
+    expect(both.policyVersion).toBe('2')
     // The site's policy holds both patches, so the second did not replace the first.
-    const v5 = publishedPolicies.find(p => p.name === rolled.policyName && p.version === 5)!
-    expect(v5.content).toContain(`id:${first!.ruleId},`)
-    expect(v5.content).toContain(`id:${second!.ruleId},`)
-    expect(assignments.at(-1)).toEqual({ name: rolled.policyName, version: 5, nodeIds: [hostNodeId] })
+    const v2 = publishedPolicies.find(p => p.name === rolled.policyName && p.version === 2)!
+    expect(v2.content).toContain(`id:${first!.ruleId},`)
+    expect(v2.content).toContain(`id:${second!.ruleId},`)
+    expect(assignments.at(-1)).toEqual({ name: rolled.policyName, version: 2, nodeIds: [hostNodeId] })
 
     await expect(rollbackVirtualPatch(rolled.id, 'ops@example.com', ' ', controller)).rejects.toThrow('A reason is required to roll back a virtual patch.')
     const reverted = await rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Package upgraded to 1.24.0-2', controller)
     expect(reverted.status).toBe('rolled_back')
     expect(reverted.rolledBackBy).toBe('ops@example.com')
-    const v6 = publishedPolicies.find(p => p.name === rolled.policyName && p.version === 6)!
-    expect(v6.content).not.toContain(`id:${first!.ruleId},`)
-    expect(v6.content).toContain(`id:${second!.ruleId},`)
-    expect(assignments.at(-1)?.version).toBe(6)
+    const v3 = publishedPolicies.find(p => p.name === rolled.policyName && p.version === 3)!
+    expect(v3.content).not.toContain(`id:${first!.ruleId},`)
+    expect(v3.content).toContain(`id:${second!.ruleId},`)
+    expect(assignments.at(-1)?.version).toBe(3)
 
     const reasons = listAuditLogs({ targetType: 'virtual_patch', limit: 20 })
       .filter(a => a.targetId === String(rolled.id))
@@ -212,6 +213,40 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
 
     await expect(rollbackVirtualPatch(rolled.id, 'ops@example.com', 'Again', controller)).rejects.toThrow(/not rolled out/)
     await expect(approveVirtualPatch(rolled.id, 'ops@example.com', 'Back on', controller)).rejects.toThrow(/cannot be rolled out/)
+  })
+
+  it('keeps two sites whose names look alike in their own policies, and repairs patches an older Guardian stored', async () => {
+    const host = Host.where('node_id', hostNodeId).first()!
+    const controller = { baseUrl: controllerUrl, token: 'ops-token' }
+    const now = new Date().toISOString()
+    const older = (site: string, cveId: string, status: 'proposed' | 'rolled_out', ruleId: number, policyVersion: string | null) => {
+      const uuid = crypto.randomUUID()
+      // Every rule carried id 108100, whatever the row said, and both sites one policy name.
+      db.insertInto('virtual_patches').values({ host_id: host.id as number, cve_id: cveId, package_name: 'nginx', site, policy_name: 'site-a-b-example', policy_version: policyVersion, rule_kind: 'custom_secrule', rule_id: ruleId, sec_rule: `SecRule ARGS "@rx x" "id:108100,phase:2,pass,log,msg:'${cveId}'"`, mode: 'detection', status, reason: 'older', uuid, created_at: now, updated_at: now }).execute()
+      return Number((db.selectFrom('virtual_patches').select(['id']).where('uuid', '=', uuid).first() as { id: number }).id)
+    }
+    latestVersions.set('site-a-b-example', 2)
+    older('a.b.example', 'CVE-2026-1', 'rolled_out', 920270, '1')
+    const dashed = older('a-b.example', 'CVE-2026-2', 'rolled_out', 920270, '2')
+    const second = older('a.b.example', 'CVE-2026-3', 'proposed', 920270, null)
+    const third = older('a-b.example', 'CVE-2026-4', 'proposed', 108100, null)
+
+    // The site that had the name first keeps it, with one rule id per patch.
+    const kept = await approveVirtualPatch(second, 'ops@example.com', 'Second patch', controller)
+    expect(kept).toMatchObject({ policyName: 'site-a-b-example', policyVersion: '3' })
+    const bundle = publishedPolicies.at(-1)!.content
+    expect([...bundle.matchAll(/"id:(\d+),/g)].map(m => m[1])).toEqual(['108100', '108101'])
+    expect(bundle).toContain('CVE-2026-1')
+    expect(kept.secRule).toContain(`"id:${kept.ruleId},`)
+
+    // The other site moves to a policy of its own, taking its patches with it.
+    const moved = await approveVirtualPatch(third, 'ops@example.com', 'Third patch', controller)
+    expect(moved.policyName).toMatch(/^site-a-b-example-[0-9a-f]{12}$/)
+    expect(moved.policyVersion).toBe('1')
+    expect(publishedPolicies.at(-1)!.content).toContain('CVE-2026-2')
+    expect(publishedPolicies.at(-1)!.content).not.toContain('CVE-2026-1')
+    expect(listVirtualPatches().find(p => p.id === dashed)!.policyName).toBe(moved.policyName)
+    expect(moved.policyName.length).toBeLessThanOrEqual(120)
   })
 })
 
