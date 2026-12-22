@@ -281,8 +281,18 @@ export function diffPolicies(before: GuardianPolicy, after: GuardianPolicy): Pol
 
 type PathTest = (normalizedTarget: string) => boolean
 
-/** Compiled exclusion patterns, so a walk over many files builds each one once. */
+/**
+ * Compiled exclusion patterns, so a walk over many files builds each one once. The most recently
+ * used are kept: the policy simulator compiles whatever patterns it is sent, so a cache without a
+ * limit would grow with every request.
+ */
 const compiledPatterns = new Map<string, PathTest>()
+const MAX_COMPILED_PATTERNS = 1024
+
+/** How many compiled patterns are cached now; for tests. */
+export function compiledPatternCount(): number {
+  return compiledPatterns.size
+}
 
 // Glob pieces: a literal character, `?` (one character but `/`), `*` (any run without `/`),
 // `**` (any run at all) and `**/` (any run of whole leading folders, or none).
@@ -435,8 +445,12 @@ export function compileGlob(pattern: string, maxCachedStates = MAX_CACHED_STATES
 
 function compilePattern(pattern: string): PathTest {
   const cached = compiledPatterns.get(pattern)
-  if (cached)
+  if (cached) {
+    // A Map keeps insertion order, so putting it back last marks it as the most recently used.
+    compiledPatterns.delete(pattern)
+    compiledPatterns.set(pattern, cached)
     return cached
+  }
   const normalizedPattern = pattern.replaceAll('\\', '/')
   let test: PathTest
   if (!normalizedPattern.includes('*') && !normalizedPattern.includes('?')) {
@@ -448,6 +462,8 @@ function compilePattern(pattern: string): PathTest {
   else {
     test = compileGlob(normalizedPattern)
   }
+  if (compiledPatterns.size >= MAX_COMPILED_PATTERNS)
+    compiledPatterns.delete(compiledPatterns.keys().next().value!)
   compiledPatterns.set(pattern, test)
   return test
 }

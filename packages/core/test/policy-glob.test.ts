@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { compileGlob, pathExclusions, shouldExcludePath } from '../src/index'
+import { compiledPatternCount, compileGlob, pathExclusions, shouldExcludePath } from '../src/index'
 
 /** The regular expression exclusion globs used to become, kept here as the reference. */
 function referenceMatch(pattern: string, target: string): boolean {
@@ -78,5 +78,11 @@ describe('exclusion globs', () => {
     expect(shouldExcludePath(`${deep}/x`, null, [pattern])).toBe(true)
     expect(shouldExcludePath(deep, null, [`${'*a'.repeat(100)}*c`])).toBe(false)
     expect(performance.now() - started).toBeLessThan(1000)
+  })
+
+  it('keep a limited number of compiled patterns, whatever is asked for', () => {
+    for (let i = 0; i < 3000; i++)
+      expect(shouldExcludePath(`/srv/file-${i}`, null, [`**/file-${i}`])).toBe(true)
+    expect(compiledPatternCount()).toBeLessThanOrEqual(1024)
   })
 })
