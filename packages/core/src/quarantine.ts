@@ -125,11 +125,6 @@ function vaultVersion(bytes: Uint8Array): number | null {
   return version === VAULT_V1 || version === VAULT_V2 ? version : null
 }
 
-/** Check whether a raw on-disk `.quar` blob starts with a `GDQR` vault header this build reads. */
-export function isQuarantineVaultFramed(bytes: Uint8Array): boolean {
-  return vaultVersion(bytes) !== null
-}
-
 function vaultCipher(id: string, nonce: Uint8Array, decrypt: boolean): crypto.Cipheriv | crypto.Decipheriv {
   const key = crypto.createHash('sha256').update(`guardian-quarantine-v2:${id}`, 'utf8').digest()
   return decrypt
@@ -166,6 +161,20 @@ function readFully(fd: number, buffer: Uint8Array, position: number | null): num
 }
 
 /**
+ * Write all of `bytes` to `fd`. One write may take only part of them, as when the disk is nearly
+ * full, and says so only in its return value; the next write then fails with the reason.
+ */
+export function writeFully(fd: number, bytes: Uint8Array, write: (fd: number, bytes: Uint8Array, offset: number) => number = fs.writeSync): void {
+  let written = 0
+  while (written < bytes.byteLength) {
+    const n = write(fd, bytes, written)
+    if (n <= 0)
+      throw new Error('The disk accepted no more data')
+    written += n
+  }
+}
+
+/**
  * Copy the open file `sourceFd` into a new vault blob at `blobPath`, a chunk at a time, and
  * return its size and the SHA-256 of what was read. Only a chunk is held in memory.
  */
@@ -176,8 +185,8 @@ function writeVaultBlob(sourceFd: number, blobPath: string, id: string): { size:
   const out = fs.openSync(blobPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600)
   let size = 0
   try {
-    fs.writeSync(out, Uint8Array.from([...VAULT_PREFIX, VAULT_V2]))
-    fs.writeSync(out, nonce)
+    writeFully(out, Uint8Array.from([...VAULT_PREFIX, VAULT_V2]))
+    writeFully(out, nonce)
     const chunk = new Uint8Array(VAULT_CHUNK_BYTES)
     for (;;) {
       const n = readFully(sourceFd, chunk, null)
@@ -185,12 +194,12 @@ function writeVaultBlob(sourceFd: number, blobPath: string, id: string): { size:
         break
       const plain = chunk.subarray(0, n)
       hasher.update(plain)
-      fs.writeSync(out, cipher.update(plain))
+      writeFully(out, cipher.update(plain))
       size += n
       if (n < chunk.byteLength)
         break
     }
-    fs.writeSync(out, cipher.final())
+    writeFully(out, cipher.final())
     fs.fsyncSync(out)
   }
   finally {
@@ -531,7 +540,7 @@ export class QuarantineStore {
       try {
         try {
           // Written from the blob again, and checked as it is, so what lands is what was held.
-          if (readVaultBlob(record.storedPath, record.id, chunk => fs.writeSync(fd, chunk)) !== record.sha256)
+          if (readVaultBlob(record.storedPath, record.id, chunk => writeFully(fd, chunk)) !== record.sha256)
             throw integrityFailure()
           if (process.getuid?.() === 0 && record.uid !== undefined && record.gid !== undefined)
             fs.fchownSync(fd, record.uid, record.gid)

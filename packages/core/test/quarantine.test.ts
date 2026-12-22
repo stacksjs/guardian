@@ -3,7 +3,9 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import process from 'node:process'
-import { QuarantineStore } from '../src/quarantine'
+import { QuarantineStore, writeFully } from '../src/quarantine'
+import { quarantineDetections } from '../src/quarantine-detections'
+import type { DetectionReport } from '../src/report'
 
 const meta = { signature: 'Test.Signature', source: 'guardian' as const, severity: 'high' as const }
 
@@ -28,7 +30,7 @@ describe('quarantine store safety', () => {
       expect(fs.readFileSync(target, 'utf8')).toBe('not malware')
 
       const fifo = path.join(dir, 'pipe')
-      expect(Bun.spawnSync(['mkfifo', fifo]).exitCode).toBe(0)
+      expect(Bun.spawnSync(['mkfifo', fifo], { timeout: 10_000, killSignal: 'SIGKILL' }).exitCode).toBe(0)
       expect(() => store.quarantineFile(fifo, meta)).toThrow(/Not a regular file/)
       expect(store.list()).toEqual([])
     }
@@ -136,7 +138,7 @@ for (let i = 0; i < Number(count); i++) {
   store.quarantineFile(file, { signature: 'Race', source: 'guardian', severity: 'low' })
 }
 `)
-    const children = ['a', 'b'].map(tag => Bun.spawn(['bun', script, path.join(dir, 'vault'), path.join(dir, `work-${tag}`), tag, String(perProcess)], { stdout: 'ignore', stderr: 'pipe' }))
+    const children = ['a', 'b'].map(tag => Bun.spawn(['bun', script, path.join(dir, 'vault'), path.join(dir, `work-${tag}`), tag, String(perProcess)], { stdout: 'ignore', stderr: 'pipe', timeout: 60_000, killSignal: 'SIGKILL' }))
     try {
       const codes = await Promise.all(children.map(c => c.exited))
       expect(codes).toEqual([0, 0])
@@ -169,6 +171,47 @@ function writeV1Blob(storedPath: string, id: string, plain: Uint8Array): void {
   }
   fs.writeFileSync(storedPath, Buffer.concat([Buffer.from([0x47, 0x44, 0x51, 0x52, 0x00, 0x01]), nonce, body]), { mode: 0o600 })
 }
+
+describe('quarantining what a scan found', () => {
+  const detection = (file: string): DetectionReport => ({ path: file, signature: 'Test', source: 'guardian', severity: 'high', sha256: '', action: 'reported' })
+
+  it('takes the file a symlinked target points to, and keeps going past one it cannot take', () => {
+    const { dir, store, cleanup } = workspace()
+    try {
+      const real = path.join(dir, 'real.bin')
+      const link = path.join(dir, 'link.bin')
+      const folder = path.join(dir, 'folder')
+      const last = path.join(dir, 'last.bin')
+      const kept = path.join(dir, 'kept.bin')
+      fs.writeFileSync(real, 'one')
+      fs.symlinkSync(real, link)
+      fs.mkdirSync(folder)
+      fs.writeFileSync(last, 'two')
+      fs.writeFileSync(kept, 'three')
+      const detections = [link, folder, last, kept].map(detection)
+      const failures = quarantineDetections(store, { detections }, { skip: file => file === kept })
+      expect(failures).toEqual([{ path: folder, error: expect.stringContaining('Not a regular file') }])
+      expect(detections.map(d => d.action)).toEqual(['quarantined', 'reported', 'quarantined', 'reported'])
+      expect(fs.existsSync(real)).toBe(false)
+      expect(fs.existsSync(last)).toBe(false)
+      expect(fs.existsSync(kept)).toBe(true)
+    }
+    finally {
+      cleanup()
+    }
+  })
+
+  it('writes every byte when the disk takes them a few at a time, and fails when it takes none', () => {
+    const written: number[] = []
+    writeFully(0, Uint8Array.from([1, 2, 3, 4, 5]), (_fd, bytes, offset) => {
+      const part = bytes.subarray(offset, offset + 2)
+      written.push(...part)
+      return part.byteLength
+    })
+    expect(written).toEqual([1, 2, 3, 4, 5])
+    expect(() => writeFully(0, Uint8Array.from([1]), () => 0)).toThrow('no more data')
+  })
+})
 
 describe('quarantine vault', () => {
   // Past one read chunk, and not a multiple of any block size.

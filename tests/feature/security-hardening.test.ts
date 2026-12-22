@@ -6,7 +6,7 @@ import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
 import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
-import { EICAR_TEST_STRING, QuarantineStore, isQuarantineVaultFramed } from '../../packages/core/src'
+import { EICAR_TEST_STRING, QuarantineStore } from '../../packages/core/src'
 import { validateOutboundUrl } from '../../app/Guardian/url-safety'
 import { freshDatabase } from '../support/database'
 
@@ -30,7 +30,7 @@ describe('defanged GDQR quarantine vault envelope (#57)', () => {
 
       // The on-disk blob must carry the GDQR frame and NEVER contain the plaintext EICAR bytes
       const rawOnDisk = new Uint8Array(fs.readFileSync(rec.storedPath))
-      expect(isQuarantineVaultFramed(rawOnDisk)).toBe(true)
+      expect(Buffer.from(rawOnDisk.subarray(0, 4)).toString('latin1')).toBe('GDQR')
       expect(Buffer.from(rawOnDisk).toString('utf8')).not.toContain('EICAR-STANDARD-ANTIVIRUS-TEST-FILE')
       expect((fs.statSync(rec.storedPath).mode & 0o777)).toBe(0o600)
       expect(store.verify(rec.id).ok).toBe(true)
@@ -59,7 +59,6 @@ describe('defanged GDQR quarantine vault envelope (#57)', () => {
       })
       // Overwrite framed blob with raw unframed plaintext to simulate a pre-GDQR vault entry
       fs.writeFileSync(legacyRec.storedPath, 'legacy-quarantine-content', { mode: 0o600 })
-      expect(isQuarantineVaultFramed(new Uint8Array(fs.readFileSync(legacyRec.storedPath)))).toBe(false)
       expect(store.verify(legacyRec.id).ok).toBe(true)
       await store.restore(legacyRec.id, { overrideSignature: true, reason: 'Legacy compat check' })
       expect(fs.readFileSync(legacyPath, 'utf8')).toBe('legacy-quarantine-content')
