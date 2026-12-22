@@ -584,6 +584,24 @@ export function ingestScans(host: HostRow, scans: unknown): { created: number, r
   return { created, replayed }
 }
 
+/** The oldest a report is taken to be. Only its order matters, and nothing newer than this is before it. */
+const MAX_REPORT_AGE_SECONDS = 366 * 86_400
+
+/**
+ * When a report's run took place, by the server's clock: now, less the seconds the host says it
+ * held the report (in its offline queue). An age rather than a time, so a host whose clock is
+ * wrong still has its runs put in order.
+ */
+function reportRunMs(ageSeconds: unknown, nowMs = Date.now()): number {
+  return nowMs - Math.min(int(ageSeconds, 'ageSeconds'), MAX_REPORT_AGE_SECONDS) * 1000
+}
+
+/** Whether a stored time is after `ms`; a time that is not stored is not. */
+function isAfter(value: unknown, ms: number): boolean {
+  const stored = parseUtcMs(value)
+  return Number.isFinite(stored) && stored > ms
+}
+
 /** Checks and keys in a findings report's coverage: as many as a report can name, no more. */
 const MAX_COVERAGE_ENTRIES = 2000
 
@@ -602,18 +620,26 @@ function names(value: unknown, field: string, max: number): string[] {
  * completion and did not report it (and that the host's own suppressions did not hold back) is
  * resolved; a resolved finding that is reported again is open again. Without coverage nothing is
  * resolved, since the report cannot say which checks ran.
+ *
+ * A report can arrive after a later run's, from the host's offline queue. It then changes nothing
+ * the later run settled: a finding seen or resolved since is left as it is, and one the later run
+ * no longer had is stored as already resolved.
  */
-export function ingestFindings(host: HostRow, findings: unknown, coverage: { completedChecks?: unknown, suppressedKeys?: unknown } = {}): { created: number, updated: number, resolved: number } {
+export function ingestFindings(host: HostRow, findings: unknown, coverage: { completedChecks?: unknown, suppressedKeys?: unknown, ageSeconds?: unknown } = {}): { created: number, updated: number, resolved: number } {
   const items = list(findings, 'findings')
   const completedChecks = new Set(names(coverage.completedChecks, 'completedChecks', 120))
   const stillPresent = new Set(names(coverage.suppressedKeys, 'suppressedKeys', 255))
   let created = 0
   let updated = 0
   let resolved = 0
-  const timestamp = now()
+  const runMs = reportRunMs(coverage.ageSeconds)
+  const ranAt = new Date(runMs).toISOString()
   db.transaction(() => {
+    const stored = db.selectFrom('hosts').select(['completed_checks']).where('id', '=', host.id as number).first() as { completed_checks?: unknown } | undefined
+    const lastCompleted = new Map(Object.entries(jsonObject(stored?.completed_checks) ?? {}).map(([check, at]) => [check, String(at)]))
     for (const raw of items as Record<string, unknown>[]) {
       const findingKey = text(raw.findingKey, 'findingKey', 255)!
+      const seenMs = parseUtcMs(instant(raw.seenAt, 'seenAt', false))
       const fields = {
         check: text(raw.check, 'check', 120)!,
         category: oneOf(raw.category, 'category', FINDING_CATEGORIES),
@@ -621,16 +647,21 @@ export function ingestFindings(host: HostRow, findings: unknown, coverage: { com
         title: text(raw.title, 'title', 255)!,
         remediation: text(raw.remediation, 'remediation', 10_000, false),
         details: raw.details === undefined ? null : JSON.stringify(raw.details),
-        lastSeenAt: instant(raw.seenAt, 'seenAt', false) ?? now(),
+        // Never later than the run, so a host clock that is ahead cannot hold off later runs.
+        lastSeenAt: Number.isFinite(seenMs) && seenMs < runMs ? new Date(seenMs).toISOString() : ranAt,
       }
       stillPresent.add(findingKey)
       const existing = Finding.where('host_id', host.id).where('finding_key', findingKey).first()
       if (existing) {
+        if (isAfter(existing.last_seen_at, runMs) || isAfter(existing.resolved_at, runMs))
+          continue
         existing.update({ ...fields, resolvedAt: null })
         updated++
       }
       else {
-        Finding.create({ hostId: host.id, findingKey, firstSeenAt: fields.lastSeenAt, suppressed: false, resolvedAt: null, ...fields })
+        const completedSince = lastCompleted.get(fields.check)
+        const resolvedAt = isAfter(completedSince, runMs) ? completedSince! : null
+        Finding.create({ hostId: host.id, findingKey, firstSeenAt: fields.lastSeenAt, suppressed: false, resolvedAt, ...fields })
         created++
       }
     }
@@ -640,17 +671,27 @@ export function ingestFindings(host: HostRow, findings: unknown, coverage: { com
       .selectAll()
       .where('host_id', '=', host.id as number)
       .whereNull('resolved_at')
-      .get() as Array<{ id: number, finding_key: string, check: string }>
-    const gone = open.filter(f => completedChecks.has(String(f.check)) && !stillPresent.has(String(f.finding_key))).map(f => Number(f.id))
+      .get() as Array<{ id: number, finding_key: string, check: string, last_seen_at: unknown }>
+    const gone = open
+      .filter(f => completedChecks.has(String(f.check)) && !stillPresent.has(String(f.finding_key)) && !isAfter(f.last_seen_at, runMs))
+      .map(f => Number(f.id))
     for (let i = 0; i < gone.length; i += 500) {
       db.updateTable('findings')
-        .set({ resolved_at: timestamp, updated_at: timestamp })
+        .set({ resolved_at: ranAt, updated_at: now() })
         .where('id', 'in', gone.slice(i, i + 500))
         .execute()
     }
     resolved = gone.length
+
+    for (const check of completedChecks) {
+      if (!isAfter(lastCompleted.get(check), runMs))
+        lastCompleted.set(check, ranAt)
+    }
+    // The newest are kept, as many as one report can name, so a host cannot grow its row forever.
+    const kept = [...lastCompleted].sort((a, b) => b[1].localeCompare(a[1])).slice(0, MAX_COVERAGE_ENTRIES)
+    host.update({ completedChecks: JSON.stringify(Object.fromEntries(kept)) })
   })
-  host.update({ lastSeenAt: timestamp })
+  host.update({ lastSeenAt: now() })
   return { created, updated, resolved }
 }
 
@@ -661,9 +702,10 @@ function exposureKey(row: { cve_id: unknown, ecosystem: unknown, package: unknow
 
 /**
  * Replace the host's CVE exposure with this inventory run's set. `stored` counts the exposures
- * kept; `duplicates` the entries that repeated one already in the run.
+ * kept; `duplicates` the entries that repeated one already in the run. A run that arrives after a
+ * later one's (from the host's offline queue) is `superseded` and changes nothing.
  */
-export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown, exposures?: unknown }): { stored: number, duplicates: number } {
+export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown, exposures?: unknown, ageSeconds?: unknown }): { stored: number, duplicates: number, superseded: boolean } {
   const run = text(body.inventoryRun, 'inventoryRun', 64)!
   const items = list(body.exposures, 'exposures') as Record<string, unknown>[]
   const rows = items.map(raw => ({
@@ -683,8 +725,15 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
     created_at: now(),
   }))
   let stored = 0
+  let superseded = false
   let known = new Set<string>()
+  const runMs = reportRunMs(body.ageSeconds)
   db.transaction(() => {
+    const current = db.selectFrom('hosts').select(['cve_inventory_at']).where('id', '=', host.id).first() as { cve_inventory_at?: unknown } | undefined
+    if (isAfter(current?.cve_inventory_at, runMs)) {
+      superseded = true
+      return
+    }
     const previous = db.selectFrom('cve_exposures')
       .select(['cve_id', 'ecosystem', 'package', 'installed_version'])
       .where('host_id', '=', host.id)
@@ -693,8 +742,11 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
     db.deleteFrom('cve_exposures').where('host_id', '=', host.id).execute()
     for (let i = 0; i < rows.length; i += 500)
       stored += db.insertOrIgnore('cve_exposures', rows.slice(i, i + 500))
+    host.update({ cveInventoryAt: new Date(runMs).toISOString() })
   })
   host.update({ lastSeenAt: now() })
+  if (superseded)
+    return { stored: 0, duplicates: 0, superseded }
   // A KEV exposure alerts when it first appears, not again on every inventory run that still
   // finds it; one fixed and later reintroduced alerts again.
   const alerted = new Set<string>()
@@ -719,7 +771,7 @@ export function ingestCveExposure(host: HostRow, body: { inventoryRun?: unknown,
       })
     }
   }
-  return { stored, duplicates: rows.length - stored }
+  return { stored, duplicates: rows.length - stored, superseded }
 }
 
 export interface WafEventInput {

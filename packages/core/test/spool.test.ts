@@ -149,4 +149,25 @@ describe('report spool', () => {
       cleanup()
     }
   })
+
+  it('tells the server how long a findings or CVE report was held', async () => {
+    const { dir, cleanup } = workspace()
+    try {
+      const spool = new ReportSpool(dir)
+      const coverage = { completedChecks: ['ssh.root_login'], suppressedKeys: [] }
+      spool.enqueue({ kind: 'findings', findings: [], coverage }, 'findings', 10_000)
+      spool.enqueue({ kind: 'cve', inventoryRun: 'run-1', exposures: [] }, 'cve', 10_000)
+      const sent: unknown[][] = []
+      const server = {
+        ingestFindings: async (...args: unknown[]) => { sent.push(['findings', ...args]) },
+        ingestCve: async (...args: unknown[]) => { sent.push(['cve', ...args]) },
+      } as unknown as GuardianApiClient
+      await spool.flush(server, { nowMs: 72_500 })
+      // 62.5 seconds, rounded up: a run made since is never taken for the older one.
+      expect(sent.sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([['cve', 'run-1', [], 63], ['findings', [], coverage, 63]])
+    }
+    finally {
+      cleanup()
+    }
+  })
 })

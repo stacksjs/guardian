@@ -301,7 +301,7 @@ describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49
         .filter(d => d.eventKind === 'kev_exposure').length
       const attemptsBefore = kevAttempts()
       const sameKev = { cveId: 'CVE-2026-7777', ecosystem: 'dpkg', package: 'openssh-server', installedVersion: '8.9p1', fixedVersion: '9.8p1', severity: 'critical', cvss: 9.8, kev: true }
-      expect(ingestCveExposure(host, { inventoryRun: 'alert-cve-2', exposures: [sameKev, sameKev] })).toEqual({ stored: 1, duplicates: 1 })
+      expect(ingestCveExposure(host, { inventoryRun: 'alert-cve-2', exposures: [sameKev, sameKev] })).toEqual({ stored: 1, duplicates: 1, superseded: false })
       await new Promise(resolve => setTimeout(resolve, 100))
       expect(kevAttempts()).toBe(attemptsBefore)
       ingestCveExposure(host, { inventoryRun: 'alert-cve-3', exposures: [sameKev, { ...sameKev, installedVersion: '8.4p1' }] })

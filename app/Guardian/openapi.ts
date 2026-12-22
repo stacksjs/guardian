@@ -150,10 +150,10 @@ export function buildGuardianOpenApiSpec() {
         post: op('Idempotently ingest scan summaries and detections', 'Host Ingest', HOST_AUTH),
       },
       '/api/ingest/findings': {
-        post: op('Upsert host posture findings by stable findingKey; with completedChecks, resolve the ones those checks no longer report', 'Host Ingest', HOST_AUTH),
+        post: op('Upsert host posture findings by stable findingKey; with completedChecks, resolve the ones those checks no longer report. ageSeconds is how long the host held the report, so a late one never undoes a later run', 'Host Ingest', HOST_AUTH),
       },
       '/api/ingest/cve': {
-        post: op('Replace host CVE exposure inventory for an inventory run', 'Host Ingest', HOST_AUTH),
+        post: op('Replace host CVE exposure inventory for an inventory run; one older (by ageSeconds) than the stored inventory changes nothing', 'Host Ingest', HOST_AUTH),
       },
       '/api/ingest/waf': {
         post: op('Append deduplicated zig-waf JSON or OCSF 6004 audit events', 'Host Ingest', HOST_AUTH),

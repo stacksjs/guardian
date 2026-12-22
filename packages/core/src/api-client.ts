@@ -210,14 +210,16 @@ export class GuardianApiClient {
 
   /**
    * Send a host-check run's findings. With the run's coverage, the server also resolves the
-   * findings that its completed checks no longer report.
+   * findings that its completed checks no longer report. `ageSeconds` is how long the report was
+   * held before sending, so the server never lets it undo a later run's.
    */
-  ingestFindings(findings: FindingReport[], coverage?: FindingCoverage): Promise<{ created: number, updated: number, resolved: number }> {
-    return this.request('POST', '/api/ingest/findings', coverage ? { findings, ...coverage } : { findings })
+  ingestFindings(findings: FindingReport[], coverage?: FindingCoverage, ageSeconds = 0): Promise<{ created: number, updated: number, resolved: number }> {
+    return this.request('POST', '/api/ingest/findings', { findings, ...coverage, ...(ageSeconds > 0 ? { ageSeconds } : {}) })
   }
 
-  ingestCve(inventoryRun: string, exposures: CveExposureReport[]): Promise<{ stored: number }> {
-    return this.request('POST', '/api/ingest/cve', { inventoryRun, exposures })
+  /** Send an inventory run's CVE exposures, `ageSeconds` after it ran. */
+  ingestCve(inventoryRun: string, exposures: CveExposureReport[], ageSeconds = 0): Promise<{ stored: number, superseded?: boolean }> {
+    return this.request('POST', '/api/ingest/cve', { inventoryRun, exposures, ...(ageSeconds > 0 ? { ageSeconds } : {}) })
   }
 
   ingestWaf(events: WafEventReport[]): Promise<{ stored: number, duplicates: number }> {

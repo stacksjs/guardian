@@ -175,12 +175,36 @@ describe('ingest is idempotent', () => {
     expect(() => ingestFindings(host, [], { completedChecks: [7] })).toThrow('completedChecks[0] must be a string')
   })
 
+  it('lets a report that arrives late change nothing a later run settled', () => {
+    const host = authenticateHost(enrol('late-findings-host').credential)!
+    const finding = (name: string) => ({ findingKey: `late.check:${name}`, check: 'late.check', category: 'hardening', severity: 'high', title: name })
+    const stored = (): Record<string, { open: boolean, title: string }> => Object.fromEntries(Finding.where('host_id', host.id).get().map(f => [String(f.findingKey).split(':')[1], { open: !f.resolvedAt, title: String(f.title) }]))
+    const covered = { completedChecks: ['late.check'] }
+
+    ingestFindings(host, [finding('fixed'), finding('kept')], { ...covered, ageSeconds: 7200 })
+    // The later run arrives first: one is fixed, one is still there under a new title, one is new.
+    ingestFindings(host, [{ ...finding('kept'), title: 'kept, reworded' }, finding('new')], covered)
+    const settled = { fixed: { open: false, title: 'fixed' }, kept: { open: true, title: 'kept, reworded' }, new: { open: true, title: 'new' } }
+    expect(stored()).toEqual(settled)
+
+    // The run between them was queued offline for an hour. It saw `fixed` and `gone`, and not `new`.
+    expect(ingestFindings(host, [finding('fixed'), finding('kept'), finding('gone')], { ...covered, ageSeconds: 3600 }))
+      .toEqual({ created: 1, updated: 0, resolved: 0 })
+    // `gone` was there an hour ago and is not now, so it is kept as resolved, not raised.
+    expect(stored()).toEqual({ ...settled, gone: { open: false, title: 'gone' } })
+
+    // The next run is ordered after both, and a finding that comes back is open again.
+    ingestFindings(host, [finding('fixed')], covered)
+    expect(Object.entries(stored()).filter(([, f]) => f.open).map(([name]) => name)).toEqual(['fixed'])
+    expect(() => ingestFindings(host, [], { ageSeconds: 'old' })).toThrow('ageSeconds must be a non-negative integer')
+  })
+
   it('stores every category and ecosystem zav reports', () => {
     const host = authenticateHost(enrol('zav-vocabulary-host').credential)!
     const findings = FINDING_CATEGORIES.map(category => ({ findingKey: `t.${category}:x`, check: `t.${category}`, category, severity: 'low', title: `A ${category} finding` }))
     expect(ingestFindings(host, findings)).toEqual({ created: FINDING_CATEGORIES.length, updated: 0, resolved: 0 })
     const exposures = PACKAGE_ECOSYSTEMS.map(ecosystem => ({ package: `p-${ecosystem}`, ecosystem, installedVersion: '1.0', cveId: 'CVE-2026-0100', severity: 'medium', kev: false }))
-    expect(ingestCveExposure(host, { inventoryRun: 'vocab', exposures })).toEqual({ stored: PACKAGE_ECOSYSTEMS.length, duplicates: 0 })
+    expect(ingestCveExposure(host, { inventoryRun: 'vocab', exposures })).toEqual({ stored: PACKAGE_ECOSYSTEMS.length, duplicates: 0, superseded: false })
   })
 
   it('replaces CVE exposure per inventory run', () => {
@@ -193,6 +217,15 @@ describe('ingest is idempotent', () => {
     expect(CveExposure.where('host_id', host.id).count()).toBe(1)
   })
 
+  it('ignores a CVE inventory that arrives after a later one, even an empty later one', () => {
+    const host = authenticateHost(enrol('late-cve-host').credential)!
+    const exposure = { package: 'openssl', ecosystem: 'dpkg', installedVersion: '3.0.1', cveId: 'CVE-2026-0001', severity: 'high', kev: false }
+    ingestCveExposure(host, { inventoryRun: 'patched', exposures: [] })
+    expect(ingestCveExposure(host, { inventoryRun: 'before-patch', exposures: [exposure], ageSeconds: 3600 })).toEqual({ stored: 0, duplicates: 0, superseded: true })
+    expect(CveExposure.where('host_id', host.id).count()).toBe(0)
+    expect(ingestCveExposure(host, { inventoryRun: 'reintroduced', exposures: [exposure] })).toEqual({ stored: 1, duplicates: 0, superseded: false })
+  })
+
   it('keeps one CVE in the same package from two ecosystems or in two versions, and counts what it kept', () => {
     const host = authenticateHost(enrol('cve-twins-host').credential)!
     const exposure = { package: 'lodash', ecosystem: 'npm', installedVersion: '4.17.20', cveId: 'CVE-2021-23337', severity: 'high', kev: false }
@@ -202,7 +235,7 @@ describe('ingest is idempotent', () => {
       { ...exposure, ecosystem: 'other' },
       exposure,
     ] })
-    expect(result).toEqual({ stored: 3, duplicates: 1 })
+    expect(result).toEqual({ stored: 3, duplicates: 1, superseded: false })
     expect(CveExposure.where('host_id', host.id).count()).toBe(3)
   })
 

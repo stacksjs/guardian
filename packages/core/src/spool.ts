@@ -329,13 +329,16 @@ export class ReportSpool {
         continue
       }
 
+      // How long the report has waited, rounded up, so a run made after it is never taken for older.
+      const heldMs = (options.nowMs ?? Date.now()) - Date.parse(entry.createdAt)
+      const ageSeconds = heldMs > 0 ? Math.ceil(heldMs / 1000) : 0
       try {
         if (entry.payload.kind === 'scans')
           await api.ingestScans(entry.payload.scans)
         else if (entry.payload.kind === 'findings')
-          await api.ingestFindings(entry.payload.findings, entry.payload.coverage)
+          await api.ingestFindings(entry.payload.findings, entry.payload.coverage, ageSeconds)
         else if (entry.payload.kind === 'cve')
-          await api.ingestCve(entry.payload.inventoryRun, entry.payload.exposures)
+          await api.ingestCve(entry.payload.inventoryRun, entry.payload.exposures, ageSeconds)
         else if (entry.payload.kind === 'waf')
           await api.ingestWaf(entry.payload.events)
 

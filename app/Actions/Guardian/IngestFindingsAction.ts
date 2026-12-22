@@ -11,7 +11,7 @@ export default new Action({
 
   async handle(request) {
     await limitPerHost(request, 'ingest:findings')
-    const body = await readJsonObject<{ findings?: unknown, completedChecks?: unknown, suppressedKeys?: unknown }>(request, HOST_BATCH_LIMIT)
-    return response.json(ingestFindings(requestHost(request), body.findings, { completedChecks: body.completedChecks, suppressedKeys: body.suppressedKeys }))
+    const body = await readJsonObject<{ findings?: unknown, completedChecks?: unknown, suppressedKeys?: unknown, ageSeconds?: unknown }>(request, HOST_BATCH_LIMIT)
+    return response.json(ingestFindings(requestHost(request), body.findings, { completedChecks: body.completedChecks, suppressedKeys: body.suppressedKeys, ageSeconds: body.ageSeconds }))
   },
 })
