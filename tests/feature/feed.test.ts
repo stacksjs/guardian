@@ -1223,7 +1223,9 @@ describe('the zav environment', () => {
       version: 1,
       zav: hangs,
       workDir: join(dir, 'work'),
-      run: (argv, options) => runCommand(argv, { ...options, timeoutMs: 300 }),
+      // Long enough for a loaded machine to start the script and its child, which the deadline
+      // has to find running; at 300 ms a busy host could kill the shell before it wrote the pid.
+      run: (argv, options) => runCommand(argv, { ...options, timeoutMs: 2_000 }),
     }).catch((e: unknown) => e)
     if (previousKey === undefined)
       delete process.env[SIGNING_KEY_ENV]
