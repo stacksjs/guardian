@@ -182,7 +182,8 @@ function deterministicUuid(seed: string): string {
  * `#`, `%` or `:` in a file name is part of the name and not URI syntax.
  */
 export function sarifArtifactUri(rawPath: string): string {
-  const slashed = rawPath.replace(/\\/g, '/')
+  // A backslash separates folders in a Windows path only; elsewhere it is part of a name.
+  const slashed = /^(?:[A-Z]:[\\/]|\\\\)/i.test(rawPath) ? rawPath.replace(/\\/g, '/') : rawPath
   const encode = (p: string): string => p.split('/').map(encodeURIComponent).join('/')
   if (/^[A-Z]:\//i.test(slashed))
     return `file:///${slashed.slice(0, 2)}${encode(slashed.slice(2))}`
@@ -540,7 +541,7 @@ export function incidentsToStixBundle(
 
   return {
     type: 'bundle',
-    id: `bundle--${deterministicUuid(`guardian:bundle:${now}:${incidents.length}`)}`,
+    id: `bundle--${deterministicUuid(`guardian:bundle:${now}:${JSON.stringify(objects)}`)}`,
     objects,
   }
 }

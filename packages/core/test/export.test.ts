@@ -6,6 +6,8 @@ describe('SARIF locations', () => {
     expect(sarifArtifactUri('/var/www/my uploads/50%#off.zip')).toBe('file:///var/www/my%20uploads/50%25%23off.zip')
     expect(sarifArtifactUri('C:\\Users\\a b\\x.exe')).toBe('file:///C:/Users/a%20b/x.exe')
     expect(sarifArtifactUri('relative/a:b.txt')).toBe('relative/a%3Ab.txt')
+    // Outside Windows a backslash is part of the file's name.
+    expect(sarifArtifactUri('/tmp/a\\b')).toBe('file:///tmp/a%5Cb')
     expect(sarifArtifactUri('/tmp/café.txt')).toBe('file:///tmp/caf%C3%A9.txt')
 
     const sarif = detectionsToSarif([{ path: '/srv/a b.com', signature: 'Eicar', source: 'zav', severity: 'high', sha256: 'a'.repeat(64), action: 'reported' }])
@@ -39,5 +41,12 @@ describe('STIX address indicators', () => {
     const bundle = incidentsToStixBundle([{ id: 1, title: 'Scan', severity: 'high', sourceIps: ['203.0.113.7', '2001:db8::1', 'not-an-ip'] }] as never, { timestamp: '2026-12-20T10:00:00.000Z' })
     const patterns = bundle.objects.filter(o => o.type === 'indicator').map(o => o.pattern)
     expect(patterns).toEqual(['[ipv4-addr:value = \'203.0.113.7\']', '[ipv6-addr:value = \'2001:db8::1\']'])
+  })
+
+  it('give two different exports made at the same time different bundle ids', () => {
+    const timestamp = '2026-12-20T10:00:00.000Z'
+    const bundle = (id: number) => incidentsToStixBundle([{ id, title: 'Scan', severity: 'high', sourceIps: ['203.0.113.7'] }] as never, { timestamp }).id
+    expect(bundle(1)).not.toBe(bundle(2))
+    expect(bundle(1)).toBe(bundle(1))
   })
 })
