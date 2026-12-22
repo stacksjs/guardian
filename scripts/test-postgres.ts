@@ -10,7 +10,7 @@
  *   `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD`, which are used as they are.
  * - A workstation: the project's own Postgres service, which pantry installs from deps.yaml
  *   (the `test` service group) and starts here. Its port is the one pantry assigned this
- *   project, read from `pantry services:ports --json`.
+ *   project, read from `pantry services:ports --json` (pantry 0.11.235 or newer).
  *
  * Either way the suite runs against a database named `guardian_test`, created when it is
  * missing. The test harness refuses to empty a database without `test` in its name.
@@ -52,13 +52,25 @@ function canonical(dir: string): string {
   }
 }
 
+/** The ports pantry gave out, as JSON, which it prints from 0.11.235 on. */
+function servicePorts(): string {
+  try {
+    return run(['pantry', 'services:ports', '--json'])
+  }
+  catch (err) {
+    if (String(err).includes(`Unknown option '--json'`))
+      throw new Error(`${run(['pantry', '--version']).trim()} is too old for this: it needs 0.11.235 or newer. Run \`pantry upgrade\`, or name a server with PGHOST and PGPORT.`)
+    throw err
+  }
+}
+
 /**
  * This project's Postgres, on the port pantry assigned it. `pantry start test` starts the
  * services in the `test` group of deps.yaml, which names Postgres.
  */
 function pantryServer(): Server {
   run(['pantry', 'start', 'test'])
-  const { assignments = [] } = JSON.parse(run(['pantry', 'services:ports', '--json'])) as { assignments?: PortAssignment[] }
+  const { assignments = [] } = JSON.parse(servicePorts()) as { assignments?: PortAssignment[] }
   const here = canonical(root)
   const assigned = assignments.find(a => a.service === 'postgres' && !!a.root && canonical(a.root) === here)
   if (!assigned)
