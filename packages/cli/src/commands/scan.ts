@@ -11,6 +11,7 @@ import {
   GuardianApiClient,
   loadEnrolmentConfig,
   maxSeverity,
+  quarantineDetections,
   QuarantineStore,
   type SarifLog,
   type ScanReport,
@@ -24,6 +25,16 @@ import { minSeverityError, parseMinSeverity } from './severity'
 
 /** How often scan progress is redrawn: often enough to look live, rarely enough to cost nothing. */
 const PROGRESS_INTERVAL_MS = 100
+
+/** What a scan that matched nothing may say: "Clean" only when every file was scanned for malware. */
+function nothingFound(report: ScanReport, baseline: boolean): string {
+  if (report.infected > 0)
+    return 'Nothing at or above the severity asked for'
+  const unscanned = report.limited + report.errors
+  if (unscanned > 0)
+    return `Incomplete: ${unscanned} file(s) could not be fully scanned; nothing was found in the rest`
+  return baseline ? 'No EICAR test file; not scanned for real malware' : 'Clean'
+}
 
 export interface ScanCommandOptions {
   json?: boolean
@@ -88,9 +99,8 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
       const rawBytes = options.stdinBytes ?? new Uint8Array(await Bun.stdin.arrayBuffer())
       const verdict = await engine.scanBuffer(rawBytes)
       const sha256 = new Bun.CryptoHasher('sha256').update(rawBytes).digest('hex')
-      const detections: DetectionReport[] = verdict.clean
-        ? []
-        : [{
+      const detections: DetectionReport[] = verdict.outcome === 'infected'
+        ? [{
             path: '<stdin>',
             signature: verdict.signature ?? 'Unknown.Signature',
             source: verdict.source,
@@ -98,15 +108,18 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
             sha256,
             action: 'reported',
           }]
+        : []
+      // As for a file: a scan that a limit stopped, or that failed, scanned nothing.
+      const scanned = verdict.outcome === 'clean' || verdict.outcome === 'infected'
       report = createScanReport({
         target: '<stdin>',
         trigger: 'manual',
         startedAt,
         finishedAt: new Date().toISOString(),
-        files: 1,
-        bytes: rawBytes.byteLength,
-        limited: 0,
-        errors: 0,
+        files: scanned ? 1 : 0,
+        bytes: scanned ? rawBytes.byteLength : 0,
+        limited: verdict.outcome === 'limited' ? 1 : 0,
+        errors: verdict.outcome === 'error' ? 1 : 0,
         engineVersion: await engine.version(),
         detections,
       })
@@ -135,24 +148,9 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
       }
     }
 
-    if (options.quarantine && report.detections.length > 0) {
-      const store = new QuarantineStore(paths.quarantineDir)
-      for (const det of report.detections) {
-        if (fs.existsSync(det.path)) {
-          const rec = store.quarantineFile(det.path, {
-            signature: det.signature,
-            source: det.source,
-            severity: det.severity,
-          })
-          det.action = 'quarantined'
-          det.quarantine = {
-            storedAt: rec.storedPath,
-            originalPath: rec.originalPath,
-            size: rec.size,
-          }
-        }
-      }
-    }
+    const notQuarantined = options.quarantine ? quarantineDetections(new QuarantineStore(paths.quarantineDir), report) : []
+    for (const failure of notQuarantined)
+      ctx.stderr?.(`Error: ${failure.path} was not quarantined: ${failure.error}`)
 
     let reported: { created: number, replayed: number, spooled?: boolean, error?: string } | undefined
     let delivery: ReportDelivery<{ created: number, replayed: number }> | undefined
@@ -173,9 +171,10 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
     const matchingDetections = report.detections.filter(d => severityRank(d.severity) >= severityRank(minSev))
     const worst = maxSeverity(matchingDetections.map(d => d.severity))
     // A report that was asked for and not delivered is an error, whatever the scan found. So is a
-    // file that could not be read when nothing was found, since the scan cannot call it clean; a
-    // detection's severity still says more than the error does.
-    const exitCode = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(worst, report.errors > 0 && worst === null)
+    // file that could not be read, or a limit that stopped every scan, when nothing was found:
+    // the scan cannot call those clean. A detection's severity still says more than either does.
+    const inconclusive = report.errors > 0 || (report.limited > 0 && report.files === 0)
+    const exitCode = delivery?.status === 'failed' ? 4 : exitCodeForSeverity(worst, inconclusive && worst === null)
 
     if (options.format === 'sarif') {
       if (delivery?.status === 'failed')
@@ -200,7 +199,7 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
       }
     }
     else {
-      lines.push('Result:     Clean')
+      lines.push(`Result:     ${nothingFound(report, coverage.mode === 'baseline')}`)
     }
     if (delivery?.status === 'sent')
       lines.push(`Reported:   ${delivery.result.created} created, ${delivery.result.replayed} replayed`)
@@ -209,7 +208,7 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
 
     return {
       exitCode,
-      data: (reported ? { ...report, reported } : report) as any,
+      data: { ...report, ...(reported ? { reported } : {}), ...(notQuarantined.length > 0 ? { notQuarantined } : {}) } as any,
       humanText: lines.join('\n'),
     }
   }

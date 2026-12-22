@@ -7,6 +7,8 @@
  *   stop that trusted the pid would signal that one.
  * - A process is the recorded daemon only while it is alive and the system says it started when
  *   the file says. A process owned by another user still counts as alive.
+ * - When the system will not say, a live pid is taken to be the daemon, so that a second one never
+ *   starts beside it, but it is not signalled.
  * - The file is written whole to a temporary name and hard-linked into place, so it never exists
  *   half written, and two daemons starting at once cannot both take it.
  */
@@ -18,13 +20,15 @@ import process from 'node:process'
 
 export interface DaemonInstance {
   pid: number
-  /** When the daemon's process started, in milliseconds since the epoch. */
+  /** When the daemon's process started, in milliseconds on `clock`. */
   started: number
+  /** What `started` counts from: the epoch when absent, else the system's boot. */
+  clock?: 'boot'
   token: string
 }
 
-/** When process `pid` started, in milliseconds since the epoch, or null when there is none. */
-export type ProcessStartedAt = (pid: number) => number | null
+/** When process `pid` started, null when there is no such process, undefined when that is unknown. */
+export type ProcessStartedAt = (pid: number) => number | null | undefined
 
 /** The system's start time and this one's agree to within this: `ps` counts whole seconds. */
 const START_TOLERANCE_MS = 3_000
@@ -48,15 +52,59 @@ function elapsedMs(text: string): number | null {
   return (((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000
 }
 
-/** Ask the system, through `ps`, when process `pid` started: on macOS and Linux alike. */
+/** Whether a process holds `pid`, whoever owns it. */
+function pidExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** Ask the system, through `ps`, when process `pid` started, in milliseconds since the epoch. */
 export const processStartedAt: ProcessStartedAt = (pid) => {
   if (pid === process.pid)
     return OWN_PROCESS_STARTED
-  const run = spawnSync('ps', ['-o', 'etime=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000, env: { ...process.env, LC_ALL: 'C' } })
-  if (run.status !== 0)
+  if (!pidExists(pid))
     return null
-  const elapsed = elapsedMs(run.stdout)
-  return elapsed === null ? null : Date.now() - elapsed
+  // A system without `ps`, or with one that does not know these options, cannot say.
+  const run = spawnSync('ps', ['-o', 'etime=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000, killSignal: 'SIGKILL', env: { ...process.env, LC_ALL: 'C' } })
+  const elapsed = run.status === 0 ? elapsedMs(run.stdout) : null
+  return elapsed === null ? (pidExists(pid) ? undefined : null) : Date.now() - elapsed
+}
+
+/** Clock ticks per second in /proc: fixed at 100 for programs on every Linux Guardian runs on. */
+const PROC_TICKS_PER_SECOND = 100
+
+/** The start time in a `/proc/<pid>/stat` line, in milliseconds since boot, or undefined. */
+export function bootMsFromProcStat(stat: string): number | undefined {
+  // The second field is the program's name in brackets and may hold spaces and brackets itself,
+  // so fields are counted from the last bracket: the start time is field 22, and field 3 is next.
+  const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19])
+  return Number.isFinite(ticks) ? ticks * (1000 / PROC_TICKS_PER_SECOND) : undefined
+}
+
+/**
+ * When process `pid` started, in milliseconds since boot, from Linux's /proc. Unlike a time of
+ * day it stays the same when the clock is set, as it is soon after boot on many machines, and it
+ * needs no `ps`, which small images leave out.
+ */
+const processStartedSinceBoot: ProcessStartedAt = (pid) => {
+  try {
+    return bootMsFromProcStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'))
+  }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code === 'ENOENT' || code === 'ESRCH' ? null : undefined
+  }
+}
+
+/** This process's start, on the clock this system records. */
+function ownStart(): Pick<DaemonInstance, 'started' | 'clock'> {
+  const sinceBoot = process.platform === 'linux' ? processStartedSinceBoot(process.pid) : undefined
+  return typeof sinceBoot === 'number' ? { started: sinceBoot, clock: 'boot' } : { started: OWN_PROCESS_STARTED }
 }
 
 /**
@@ -81,14 +129,24 @@ export function readDaemonInstance(file: string): DaemonInstance | null | undefi
   return null
 }
 
-/** Whether the recorded daemon is still that process: alive, and started when recorded. */
-export function isInstanceAlive(instance: DaemonInstance, startedAt: ProcessStartedAt = processStartedAt): boolean {
-  const started = startedAt(instance.pid)
-  return started !== null && Math.abs(started - instance.started) <= START_TOLERANCE_MS
+/**
+ * Whether the recorded daemon is still that process: alive, and started when recorded. `unknown`
+ * is a live pid the system will not say more about.
+ */
+function instanceState(instance: DaemonInstance, startedAt?: ProcessStartedAt): 'alive' | 'gone' | 'unknown' {
+  const started = (startedAt ?? (instance.clock === 'boot' ? processStartedSinceBoot : processStartedAt))(instance.pid)
+  if (started === undefined)
+    return 'unknown'
+  return started !== null && Math.abs(started - instance.started) <= START_TOLERANCE_MS ? 'alive' : 'gone'
+}
+
+/** Whether the recorded daemon is, or may be, still running. */
+export function isInstanceAlive(instance: DaemonInstance, startedAt?: ProcessStartedAt): boolean {
+  return instanceState(instance, startedAt) !== 'gone'
 }
 
 /** The daemon running for this instance file, or null when none is. */
-export function runningDaemon(file: string, startedAt: ProcessStartedAt = processStartedAt): DaemonInstance | null {
+export function runningDaemon(file: string, startedAt?: ProcessStartedAt): DaemonInstance | null {
   const instance = readDaemonInstance(file)
   return instance && isInstanceAlive(instance, startedAt) ? instance : null
 }
@@ -106,9 +164,9 @@ function removeQuietly(file: string): void {
  * readable is replaced. Returns the release function, which removes the file only while it is
  * still this process's.
  */
-export function claimDaemonInstance(file: string, startedAt: ProcessStartedAt = processStartedAt): () => void {
+export function claimDaemonInstance(file: string, startedAt?: ProcessStartedAt): () => void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-  const instance: DaemonInstance = { pid: process.pid, started: OWN_PROCESS_STARTED, token: randomBytes(16).toString('hex') }
+  const instance: DaemonInstance = { pid: process.pid, ...ownStart(), token: randomBytes(16).toString('hex') }
   for (let attempt = 0; attempt < 3; attempt++) {
     const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     fs.writeFileSync(temp, `${JSON.stringify(instance)}\n`, { mode: 0o600, flag: 'wx' })
@@ -159,6 +217,7 @@ export type StopOutcome =
   | { state: 'not-running', removedStale: boolean }
   | { state: 'stopped', pid: number }
   | { state: 'not-permitted', pid: number }
+  | { state: 'unverified', pid: number }
   | { state: 'still-running', pid: number }
 
 /**
@@ -169,7 +228,7 @@ export async function stopDaemonInstance(
   file: string,
   options: { startedAt?: ProcessStartedAt, timeoutMs?: number, signal?: (pid: number) => void } = {},
 ): Promise<StopOutcome> {
-  const startedAt = options.startedAt ?? processStartedAt
+  const { startedAt } = options
   const instance = readDaemonInstance(file)
   if (instance === undefined)
     return { state: 'not-running', removedStale: false }
@@ -177,6 +236,8 @@ export async function stopDaemonInstance(
     removeQuietly(file)
     return { state: 'not-running', removedStale: true }
   }
+  if (instanceState(instance, startedAt) === 'unknown')
+    return { state: 'unverified', pid: instance.pid }
   try {
     ;(options.signal ?? (pid => process.kill(pid, 'SIGTERM')))(instance.pid)
   }

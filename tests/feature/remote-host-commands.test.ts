@@ -12,6 +12,7 @@ import { EICAR_TEST_STRING, ReportSpool } from '../../packages/core/src'
 import { signingKeyFromSeed } from '../../packages/core/src/feeds/format'
 import { runEnrolCommand, runUpdateCommand } from '../../packages/cli/src/commands'
 import { GuardianDaemonAgent } from '../../packages/cli/src/daemon-loop'
+import { loadHostPolicy } from '../../packages/cli/src/host-policy'
 import { feedInstallPath } from '../../packages/cli/src/feeds'
 import { FEED_DIR_ENV, publishFeed, SIGNING_KEY_ENV } from '../../app/Guardian/feed'
 import { createEnrolmentToken } from '../../app/Guardian/ingest'
@@ -129,8 +130,7 @@ describe('remote host operations (scan_now, feed_update, policy_sync) and comman
       const tick = await agent.runTick()
       expect(tick.commandsExecuted.length).toBe(3)
       expect(tick.commandsExecuted.every(c => c.status === 'completed')).toBe(true)
-      const synced = JSON.parse(fs.readFileSync(path.join(dataDir, 'policy.json'), 'utf8')) as { exclusions: string[] }
-      expect(synced.exclusions).toContain('**/build-cache/**')
+      expect(loadHostPolicy(dataDir).exclusions).toContain('**/build-cache/**')
       expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'policy.local.json'), 'utf8')).name).toBe('host-local')
       await agent.stop()
 

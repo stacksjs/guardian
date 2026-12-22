@@ -47,4 +47,4 @@ export function deliveryLine(delivery: ReportDelivery<unknown> | undefined): str
     : `Reported:   not delivered: ${delivery.error}`
 }
 
-export const NOT_ENROLLED_FOR_REPORT = '--report requires an enrolled host. Run `guardian enrol <server> <token>` first.'
+export const NOT_ENROLLED_FOR_REPORT = '--report requires an enrolled host. Run `guardian enrol <server> --token-stdin` first.'

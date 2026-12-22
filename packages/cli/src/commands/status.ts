@@ -1,36 +1,20 @@
 /** The `guardian status` and `guardian doctor` commands. */
 import * as fs from 'node:fs'
-import * as path from 'node:path'
 import {
   currentPlatform,
-  EngineClient,
-  EngineUnavailableError,
   type HostPlatform,
   loadEnrolmentConfig,
-  loadPolicyFromFile,
   QuarantineStore,
   ReportSpool,
 } from '@guardian/core'
 import { runningDaemon } from '../daemon-instance'
-import { hostPolicyFiles, loadHostPolicy, resolveHostPolicy } from '../host-policy'
+import { loadHostPolicy, resolveHostPolicy } from '../host-policy'
 import { type CliContext, type CommandResult, resolvePaths } from './context'
+import { probeEngine } from './engine-probe'
 import { formatBytes } from './format'
 
-/**
- * The engine's version, or null when it cannot say: a socket engine that is down answers no
- * VERSION, and `status` and `doctor` exist to describe exactly that state.
- */
-async function engineVersionIfReachable(engine: EngineClient, healthy: boolean): Promise<string | null> {
-  if (!healthy)
-    return null
-  try {
-    return await engine.version()
-  }
-  catch {
-    // It answered PING and then stopped answering: as unknown as if it had never answered.
-    return null
-  }
-}
+/** How long `doctor` waits for the server to answer before it calls it unreachable. */
+const HEALTH_PROBE_TIMEOUT_MS = 10_000
 
 export async function runStatusCommand(
   _options: { json?: boolean } = {},
@@ -41,29 +25,16 @@ export async function runStatusCommand(
   const { policy, source: policySource, problem: policyProblem } = resolveHostPolicy(paths.dir)
   const store = new QuarantineStore(paths.quarantineDir)
   const heldCount = store.list('held').length
-  const engine = new EngineClient({ ...ctx.engineOptions, policy })
-  let unavailable: string | null = null
-  try {
-    await engine.open()
-  }
-  catch (err) {
-    if (!(err instanceof EngineUnavailableError))
-      throw err
-    unavailable = err.message
-  }
-  const healthy = unavailable === null && await engine.ping()
-  const version = await engineVersionIfReachable(engine, healthy)
-  const coverage = engine.coverage()
-  await engine.close()
+  const engine = await probeEngine({ ...ctx.engineOptions, policy })
 
   const data = {
     platform: currentPlatform(),
     engine: {
       transport: engine.transport,
-      version,
-      healthy,
-      coverage: coverage.mode,
-      degradedReason: coverage.degradedReason,
+      version: engine.version,
+      healthy: engine.healthy,
+      coverage: engine.coverage,
+      degradedReason: engine.degradedReason,
     },
     enrolled: enrolled
       ? { serverUrl: enrolled.serverUrl, hostId: enrolled.hostId, hostName: enrolled.hostName, nodeId: enrolled.nodeId }
@@ -82,15 +53,17 @@ export async function runStatusCommand(
 
   const lines = [
     `Guardian status (${data.platform})`,
-    `Engine:     ${version ?? 'version unknown'} (${engine.transport}, ${healthy ? 'healthy' : 'offline'})`,
-    ...(coverage.mode === 'baseline' ? [`Coverage:   EICAR test signature only, no real malware detection (${coverage.degradedReason})`] : []),
+    `Engine:     ${engine.version ?? 'version unknown'} (${engine.transport}, ${engine.summary})`,
+    ...(engine.coverage === 'baseline'
+      ? [`Coverage:   no real malware detection: ${engine.degradedReason}`]
+      : engine.degradedReason ? [`Coverage:   ${engine.degradedReason}`] : []),
     `Enrolment:  ${enrolled ? `${enrolled.hostName} on ${enrolled.serverUrl} (host #${enrolled.hostId})` : 'Not enrolled'}`,
     `Policy:     ${policy.name} (fail-closed: ${policy.failClosed ? 'on' : 'off'})`,
     ...(policyProblem ? [`            ${policyProblem}`] : []),
     `Quarantine: ${heldCount} file(s) held`,
   ]
   // A host scanning with the defaults because its own policy will not load is not healthy either.
-  return { exitCode: healthy && !policyProblem ? 0 : 4, data, humanText: lines.join('\n') }
+  return { exitCode: engine.healthy && !policyProblem ? 0 : 4, data, humanText: lines.join('\n') }
 }
 
 export interface DoctorCheckItem {
@@ -118,54 +91,24 @@ export async function runDoctorCommand(
   const checks: DoctorCheckItem[] = []
 
   // 1. Engine check: a configured engine that cannot open fails; the EICAR-only baseline warns.
-  const engine = new EngineClient({ ...ctx.engineOptions, policy: loadHostPolicy(paths.dir) })
-  let engineUnavailable: string | null = null
-  try {
-    await engine.open()
-  }
-  catch (err) {
-    if (!(err instanceof EngineUnavailableError))
-      throw err
-    engineUnavailable = err.message
-  }
-  const engineHealthy = engineUnavailable === null && await engine.ping()
-  const engineVersion = await engineVersionIfReachable(engine, engineHealthy)
-  const engineCoverage = engine.coverage()
-  await engine.close()
+  const engine = await probeEngine({ ...ctx.engineOptions, policy: loadHostPolicy(paths.dir) })
   checks.push({
     name: 'engine',
-    status: !engineHealthy ? 'fail' : engineCoverage.mode === 'baseline' ? 'warn' : 'pass',
-    detail: engineUnavailable
-      ?? (!engineHealthy
+    status: !engine.healthy ? 'fail' : engine.degradedReason ? 'warn' : 'pass',
+    detail: engine.unavailable
+      ?? (!engine.healthy
         ? `Engine unreachable via ${engine.transport}`
-        : engineCoverage.mode === 'baseline'
-          ? `${engineVersion} scans with the EICAR test signature only, which detects no real malware: ${engineCoverage.degradedReason}`
-          : `${engineVersion} reachable via ${engine.transport}`),
+        : engine.coverage === 'baseline'
+          ? `${engine.version} scans with the EICAR test signature only, which detects no real malware: ${engine.degradedReason}`
+          : `${engine.version} reachable via ${engine.transport}${engine.degradedReason ? `, but ${engine.degradedReason}` : ''}`),
   })
 
   // 2. Policy validity: both the synced policy and the host's own one must parse.
-  const policyFiles = hostPolicyFiles(paths.dir)
-  const invalidPolicies: string[] = []
-  for (const file of [policyFiles.synced, policyFiles.local]) {
-    if (!fs.existsSync(file))
-      continue
-    try {
-      loadPolicyFromFile(file)
-    }
-    catch (err) {
-      invalidPolicies.push(`${path.basename(file)}: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-  if (invalidPolicies.length > 0) {
-    checks.push({ name: 'policy', status: 'fail', detail: `Invalid policy, so the defaults apply (${invalidPolicies.join('; ')})` })
-  }
-  else {
-    const active = loadHostPolicy(paths.dir)
-    const source = fs.existsSync(policyFiles.synced)
-      ? 'synced from the server'
-      : fs.existsSync(policyFiles.local) ? 'from policy.local.json' : 'built-in default'
-    checks.push({ name: 'policy', status: 'pass', detail: `Loaded "${active.name}", ${source} (fail-closed: ${active.failClosed ? 'on' : 'off'})` })
-  }
+  const active = resolveHostPolicy(paths.dir)
+  const source = { synced: 'synced from the server', local: 'from policy.local.json', default: 'built-in default' }[active.source]
+  checks.push(active.problem
+    ? { name: 'policy', status: 'fail', detail: active.problem }
+    : { name: 'policy', status: 'pass', detail: `Loaded "${active.policy.name}", ${source} (fail-closed: ${active.policy.failClosed ? 'on' : 'off'})` })
 
   // 3. Quarantine integrity check across all held blobs
   const store = new QuarantineStore(paths.quarantineDir)
@@ -218,7 +161,7 @@ export async function runDoctorCommand(
     }
     const fetchFn = ctx.fetchImpl ?? fetch
     try {
-      const res = await fetchFn(`${enrolled.serverUrl.replace(/\/+$/, '')}/api/health`, { method: 'GET' })
+      const res = await fetchFn(`${enrolled.serverUrl.replace(/\/+$/, '')}/api/health`, { method: 'GET', signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS) })
       checks.push({
         name: 'enrolment',
         status: !res.ok || permWarn ? 'warn' : 'pass',

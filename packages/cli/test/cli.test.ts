@@ -3,15 +3,16 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import * as zlib from 'node:zlib'
-import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, GUARDIAN_VERSION, QuarantineStore, saveEnrolmentConfig, savePolicyToFile, validateScanReportForIngest } from '@guardian/core'
+import { defaultPolicy, EICAR_SIGNATURE, EICAR_TEST_STRING, GUARDIAN_VERSION, QuarantineStore, saveEnrolmentConfig, savePolicyToFile } from '@guardian/core'
 import { type CLI, cli } from '@stacksjs/clapp'
 import { writeFakeZav, zavHostReport } from '../../core/test/support/fake-zav'
+import { validateScanReportForIngest } from '../../core/test/support/scan-report'
 import {
   activateDaemonService,
   commandError,
   createCLI,
-  currentCliCommand,
   deactivateDaemonService,
+  guardianCliCommand,
   GuardianDaemonAgent,
   installDaemonService,
   normalizeIntervalMs,
@@ -604,7 +605,14 @@ describe('daemon service command line and interval', () => {
       const linux = installDaemonService({ platform: 'linux', serviceDir: dir, dataDir: '/data/100%', command })
       expect(linux.content).toContain('ExecStart="/opt/bun dir/bun" "/srv/guardian & co/bin/guardian.ts" "daemon" "start" "--foreground"')
       expect(linux.content).toContain('Environment="GUARDIAN_DATA_DIR=/data/100%%"')
-      expect(currentCliCommand()[0]).toBe(process.execPath)
+      // Not the script now running: buddy has a `daemon` command of its own.
+      expect(guardianCliCommand()).toEqual([process.execPath, path.resolve(import.meta.dir, '../bin/guardian.ts')])
+
+      // systemd expands `$` in a command line only, so only there is it doubled.
+      const dollar = installDaemonService({ platform: 'linux', serviceDir: dir, dataDir: '/srv/a$b', command: ['/opt/a$b'], engineArgs: ['--db', '/srv/a$b/sig.zavdb'] })
+      expect(dollar.content).toContain('ExecStart="/opt/a$$b" "daemon" "start" "--foreground" "--db" "/srv/a$$b/sig.zavdb"')
+      expect(dollar.content).toContain('Environment="GUARDIAN_DATA_DIR=/srv/a$b"')
+      expect(dollar.content).toContain('ReadWritePaths="/srv/a$b"')
     }
     finally {
       fs.rmSync(dir, { recursive: true, force: true })

@@ -9,6 +9,7 @@ import {
   GuardianApiClient,
   loadEnrolmentConfig,
   maxSeverity,
+  quarantineDetections,
   QuarantineStore,
 } from '@guardian/core'
 import { resolveHostPolicy } from '../host-policy'
@@ -29,6 +30,9 @@ export interface WatchResult {
   watchedPaths: string[]
   eventsProcessed: number
   detections: DetectionReport[]
+  /** Files that could not be scanned to the end: a limit stopped the scan, or it failed. */
+  limited: number
+  errors: number
   /** With --report: the detections sent, queued offline, and refused. */
   reported?: { sent: number, queued: number, failed: number }
 }
@@ -38,7 +42,7 @@ export async function runWatchCommand(
   options: WatchCommandOptions = {},
   ctx: CliContext = {},
 ): Promise<CommandResult<WatchResult>> {
-  const empty = (): WatchResult => ({ watchedPaths: [], eventsProcessed: 0, detections: [] })
+  const empty = (): WatchResult => ({ watchedPaths: [], eventsProcessed: 0, detections: [], limited: 0, errors: 0 })
   if (targets.length === 0)
     return commandError('provide at least one directory to watch.', empty())
 
@@ -72,6 +76,8 @@ export async function runWatchCommand(
   const detections: DetectionReport[] = []
   const reported = { sent: 0, queued: 0, failed: 0 }
   let eventsProcessed = 0
+  let limited = 0
+  let errors = 0
   const watchers: fs.FSWatcher[] = []
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const debounceMs = options.debounceMs ?? 120
@@ -124,20 +130,16 @@ export async function runWatchCommand(
 
           const report = await engine.scanPaths([fullPath], { trigger: 'realtime', exclude: exclusions, policy })
           eventsProcessed++
+          limited += report.limited
+          // A file removed while it was being looked at is not one that could not be scanned.
+          if (report.errors > 0 && fs.existsSync(fullPath)) {
+            errors += report.errors
+            ctx.stderr?.(`Error: ${fullPath} could not be scanned.`)
+          }
           if (report.detections.length > 0) {
             if (options.quarantine) {
-              const store = new QuarantineStore(paths.quarantineDir)
-              for (const det of report.detections) {
-                if (fs.existsSync(det.path)) {
-                  const rec = store.quarantineFile(det.path, {
-                    signature: det.signature,
-                    source: det.source,
-                    severity: det.severity,
-                  })
-                  det.action = 'quarantined'
-                  det.quarantine = { storedAt: rec.storedPath, originalPath: rec.originalPath, size: rec.size }
-                }
-              }
+              for (const failure of quarantineDetections(new QuarantineStore(paths.quarantineDir), report))
+                ctx.stderr?.(`Error: ${failure.path} was not quarantined: ${failure.error}`)
             }
             detections.push(...report.detections)
             // Scans that found something are reported; a clean file event is not, since every
@@ -170,11 +172,13 @@ export async function runWatchCommand(
 
   await engine.close()
   const worst = maxSeverity(detections.map(d => d.severity))
+  const unscanned = limited + errors > 0 ? ` ${limited + errors} file(s) could not be fully scanned.` : ''
   const reportLine = api ? ` Reported ${reported.sent}, queued ${reported.queued} offline, ${reported.failed} not delivered.` : ''
   return {
-    // A detection that was to be reported and was not is an error, as it is for a scan.
-    exitCode: reported.failed > 0 ? 4 : exitCodeForSeverity(worst),
-    data: { watchedPaths: resolvedTargets, eventsProcessed, detections, ...(api ? { reported } : {}) },
-    humanText: `Watched ${resolvedTargets.join(', ')}: ${eventsProcessed} event(s), ${detections.length} detection(s).${reportLine}`,
+    // As for a scan: a detection that was to be reported and was not is an error, and so is a
+    // file that could not be scanned when nothing was found.
+    exitCode: reported.failed > 0 ? 4 : exitCodeForSeverity(worst, errors > 0 && worst === null),
+    data: { watchedPaths: resolvedTargets, eventsProcessed, detections, limited, errors, ...(api ? { reported } : {}) },
+    humanText: `Watched ${resolvedTargets.join(', ')}: ${eventsProcessed} event(s), ${detections.length} detection(s).${unscanned}${reportLine}`,
   }
 }

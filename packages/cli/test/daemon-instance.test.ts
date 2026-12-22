@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {
+  bootMsFromProcStat,
   claimDaemonInstance,
   DaemonRunningError,
   OWN_PROCESS_STARTED,
@@ -133,5 +134,27 @@ describe('the daemon instance file', () => {
     const again = claimDaemonInstance(file)
     expect(readDaemonInstance(file)?.token).not.toBe('earlier')
     again()
+  })
+
+  it('takes a live pid to be the daemon when the system will not say when it started, but does not signal it', async () => {
+    const dir = dataDir()
+    const file = path.join(dir, 'daemon.pid')
+    const child = await sleeper()
+    fs.writeFileSync(file, JSON.stringify({ pid: child.pid, started: Date.now(), token: 't' }))
+    const unknown = () => undefined
+    expect(() => claimDaemonInstance(file, unknown)).toThrow(DaemonRunningError)
+    let signalled = false
+    const stop = await runDaemonCommand('stop', { json: true }, { dataDir: dir, processStartedAt: unknown, signalDaemon: () => {
+      signalled = true
+    } })
+    expect(stop).toMatchObject({ exitCode: 4, data: { stopped: false, pid: child.pid } })
+    expect(signalled).toBe(false)
+    expect(readDaemonInstance(file)?.pid).toBe(child.pid)
+  })
+
+  it('reads the start time in /proc/<pid>/stat past a program name with spaces and brackets', () => {
+    const fields = ['S', ...Array.from({ length: 18 }, (_, i) => String(i)), '123456', '0']
+    expect(bootMsFromProcStat(`42 (a (b) c) ${fields.join(' ')}\n`)).toBe(1_234_560)
+    expect(bootMsFromProcStat('')).toBeUndefined()
   })
 })

@@ -17,13 +17,15 @@ export type ServicePlatform = 'darwin' | 'linux'
 export interface ServiceInstallOptions {
   platform?: ServicePlatform
   /**
-   * The command that runs the CLI, before its arguments. Defaults to this process: the
-   * `guardian` executable itself, or Bun and the script when running from source.
+   * The command that runs the CLI, before its arguments. Defaults to the `guardian` executable
+   * this is, or Bun and the package's own `guardian` script when running from source.
    */
   command?: string[]
   /** Shorthand for `command: [binaryPath]`. */
   binaryPath?: string
   dataDir?: string
+  /** The engine the service scans with, as `daemon start` takes it: `--db` or `--socket`. */
+  engineArgs?: string[]
   serviceDir?: string
   label?: string
 }
@@ -52,26 +54,35 @@ export const SYSTEMD_MEMORY_MAX = '1G'
 /** The arguments the service runs: the daemon loop in the foreground, under the service manager. */
 export const DAEMON_SERVICE_ARGS = ['daemon', 'start', '--foreground'] as const
 
-/** How this process was started, so the service runs the same CLI. */
-export function currentCliCommand(): string[] {
-  if (isCompiledExecutable() || !process.argv[1])
-    return [process.execPath]
-  return [process.execPath, path.resolve(process.argv[1])]
+/**
+ * The command a service runs this CLI with. From source that is always the package's `guardian`
+ * script, not the script now running: `buddy guardian:daemon install` runs inside buddy, whose
+ * own `daemon` command is a different one.
+ */
+export function guardianCliCommand(): string[] {
+  return isCompiledExecutable()
+    ? [process.execPath]
+    : [process.execPath, path.resolve(import.meta.dir, '../bin/guardian.ts')]
 }
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-/** Quote one systemd command-line or Environment= word, escaping what systemd would expand. */
+/** Quote one word of a systemd setting, escaping the `%` specifiers it would expand. */
 function systemdQuote(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%').replace(/\$/g, '$$$$')}"`
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`
 }
 
-export function renderLaunchdPlist(options: { label: string, command: string[], dataDir: string }): string {
+/** Quote one ExecStart= word: only there does systemd also expand `$NAME`, and `$$` mean `$`. */
+function systemdQuoteCommand(value: string): string {
+  return systemdQuote(value).replace(/\$/g, '$$$$')
+}
+
+export function renderLaunchdPlist(options: { label: string, command: string[], dataDir: string, engineArgs?: string[] }): string {
   const logOut = path.join(options.dataDir, 'daemon.out.log')
   const logErr = path.join(options.dataDir, 'daemon.err.log')
-  const args = [...options.command, ...DAEMON_SERVICE_ARGS].map(a => `    <string>${xmlEscape(a)}</string>`).join('\n')
+  const args = [...options.command, ...DAEMON_SERVICE_ARGS, ...(options.engineArgs ?? [])].map(a => `    <string>${xmlEscape(a)}</string>`).join('\n')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -100,8 +111,8 @@ ${args}
 `
 }
 
-export function renderSystemdUnit(options: { command: string[], dataDir: string }): string {
-  const exec = [...options.command, ...DAEMON_SERVICE_ARGS].map(systemdQuote).join(' ')
+export function renderSystemdUnit(options: { command: string[], dataDir: string, engineArgs?: string[] }): string {
+  const exec = [...options.command, ...DAEMON_SERVICE_ARGS, ...(options.engineArgs ?? [])].map(systemdQuoteCommand).join(' ')
   return `[Unit]
 Description=Guardian Malware and Host Protection Daemon
 After=network-online.target
@@ -136,15 +147,15 @@ export function defaultServiceDir(platform: ServicePlatform, homeDir = os.homedi
 export function installDaemonService(options: ServiceInstallOptions = {}): ServiceInstallResult {
   const platform: ServicePlatform = options.platform ?? (process.platform === 'darwin' ? 'darwin' : 'linux')
   const label = options.label ?? DEFAULT_SERVICE_LABEL
-  const command = options.command ?? (options.binaryPath ? [options.binaryPath] : currentCliCommand())
+  const command = options.command ?? (options.binaryPath ? [options.binaryPath] : guardianCliCommand())
   const dataDir = options.dataDir ?? path.join(os.homedir(), '.guardian')
   const serviceDir = options.serviceDir ?? defaultServiceDir(platform)
 
   const fileName = platform === 'darwin' ? `${label}.plist` : SYSTEMD_UNIT
   const servicePath = path.join(serviceDir, fileName)
   const content = platform === 'darwin'
-    ? renderLaunchdPlist({ label, command, dataDir })
-    : renderSystemdUnit({ command, dataDir })
+    ? renderLaunchdPlist({ label, command, dataDir, engineArgs: options.engineArgs })
+    : renderSystemdUnit({ command, dataDir, engineArgs: options.engineArgs })
 
   fs.mkdirSync(serviceDir, { recursive: true })
   const existing = fs.existsSync(servicePath) ? fs.readFileSync(servicePath, 'utf8') : null

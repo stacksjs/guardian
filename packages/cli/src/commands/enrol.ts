@@ -38,6 +38,9 @@ export async function runEnrolCommand(
   if (token && options.tokenStdin)
     return refuse('give the token once: on standard input with --token-stdin, or as an argument, not both')
 
+  if (token)
+    ctx.stderr?.(`Warning: a token given as an argument shows in the process list and the shell's history. Use --token-stdin, or set ${ENROLMENT_TOKEN_ENV}.`)
+
   let given = token?.trim()
   if (!given && options.tokenStdin)
     given = (await (ctx.readStdin ?? readProcessStdin)()).split(/\r?\n/, 1)[0]!.trim()

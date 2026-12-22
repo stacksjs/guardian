@@ -24,6 +24,8 @@ export interface CliContext {
   processStartedAt?: ProcessStartedAt
   /** How `daemon stop` signals the daemon; defaults to SIGTERM. */
   signalDaemon?: (pid: number) => void
+  /** Where `daemon install` puts the service file by default; tests must set it. */
+  defaultServiceDir?: string
   /** Runs launchctl and systemctl for `daemon install` and `uninstall`. */
   runServiceCommand?: ServiceCommandRunner
 }

@@ -13,7 +13,7 @@ export async function runUpdateCommand(
     return {
       exitCode: 4,
       data: { error: 'Not enrolled' },
-      humanText: 'Error: host is not enrolled. Run `guardian enrol <server> <token>` to pull signed feeds.',
+      humanText: 'Error: host is not enrolled. Run `guardian enrol <server> --token-stdin` to pull signed feeds.',
     }
   }
 
@@ -31,7 +31,8 @@ export async function runUpdateCommand(
 
   return {
     exitCode: failed.length > 0 ? 4 : 0,
-    data: { results },
+    // Named at the top, so text output goes to stderr and `--json` says why it failed.
+    data: { results, ...(failed.length > 0 ? { error: failed.map(r => `${r.kind}: ${r.error}`).join('; ') } : {}) },
     humanText: results.map(describe).join('\n'),
   }
 }

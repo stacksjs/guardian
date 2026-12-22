@@ -1,6 +1,6 @@
 /** The `guardian quarantine` command. */
 import { EngineClient, EngineUnavailableError, QuarantineStore } from '@guardian/core'
-import { loadHostPolicy } from '../host-policy'
+import { resolveHostPolicy } from '../host-policy'
 import { type CliContext, type CommandResult, resolvePaths } from './context'
 import { formatBytes } from './format'
 
@@ -59,7 +59,10 @@ export async function runQuarantineCommand(
   }
 
   if (action === 'restore') {
-    const engine = new EngineClient({ ...ctx.engineOptions, policy: loadHostPolicy(paths.dir) })
+    const { policy, problem } = resolveHostPolicy(paths.dir)
+    if (problem)
+      ctx.stderr?.(`Warning: ${problem}.`)
+    const engine = new EngineClient({ ...ctx.engineOptions, policy })
     try {
       // An engine that cannot open leaves the baseline, whose clean verdict restoreVerdict refuses.
       try {

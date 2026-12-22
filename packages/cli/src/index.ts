@@ -176,6 +176,8 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
     .command(`${prefix}daemon <action>`, 'Manage Guardian daemon: start, stop, status, install, uninstall')
     .option('--json', 'Output JSON')
     .option('--service-dir <dir>', 'Override service directory for install/uninstall')
+    .option('--db <path>', 'Signature database (.zavdb) the daemon scans with; install writes it into the service')
+    .option('--socket <path>', 'Scan through a running zavd or clamd Unix socket instead')
     .option('--once', 'Run one autonomous heartbeat, spool-flush, and command-poll tick and exit')
     .option('--foreground', 'Run the autonomous daemon loop in the foreground until SIGTERM/SIGINT')
     .option('--interval <duration>', 'Polling interval for --foreground: milliseconds, or 500ms, 30s, 5m, 1h (default 30s)')
@@ -191,6 +193,8 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
           serviceDir: opts.serviceDir ? String(opts.serviceDir) : undefined,
           once: Boolean(opts.once),
           foreground: Boolean(opts.foreground),
+          db: opts.db ? String(opts.db) : undefined,
+          socket: opts.socket ? String(opts.socket) : undefined,
           intervalMs,
         }, ctx)
       })

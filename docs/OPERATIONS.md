@@ -116,10 +116,12 @@ first. The audit entry records how many quarantined files were still held.
 
 ### Host policy and the daemon
 
-A host enforces `policy.json` in its data directory, which `policy_sync` writes: the server's
-policy merged over the host's own `policy.local.json`. The local exclusions and suppressions are
-kept, and every other field follows the server. Guardian never writes `policy.local.json`, and
-until the first sync it applies on its own. `guardian doctor` fails when either file is invalid.
+A host enforces the server's policy, which `policy_sync` stores in `policy.json` in its data
+directory, laid over the host's own `policy.local.json`. The local exclusions and suppressions are
+kept, and every other field follows the server. The two are merged each time they are read, so a
+change to `policy.local.json` applies without another sync. Guardian never writes that file, and
+until the first sync, or when the server assigns no policy, it applies on its own. `guardian
+doctor` fails when either file is invalid.
 
 A host takes the policy assigned to it by id, else the one for its role, then its platform, then
 the one for every host. Editing a policy queues a `policy_sync` for every host it governs, and
@@ -131,7 +133,13 @@ The daemon ticks every 30 seconds by default, give or take 10% so a fleet does n
 A tick never stops the loop: a failure is logged in that tick's summary and the next one runs.
 Requests to the server time out after 30 seconds, and a feed update after five minutes. An
 operator command's outcome is kept in `pending-acks.json` until the server has it, so a lost
-acknowledgement is sent again instead of the command running twice.
+acknowledgement is sent again instead of the command running twice. An outcome the server refuses
+for good, because the command has expired or is unknown, is dropped. A scan the daemon died in the
+middle of is reported as failed, not run again.
+
+The daemon loads its signature database again when the file is replaced. If the new one cannot be
+loaded, it keeps the one it has and the host shows as degraded on the hosts page, as does a host
+with no database, which detects the EICAR test file only.
 
 On the server, a command expires when no host collects it within a week, or when the host that
 collected it has not reported on it within a day; revoking a host cancels what it had waiting.

@@ -1,8 +1,10 @@
 /** The `guardian daemon` command. */
 import * as fs from 'node:fs'
-import { EngineClient } from '@guardian/core'
+import * as path from 'node:path'
+import type { EngineClientOptions } from '@guardian/core'
 import { claimDaemonInstance, DaemonRunningError, runningDaemon, stopDaemonInstance } from '../daemon-instance'
-import { GuardianDaemonAgent } from '../daemon-loop'
+import { type DaemonTickSummary, GuardianDaemonAgent } from '../daemon-loop'
+import { resolveHostPolicy } from '../host-policy'
 import {
   activateDaemonService,
   deactivateDaemonService,
@@ -11,6 +13,29 @@ import {
   uninstallDaemonService,
 } from '../service'
 import { type CliContext, type CommandResult, resolvePaths } from './context'
+import { probeEngine } from './engine-probe'
+
+/**
+ * Close the data directory to other users. New ones are created private; one from an earlier
+ * version may not be. Only a directory that already holds Guardian's own files is changed, so
+ * pointing GUARDIAN_DATA_DIR at some other directory does not change that one's permissions.
+ */
+function tightenDataDir(dir: string): void {
+  const stat = fs.statSync(dir)
+  const ours = ['enrolment.json', 'quarantine', 'spool'].some(name => fs.existsSync(path.join(dir, name)))
+  if (process.platform !== 'win32' && ours && stat.uid === process.getuid?.() && (stat.mode & 0o077) !== 0)
+    fs.chmodSync(dir, stat.mode & 0o700)
+}
+
+/** Log a tick's error when it differs from the last tick's, and its end, not every 30 seconds. */
+export function tickLogger(log: (line: string) => void): (tick: Pick<DaemonTickSummary, 'timestamp' | 'error'>) => void {
+  let last: string | undefined
+  return ({ timestamp, error }) => {
+    if (error !== last)
+      log(`${timestamp} ${error ? `Error: ${error}` : 'Recovered: the last tick had no errors.'}`)
+    last = error
+  }
+}
 
 export async function runDaemonCommand(
   action: 'start' | 'stop' | 'status' | 'install' | 'uninstall',
@@ -21,17 +46,35 @@ export async function runDaemonCommand(
     once?: boolean
     foreground?: boolean
     intervalMs?: number
+    /** The signature database, or the zavd or clamd socket, the daemon scans with. */
+    db?: string
+    socket?: string
     signal?: AbortSignal
   } = {},
   ctx: CliContext = {},
 ): Promise<CommandResult> {
   const paths = resolvePaths(ctx)
   fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 })
+  tightenDataDir(paths.dir)
+  const engineOptions: EngineClientOptions = {
+    ...ctx.engineOptions,
+    ...(options.db ? { dbPath: path.resolve(options.db) } : {}),
+    ...(options.socket ? { socketPath: path.resolve(options.socket) } : {}),
+  }
 
   if (action === 'install') {
+    // The service manager starts the daemon without this shell's environment, so the engine it is
+    // to use is written into the service itself.
+    const db = options.db ?? (options.socket ? undefined : (ctx.env ?? process.env).GUARDIAN_ZAV_DB?.trim())
+    const engineArgs = [
+      ...(db ? ['--db', path.resolve(db)] : []),
+      ...(options.socket ? ['--socket', path.resolve(options.socket)] : []),
+    ]
+    if (engineArgs.length === 0)
+      ctx.stderr?.('Warning: the service has no signature database, so it detects the EICAR test file only and no real malware. Install it again with --db <file.zavdb> or --socket <path>.')
     let res: ReturnType<typeof installDaemonService>
     try {
-      res = installDaemonService({ platform: options.platform, serviceDir: options.serviceDir, dataDir: paths.dir })
+      res = installDaemonService({ platform: options.platform, serviceDir: options.serviceDir ?? ctx.defaultServiceDir, dataDir: paths.dir, engineArgs })
     }
     catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EACCES')
@@ -46,8 +89,8 @@ export async function runDaemonCommand(
     if (!activation.ok) {
       return {
         exitCode: 4,
-        data: { ...res, started: false, activation },
-        humanText: `${written}, but it could not be started: ${activation.error}`,
+        data: { ...res, started: false, activation, error: `the daemon service could not be started: ${activation.error}` },
+        humanText: `Error: ${written}, but it could not be started: ${activation.error}`,
       }
     }
     return {
@@ -62,11 +105,11 @@ export async function runDaemonCommand(
     if (!options.serviceDir) {
       const deactivation = deactivateDaemonService({ platform: options.platform, run: ctx.runServiceCommand })
       if (!deactivation.ok)
-        return { exitCode: 4, data: { removed: false, deactivation }, humanText: `Error: the daemon service could not be stopped: ${deactivation.error}` }
+        return { exitCode: 4, data: { removed: false, deactivation, error: `the daemon service could not be stopped: ${deactivation.error}` }, humanText: `Error: the daemon service could not be stopped: ${deactivation.error}` }
     }
     const res = uninstallDaemonService({
       platform: options.platform,
-      serviceDir: options.serviceDir,
+      serviceDir: options.serviceDir ?? ctx.defaultServiceDir,
     })
     if (res.removed && !options.serviceDir && (options.platform ?? process.platform) !== 'darwin')
       (ctx.runServiceCommand ?? runServiceCommandDefault)(['systemctl', 'daemon-reload'])
@@ -81,14 +124,14 @@ export async function runDaemonCommand(
 
   if (action === 'status') {
     const daemon = runningDaemon(paths.pidFile, ctx.processStartedAt)
-    const engine = new EngineClient(ctx.engineOptions)
-    const healthy = await engine.ping()
+    // This command's own engine, opened as the daemon opens its: the running daemon may have been
+    // started with another one.
+    const engine = await probeEngine({ ...engineOptions, policy: resolveHostPolicy(paths.dir).policy })
+    const why = engine.unavailable ?? engine.degradedReason
     return {
       exitCode: 0,
-      data: { running: daemon !== null, pid: daemon?.pid ?? null, engineHealthy: healthy },
-      humanText: daemon
-        ? `Guardian daemon running (pid ${daemon.pid}), engine ${healthy ? 'healthy' : 'unreachable'}.`
-        : `Guardian daemon is stopped. Engine ${healthy ? 'available' : 'unreachable'}.`,
+      data: { running: daemon !== null, pid: daemon?.pid ?? null, engineHealthy: engine.healthy, coverage: engine.coverage, degradedReason: why },
+      humanText: `${daemon ? `Guardian daemon running (pid ${daemon.pid})` : 'Guardian daemon is stopped'}. Engine: ${engine.summary}${why ? ` (${why})` : ''}.`,
     }
   }
 
@@ -110,6 +153,12 @@ export async function runDaemonCommand(
           exitCode: 4,
           data: { stopped: false, pid: outcome.pid, error: 'not permitted to signal the daemon' },
           humanText: `Error: the daemon (pid ${outcome.pid}) belongs to another user; stop it as that user, or through its service manager.`,
+        }
+      case 'unverified':
+        return {
+          exitCode: 4,
+          data: { stopped: false, pid: outcome.pid, error: 'the recorded process could not be confirmed to be the daemon' },
+          humanText: `Error: process ${outcome.pid} is running, but the system did not say when it started, so it may not be the daemon and was not signalled. Stop it through its service manager.`,
         }
       case 'still-running':
         return {
@@ -140,7 +189,7 @@ export async function runDaemonCommand(
     }
     const agent = new GuardianDaemonAgent({
       dataDir: paths.dir,
-      engineOptions: ctx.engineOptions,
+      engineOptions,
       fetchImpl: ctx.fetchImpl,
     })
     let summary: Awaited<ReturnType<GuardianDaemonAgent['runTick']>>
@@ -162,9 +211,10 @@ export async function runDaemonCommand(
     const agent = new GuardianDaemonAgent({
       dataDir: paths.dir,
       intervalMs: options.intervalMs,
-      engineOptions: ctx.engineOptions,
+      engineOptions,
       fetchImpl: ctx.fetchImpl,
       processStartedAt: ctx.processStartedAt,
+      onTick: tickLogger(line => ctx.stderr?.(line)),
     })
     try {
       await agent.start()
