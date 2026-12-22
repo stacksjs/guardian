@@ -22,7 +22,9 @@ coverage
 .env.*.local
 *.pem
 *.key
+storage/backups
 storage/cloud
+storage/guardian
 storage/keys
 storage/framework/runtime
 storage/framework/stx
