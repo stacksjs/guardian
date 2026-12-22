@@ -184,7 +184,8 @@ describe('fleet global search and audit-log cryptographic integrity', () => {
   })
 
   it('reads the audit log a page at a time to the same chain and archive', async () => {
-    // Enough entries to cross several pages.
+    // Enough entries to cross several pages. Each one reads and extends the chain, which over a
+    // connection to Postgres takes seconds in all.
     const t0 = Date.parse('2026-03-01T00:00:00Z')
     db.transaction(() => {
       for (let i = 0; i < 2100; i++)
@@ -215,5 +216,5 @@ describe('fleet global search and audit-log cryptographic integrity', () => {
     expect(boundedLines.filter(line => line.includes('paging@example.test'))).toHaveLength(1500)
     expect(Number(bounded.headers.get('x-guardian-record-count'))).toBe(boundedLines.length)
     expect((await http.get('/api/operator/audit-logs/archive?before=yesterday', { actingAs: viewer })).status).toBe(422)
-  })
+  }, 60_000)
 })
