@@ -80,8 +80,9 @@ describe('binding the remembered port', () => {
 
 describe('stopping children', () => {
   it('stops a child that ignores SIGTERM with SIGKILL after the grace period', async () => {
-    const child = Bun.spawn([process.execPath, '-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'ignore'], timeout: 30_000, killSignal: 'SIGKILL' })
-    await Bun.sleep(150)
+    const child = Bun.spawn([process.execPath, '-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); console.log("ready")'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000, killSignal: 'SIGKILL' })
+    // Signalled before its handler is installed, the child would simply end on the SIGTERM.
+    await child.stdout.getReader().read()
     const started = Date.now()
     await stopChildren([child], 200)
     expect(child.signalCode).toBe('SIGKILL')
