@@ -57,6 +57,7 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
     .option('--quarantine', 'Move detected files into local quarantine')
     .option('--socket <path>', 'Connect to a running zavd or clamd Unix socket')
     .option('--db <path>', 'Path to compiled .zavdb signature database')
+    .option('--allow-unsigned', 'Accept a database with no signature, as one compiled on this host is')
     .action(async (paths: string[], opts: Record<string, unknown>) => {
       const fmt = opts.format ? String(opts.format) as 'text' | 'json' | 'sarif' : undefined
       await run(Boolean(opts.json) || fmt === 'json' || fmt === 'sarif', () => runScanCommand(paths, {
@@ -68,6 +69,7 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
         quarantine: Boolean(opts.quarantine),
         socket: opts.socket ? String(opts.socket) : undefined,
         db: opts.db ? String(opts.db) : undefined,
+        allowUnsigned: Boolean(opts.allowUnsigned),
       }, ctx))
     })
 
@@ -177,6 +179,7 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
     .option('--json', 'Output JSON')
     .option('--service-dir <dir>', 'Override service directory for install/uninstall')
     .option('--db <path>', 'Signature database (.zavdb) the daemon scans with; install writes it into the service')
+    .option('--allow-unsigned', 'Accept a database with no signature, as one compiled on this host is')
     .option('--socket <path>', 'Scan through a running zavd or clamd Unix socket instead')
     .option('--once', 'Run one autonomous heartbeat, spool-flush, and command-poll tick and exit')
     .option('--foreground', 'Run the autonomous daemon loop in the foreground until SIGTERM/SIGINT')
@@ -194,6 +197,7 @@ export function registerGuardianCommands(app: CLI, options: RegisterOptions = {}
           once: Boolean(opts.once),
           foreground: Boolean(opts.foreground),
           db: opts.db ? String(opts.db) : undefined,
+          allowUnsigned: Boolean(opts.allowUnsigned),
           socket: opts.socket ? String(opts.socket) : undefined,
           intervalMs,
         }, ctx)

@@ -168,6 +168,10 @@ findings this way.
 
 The CLI, the daemon and the desktop agent scan in process with the zav engine and a compiled
 signature database: `--db <path>` on `guardian scan`, or `GUARDIAN_ZAV_DB` for every command.
+`zav compile` and `zav update` do not sign the database they write on a host, so say that you trust
+it: `--allow-unsigned` on `guardian scan` and `guardian daemon` (install writes it into the
+service), or `ZAV_ALLOW_UNSIGNED=1` for every command, as zav's own commands take it.
+
 Without a database they fall back to a baseline that knows only the EICAR test file and detects
 no real malware. `guardian status` and `guardian doctor` report that as degraded coverage, and the
 desktop tray shows it as needing attention.

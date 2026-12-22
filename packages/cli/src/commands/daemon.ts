@@ -49,6 +49,8 @@ export async function runDaemonCommand(
     /** The signature database, or the zavd or clamd socket, the daemon scans with. */
     db?: string
     socket?: string
+    /** Accept a signature database with no signature, as one compiled on this host is. */
+    allowUnsigned?: boolean
     signal?: AbortSignal
   } = {},
   ctx: CliContext = {},
@@ -60,14 +62,17 @@ export async function runDaemonCommand(
     ...ctx.engineOptions,
     ...(options.db ? { dbPath: path.resolve(options.db) } : {}),
     ...(options.socket ? { socketPath: path.resolve(options.socket) } : {}),
+    ...(options.allowUnsigned ? { allowUnsignedDb: true } : {}),
   }
 
   if (action === 'install') {
     // The service manager starts the daemon without this shell's environment, so the engine it is
     // to use is written into the service itself.
-    const db = options.db ?? (options.socket ? undefined : (ctx.env ?? process.env).GUARDIAN_ZAV_DB?.trim())
+    const env = ctx.env ?? process.env
+    const db = options.db ?? (options.socket ? undefined : env.GUARDIAN_ZAV_DB?.trim())
+    const allowUnsigned = options.allowUnsigned || env.ZAV_ALLOW_UNSIGNED === '1'
     const engineArgs = [
-      ...(db ? ['--db', path.resolve(db)] : []),
+      ...(db ? ['--db', path.resolve(db), ...(allowUnsigned ? ['--allow-unsigned'] : [])] : []),
       ...(options.socket ? ['--socket', path.resolve(options.socket)] : []),
     ]
     if (engineArgs.length === 0)

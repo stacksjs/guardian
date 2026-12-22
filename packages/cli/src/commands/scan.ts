@@ -1,5 +1,4 @@
 /** The `guardian scan` command. */
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
   createScanReport,
@@ -45,6 +44,8 @@ export interface ScanCommandOptions {
   quarantine?: boolean
   socket?: string
   db?: string
+  /** Accept a signature database with no signature, as one compiled on this host is. */
+  allowUnsigned?: boolean
   /** Optional injected bytes when scanning stdin (`-`) in tests. */
   stdinBytes?: Uint8Array
 }
@@ -76,6 +77,7 @@ export async function runScanCommand<TOpts extends ScanCommandOptions = ScanComm
     ...ctx.engineOptions,
     socketPath: options.socket ?? ctx.engineOptions?.socketPath,
     dbPath: options.db ?? ctx.engineOptions?.dbPath,
+    ...(options.allowUnsigned ? { allowUnsignedDb: true } : {}),
     policy,
   })
   try {

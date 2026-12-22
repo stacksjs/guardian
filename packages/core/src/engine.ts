@@ -57,7 +57,11 @@ export interface EngineClientOptions {
    * `GUARDIAN_ZAV_DB`. Without one, in-process scanning has only the EICAR test signature.
    */
   dbPath?: string
-  /** Allow unsigned locally compiled `.zavdb` files (development/testing only). */
+  /**
+   * Accept a database with no signature. `zav compile` and `zav update` sign none: a database
+   * compiled on this host is trusted as the files it was compiled from were, which only the
+   * operator can say. Defaults to `ZAV_ALLOW_UNSIGNED=1`, as zav's own commands read it.
+   */
   allowUnsignedDb?: boolean
   /** Enable Potentially Unwanted Application (PUA) signature matches. */
   detectPua?: boolean
@@ -654,6 +658,13 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
   return { files: results, unreadable }
 }
 
+/** `ZAV_DB_UNSIGNED` in zav.h: the database has no signature and unsigned ones were not allowed. */
+const ZAV_DB_UNSIGNED = 5
+
+function isUnsignedDatabaseError(err: unknown): boolean {
+  return err instanceof Error && (err as Error & { status?: unknown }).status === ZAV_DB_UNSIGNED
+}
+
 /** The longest database version the server accepts; a longer one would have the heartbeat refused. */
 const MAX_DATABASE_LABEL = 40
 
@@ -681,7 +692,11 @@ export class EngineClient {
 
   constructor(options: EngineClientOptions = {}) {
     const envDb = process.env.GUARDIAN_ZAV_DB?.trim()
-    this.options = { ...options, dbPath: options.dbPath ?? (envDb || undefined) }
+    this.options = {
+      ...options,
+      dbPath: options.dbPath ?? (envDb || undefined),
+      allowUnsignedDb: options.allowUnsignedDb ?? process.env.ZAV_ALLOW_UNSIGNED === '1',
+    }
     this.transport = options.transport
       ?? (options.socketPath || options.tcpPort ? 'socket' : 'in-process')
   }
@@ -719,7 +734,9 @@ export class EngineClient {
         this.engineVersionLabel = typeof mod.version === 'function' ? `zav-ffi/${mod.version()}` : 'zav-ffi'
       }
       catch (err) {
-        this.unavailableReason = `the signature database ${dbPath} could not be opened: ${err instanceof Error ? err.message : String(err)}`
+        this.unavailableReason = isUnsignedDatabaseError(err)
+          ? `the signature database ${dbPath} is not signed. One compiled on this host with zav is not: accept it with --allow-unsigned or ZAV_ALLOW_UNSIGNED=1`
+          : `the signature database ${dbPath} could not be opened: ${err instanceof Error ? err.message : String(err)}`
       }
     }
 

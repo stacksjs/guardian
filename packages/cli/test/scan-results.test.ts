@@ -94,7 +94,7 @@ describe('what a scan says it found', () => {
 describe('installing the daemon service', () => {
   it('writes the engine to use into the service, and warns when there is none', async () => {
     const dir = tmp()
-    const install = async (options: { db?: string, socket?: string }, env: Record<string, string> = {}) => {
+    const install = async (options: { db?: string, socket?: string, allowUnsigned?: boolean }, env: Record<string, string> = {}) => {
       const warnings: string[] = []
       const res = await runDaemonCommand('install', { serviceDir: dir, platform: 'linux', ...options }, { dataDir: path.join(dir, 'data'), env, stderr: line => warnings.push(line) })
       return { content: (res.data as { content: string }).content, warnings }
@@ -102,6 +102,11 @@ describe('installing the daemon service', () => {
     expect((await install({ db: '/srv/sig.zavdb' })).content).toContain('"--foreground" "--db" "/srv/sig.zavdb"')
     expect((await install({}, { GUARDIAN_ZAV_DB: '/env/sig.zavdb' })).content).toContain('"--db" "/env/sig.zavdb"')
     expect((await install({ socket: '/run/zavd.sock' }, { GUARDIAN_ZAV_DB: '/env/sig.zavdb' })).content).toContain('"--foreground" "--socket" "/run/zavd.sock"')
+    // Trust in an unsigned database goes with the database, and is never written without one.
+    expect((await install({ db: '/srv/sig.zavdb', allowUnsigned: true })).content).toContain('"--db" "/srv/sig.zavdb" "--allow-unsigned"')
+    expect((await install({}, { GUARDIAN_ZAV_DB: '/env/sig.zavdb', ZAV_ALLOW_UNSIGNED: '1' })).content).toContain('"--db" "/env/sig.zavdb" "--allow-unsigned"')
+    expect((await install({ db: '/srv/sig.zavdb' })).content).not.toContain('--allow-unsigned')
+    expect((await install({ socket: '/run/zavd.sock', allowUnsigned: true })).content).not.toContain('--allow-unsigned')
     const none = await install({})
     expect(none.warnings.join()).toContain('no signature database')
     expect(none.content).not.toContain('--db')
