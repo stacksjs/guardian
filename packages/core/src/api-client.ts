@@ -83,6 +83,15 @@ export function isReportRejected(err: unknown): err is GuardianApiError {
   return err instanceof GuardianApiError && (err.status === 400 || err.status === 413 || err.status === 422)
 }
 
+/**
+ * Whether the server refused a command's outcome for good: it does not know the command (404),
+ * has already closed it (409), or will not take the outcome itself. Sending it again cannot
+ * succeed, so the daemon must drop it rather than retry it ahead of every later command.
+ */
+export function isAckRefused(err: unknown): err is GuardianApiError {
+  return isReportRejected(err) || (err instanceof GuardianApiError && (err.status === 404 || err.status === 409))
+}
+
 /** Why a server URL was refused for enrolment; `plaintext` is the one an operator may override. */
 export class EnrolmentUrlError extends Error {
   constructor(message: string, readonly reason: 'invalid' | 'plaintext') {

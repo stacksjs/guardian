@@ -13,9 +13,9 @@ import {
   slackMessage,
   upsertAlertChannel,
   upsertAlertRule,
-  verifyAlertSignature,
 } from '../../app/Guardian/alerts'
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestScans } from '../../app/Guardian/ingest'
+import { verifyAlertSignature } from '../support/alert-signature'
 import { freshDatabase } from '../support/database'
 
 describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49)', () => {

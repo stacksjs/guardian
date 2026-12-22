@@ -654,12 +654,30 @@ function collectFiles(targetPath: string, policy?: GuardianPolicy | null, extraE
   return { files: results, unreadable }
 }
 
+/** The longest database version the server accepts; a longer one would have the heartbeat refused. */
+const MAX_DATABASE_LABEL = 40
+
+/** What identifies the file at `file` as it is now, or null when there is none. */
+function fileStamp(file: string): string | null {
+  try {
+    const stat = fs.statSync(file)
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`
+  }
+  catch {
+    return null
+  }
+}
+
 export class EngineClient {
   readonly transport: EngineTransport
   private readonly options: EngineClientOptions
   private ffiEngine: ZavFfiEngine | null = null
   private engineVersionLabel = `guardian-core/${GUARDIAN_VERSION}`
   private unavailableReason: string | null = null
+  /** The database file as it was when the engine last loaded it, or tried to. */
+  private databaseStamp: string | null = null
+  /** Why the database now on disk is not the one in use, or null when it is. */
+  private staleReason: string | null = null
 
   constructor(options: EngineClientOptions = {}) {
     const envDb = process.env.GUARDIAN_ZAV_DB?.trim()
@@ -690,6 +708,9 @@ export class EngineClient {
     }
     else {
       try {
+        // Taken before the open: a file replaced while it loads is loaded again, never missed.
+        this.databaseStamp = fileStamp(dbPath)
+        this.staleReason = null
         this.ffiEngine = await mod.open(dbPath, {
           allowUnsigned: this.options.allowUnsignedDb ?? false,
           detectPua: this.options.detectPua ?? false,
@@ -707,6 +728,33 @@ export class EngineClient {
   }
 
   /**
+   * Load the signature database again if its file was replaced since it was loaded. A long-running
+   * agent calls this between scans. When the new file cannot be loaded the engine keeps the one it
+   * has, `coverage()` says why, and the load is tried again only once the file changes again.
+   */
+  async refreshDatabase(): Promise<'unchanged' | 'reloaded' | 'failed'> {
+    const dbPath = this.options.dbPath
+    if (!this.ffiEngine || !dbPath)
+      return 'unchanged'
+    const stamp = fileStamp(dbPath)
+    if (stamp === this.databaseStamp)
+      return this.staleReason ? 'failed' : 'unchanged'
+    this.databaseStamp = stamp
+    if (stamp === null) {
+      this.staleReason = `the signature database ${dbPath} is no longer there, so the one already loaded is still in use`
+      return 'failed'
+    }
+    try {
+      await this.reload()
+      return 'reloaded'
+    }
+    catch (err) {
+      this.staleReason = `the new signature database ${dbPath} could not be loaded, so the previous one is still in use: ${err instanceof Error ? err.message : String(err)}`
+      return 'failed'
+    }
+  }
+
+  /**
    * What is actually scanning, and, when a configured database could not be used, why. Callers
    * that report health must not call `baseline` healthy: it detects no real malware.
    */
@@ -714,7 +762,7 @@ export class EngineClient {
     if (this.transport === 'socket')
       return { mode: 'socket', degradedReason: null }
     if (this.ffiEngine)
-      return { mode: 'native', degradedReason: null }
+      return { mode: 'native', degradedReason: this.staleReason }
     return {
       mode: 'baseline',
       degradedReason: this.unavailableReason
@@ -722,9 +770,13 @@ export class EngineClient {
     }
   }
 
-  /** The signature database file in use, by name, or null when none is configured. */
+  /** The loaded signature database's file name, as the server stores it, or null without one. */
   databaseLabel(): string | null {
-    return this.options.dbPath ? path.basename(this.options.dbPath) : null
+    const loaded = this.loadedDatabasePath()
+    if (!loaded)
+      return null
+    const name = path.basename(loaded)
+    return name.length > MAX_DATABASE_LABEL ? `${name.slice(0, MAX_DATABASE_LABEL - 3)}...` : name
   }
 
   /** The signature database the native engine has loaded, or null when it has none loaded. */
@@ -776,8 +828,13 @@ export class EngineClient {
       const reply = await sendClamdCommand(this.options, 'RELOAD')
       return reply.replace(/\0+$/, '').trim()
     }
-    if (this.ffiEngine?.reload && (dbPath ?? this.options.dbPath)) {
-      await this.ffiEngine.reload(dbPath ?? this.options.dbPath!)
+    const next = dbPath ?? this.options.dbPath
+    if (this.ffiEngine?.reload && next) {
+      const stamp = fileStamp(next)
+      await this.ffiEngine.reload(next)
+      if (next === this.options.dbPath)
+        this.databaseStamp = stamp
+      this.staleReason = null
       return 'RELOADING'
     }
     return 'RELOADED'
@@ -960,109 +1017,4 @@ export class EngineClient {
       throw new ZavToolError(`the CVE audit did not run: ${skipped?.reason ?? 'zav has no installed-software check on this platform'}`, 'failed')
     return cveAuditReportFromZav(report)
   }
-}
-
-/**
- * Start a lightweight local clamd-compatible Unix or TCP server backed by `scanBufferBaseline`.
- * Useful for integration testing both socket and in-process engine paths against the same payloads.
- */
-export function startClamdMockServer(
-  listen: { socketPath: string } | { port: number, host?: string },
-): Promise<{ address: string, close: () => Promise<void> }> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer((socket) => {
-      let buffer = Buffer.alloc(0)
-      let inStream = false
-      const payloadChunks: Buffer[] = []
-
-      const processBuffer = () => {
-        if (!inStream) {
-          const nul = buffer.indexOf(0)
-          const nl = buffer.indexOf(0x0A)
-          const end = nul !== -1 ? nul : nl
-          if (end === -1)
-            return
-          let cmd = buffer.subarray(0, end).toString('utf8').trim()
-          buffer = buffer.subarray(end + 1)
-          if (cmd.startsWith('z') || cmd.startsWith('n'))
-            cmd = cmd.slice(1)
-
-          if (cmd === 'PING') {
-            socket.end('PONG\0')
-            return
-          }
-          if (cmd === 'VERSION') {
-            socket.end('zavd 0.1.0/mock\0')
-            return
-          }
-          if (cmd === 'RELOAD') {
-            socket.end('RELOADING\0')
-            return
-          }
-          if (cmd === 'STATS') {
-            socket.end('POOLS: 1\nSTATE: VALID PRIMARY\nEND\0')
-            return
-          }
-          if (cmd === 'INSTREAM') {
-            inStream = true
-          }
-          else {
-            socket.end(`UNKNOWN COMMAND: ${cmd}\0`)
-            return
-          }
-        }
-
-        while (inStream) {
-          if (buffer.length < 4)
-            return
-          const chunkLen = buffer.readUInt32BE(0)
-          if (chunkLen === 0) {
-            const full = Buffer.concat(payloadChunks)
-            const verdict = scanBufferBaseline(new Uint8Array(full.buffer, full.byteOffset, full.byteLength))
-            socket.end(verdict.clean ? 'stream: OK\0' : `stream: ${verdict.signature} FOUND\0`)
-            return
-          }
-          if (buffer.length < 4 + chunkLen)
-            return
-          payloadChunks.push(Buffer.from(buffer.subarray(4, 4 + chunkLen)))
-          buffer = buffer.subarray(4 + chunkLen)
-        }
-      }
-
-      socket.on('data', (chunk) => {
-        buffer = Buffer.concat([buffer, Buffer.from(chunk)])
-        processBuffer()
-      })
-    })
-
-    server.on('error', reject)
-    if ('socketPath' in listen) {
-      if (fs.existsSync(listen.socketPath))
-        fs.unlinkSync(listen.socketPath)
-      server.listen(listen.socketPath, () => {
-        resolve({
-          address: listen.socketPath,
-          close: () => new Promise<void>(res => server.close(() => {
-            try {
-              if (fs.existsSync(listen.socketPath))
-                fs.unlinkSync(listen.socketPath)
-            }
-            catch {
-              // ignore cleanup errors
-            }
-            res()
-          })),
-        })
-      })
-    }
-    else {
-      server.listen(listen.port, listen.host ?? '127.0.0.1', () => {
-        const addr = server.address() as net.AddressInfo
-        resolve({
-          address: `${addr.address}:${addr.port}`,
-          close: () => new Promise<void>(res => server.close(() => res())),
-        })
-      })
-    }
-  })
 }

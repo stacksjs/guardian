@@ -172,16 +172,6 @@ export function signAlertPayload(secret: string, timestamp: string, body: string
   return `sha256=${digest}`
 }
 
-/** Constant-time verification helper for webhook receivers and tests. */
-export function verifyAlertSignature(secret: string, timestamp: string, body: string, signatureHeader: string): boolean {
-  const expected = signAlertPayload(secret, timestamp, body)
-  const a = Buffer.from(expected, 'utf8')
-  const b = Buffer.from(signatureHeader, 'utf8')
-  if (a.length !== b.length)
-    return false
-  return crypto.timingSafeEqual(a, b)
-}
-
 function listRawAlertChannels(): AlertChannelRecord[] {
   return readJsonSetting<AlertChannelRecord[]>(CHANNELS_KEY, [])
 }

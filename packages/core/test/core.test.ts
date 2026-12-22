@@ -20,11 +20,18 @@ import {
   saveEnrolmentConfig,
   savePolicyToFile,
   shouldExcludePath,
-  startClamdMockServer,
   validatePolicy,
-  validateScanReportForIngest,
   tryLoadZavFfi,
 } from '../src/index'
+import { engineAvailable, ZAV_BIN, ZAV_RUN } from '../../../tests/support/zav'
+import { startClamdMockServer } from './support/clamd-server'
+import { validateScanReportForIngest } from './support/scan-report'
+
+// The zav command, which compiles databases, and the shared library the FFI module loads.
+const nativeEngine = engineAvailable(
+  fs.existsSync(ZAV_BIN) && await tryLoadZavFfi() !== null,
+  `${ZAV_BIN} or the native module it is built with is missing`,
+)
 
 /** Build a valid minimal uncompressed or deflated ZIP archive containing one file. */
 function makeZip(filename: string, content: Uint8Array, deflate = true): Uint8Array {
@@ -321,17 +328,7 @@ describe('@guardian/core policy, reports, and API client', () => {
     }
   })
 
-  it('loads native @zig-utils/anti-virus FFI against a real compiled .zavdb with atomic reload when available', async () => {
-    const repoRoot = path.resolve(import.meta.dir, '../../..')
-    const zavCheckout = process.env.GUARDIAN_ZAV_REPO
-      || (fs.existsSync(path.resolve(repoRoot, '../zig-anti-virus'))
-        ? path.resolve(repoRoot, '../zig-anti-virus')
-        : path.resolve(repoRoot, '../../Libraries/zig-anti-virus'))
-    const zavBin = process.env.GUARDIAN_ZAV_BIN || path.join(zavCheckout, 'zig-out/bin/zav')
-    // Needs both the zav CLI and the built shared library the FFI module loads.
-    if (!fs.existsSync(zavBin) || !await tryLoadZavFfi())
-      return
-
+  it.skipIf(!nativeEngine)('loads native @zig-utils/anti-virus FFI against a real compiled .zavdb with atomic reload', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-ffi-core-'))
     try {
       const db1 = path.join(dir, 'db1.zavdb')
@@ -339,9 +336,9 @@ describe('@guardian/core policy, reports, and API client', () => {
       const ndb2 = path.join(dir, 'reload.ndb')
       fs.writeFileSync(ndb2, 'Test.CoreReload:0:*:72656c6f6164656421\n')
 
-      const c1 = Bun.spawnSync([zavBin, 'compile', '-o', db1])
+      const c1 = Bun.spawnSync([ZAV_BIN, 'compile', '-o', db1], ZAV_RUN)
       expect(c1.exitCode).toBe(0)
-      const c2 = Bun.spawnSync([zavBin, 'compile', '-o', db2, ndb2])
+      const c2 = Bun.spawnSync([ZAV_BIN, 'compile', '-o', db2, ndb2], ZAV_RUN)
       expect(c2.exitCode).toBe(0)
 
       const client = new EngineClient({
