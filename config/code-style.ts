@@ -96,6 +96,9 @@ const config: PickierOptions = {
     '**/docs/deps/**',
     // Generated scaffolds copied into pantry — out of project control
     '**/pantry/**',
+    // Copied byte for byte from zig-waf's console, which lints them; `bun scripts/sync-waf-console.ts
+    // --check` refuses any edit made here, so a fix belongs upstream and arrives with the next sync.
+    'resources/components/waf-console/**',
   ],
 }
 
