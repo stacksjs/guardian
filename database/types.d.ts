@@ -439,21 +439,6 @@ declare module '@stacksjs/database' {
       cap: number
       sampled_at: string
     }
-    commentables: {
-      // columns
-      id: number
-      title: string
-      body: string
-      status: string
-      approved_at: number | null
-      rejected_at: number | null
-      commentables_id: number
-      commentables_type: string
-      user_id: number | null
-      is_active: number | null
-      created_at: string
-      updated_at: string | null
-    }
     comments: {
       // columns
       id: number
@@ -591,6 +576,22 @@ declare module '@stacksjs/database' {
       kev: number
       kev_due_date: string
       host_id: number
+    }
+    dashboard_preferences: {
+      // columns
+      id: number
+      created_at: string
+      updated_at: string | null
+      user_id: number
+      appearance: unknown
+      themes: unknown
+      onboarding: unknown
+    }
+    dashboard_setup_tokens: {
+      // columns
+      id: number
+      token: string
+      expires_at: string
     }
     dead_letter_jobs: {
       // columns
@@ -743,7 +744,7 @@ declare module '@stacksjs/database' {
       updated_at: string | null
       email_list_id: number
       subscriber_id: number
-      status: "subscribed" | "unsubscribed" | "pending" | "bounced"
+      status: "subscribed" | "unsubscribed" | "pending" | "bounced" | "complained"
       source: string
       subscribed_at: string
       unsubscribed_at: string
@@ -952,6 +953,7 @@ declare module '@stacksjs/database' {
       uuid: string
       created_at: string
       updated_at: string | null
+      host_id: number
       kind: "quarantine_restore" | "quarantine_delete" | "policy_sync" | "scan_now" | "feed_update"
       payload: unknown
       status: "pending" | "delivered" | "completed" | "failed" | "expired" | "cancelled"
@@ -961,7 +963,6 @@ declare module '@stacksjs/database' {
       override_signature: number
       delivered_at: string
       completed_at: string
-      host_id: number
     }
     hosts: {
       // columns
@@ -981,6 +982,8 @@ declare module '@stacksjs/database' {
       revoked_at: string
       protection: unknown
       last_seen_at: string
+      completed_checks: unknown
+      cve_inventory_at: string
     }
     job_batches: {
       // columns
@@ -1483,10 +1486,10 @@ declare module '@stacksjs/database' {
       uuid: string
       created_at: string
       updated_at: string | null
+      policy_id: number
       target_type: "host" | "role" | "platform" | "all"
       target_value: string
       assigned_by: string
-      policy_id: number
     }
     post_purchase_offer_responses: {
       // columns
@@ -2006,7 +2009,7 @@ declare module '@stacksjs/database' {
       created_at: string
       updated_at: string | null
       email: string
-      status: "subscribed" | "unsubscribed" | "pending" | "bounced"
+      status: "subscribed" | "unsubscribed" | "pending" | "bounced" | "complained"
       source: string
       unsubscribed_at: string
       user_id: number
@@ -2063,6 +2066,7 @@ declare module '@stacksjs/database' {
       slug: string
       description: string
       color: string
+      post_count: number | null
     }
     tax_rates: {
       // columns
@@ -2171,6 +2175,7 @@ declare module '@stacksjs/database' {
       email_verified_at: string | null
       password_changed_at: string | null
       last_login_at: string | null
+      disabled_at: string | null
       two_factor_secret: string | null
       two_factor_enabled: number | null
       two_factor_last_used_step: number | null
@@ -2186,6 +2191,7 @@ declare module '@stacksjs/database' {
       uuid: string
       created_at: string
       updated_at: string | null
+      host_id: number
       cve_id: string
       package_name: string
       site: string
@@ -2201,7 +2207,6 @@ declare module '@stacksjs/database' {
       rolled_back_by: string
       rolled_back_at: string
       reason: string
-      host_id: number
     }
     waf_events: {
       // columns
@@ -2235,6 +2240,7 @@ declare module '@stacksjs/database' {
       detection_started_at: string
       crs_gates_passed: number
       fp_rate: number
+      fp_rate_measured_at: string
       max_fp_rate: number
       min_detection_days: number
       exclusions: unknown
