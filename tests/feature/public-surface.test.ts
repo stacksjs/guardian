@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import path from 'node:path'
 import process from 'node:process'
+import { config } from '@stacksjs/config'
 
 /**
  * What a production Guardian server answers without asking who is calling.
@@ -105,7 +106,11 @@ describe('the routes a production server answers without a session', () => {
     expect(unreviewed).toEqual([])
   })
 
-  it('still include every route reviewed here, so the list does not outlive what it describes', () => {
+  // Guardian leaves the framework's own models out of its schema, and the framework holds back a
+  // route whose model has no table (stacksjs/stacks#2943). The SQLite database Guardian runs on has
+  // those tables from before; a Postgres one built from Guardian's models does not, so a reviewed
+  // route can be absent there without the list having gone stale.
+  it.skipIf(config.database?.default === 'postgres')('still include every route reviewed here, so the list does not outlive what it describes', () => {
     const gone = Object.keys(REVIEWED_OPEN_ROUTES).filter(route => !surface.open.includes(route)).sort()
     expect(gone).toEqual([])
   })

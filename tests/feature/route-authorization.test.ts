@@ -7,7 +7,6 @@ import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
 const guard = (config.auth?.adminRole && typeof config.auth.adminRole === 'object' ? config.auth.adminRole.guard : undefined) ?? 'web'
 
 type Method = 'post' | 'put' | 'patch' | 'delete'
@@ -57,7 +56,7 @@ async function userWithRole(email: string, role?: string): Promise<{ id: number 
   return user
 }
 
-describe.skipIf(onPostgres)('every route that changes something checks who is asking', () => {
+describe('every route that changes something checks who is asking', () => {
   const users: Record<'viewer' | 'auditor' | 'plain', { id: number }> = { viewer: { id: 0 }, auditor: { id: 0 }, plain: { id: 0 } }
 
   beforeAll(async () => {

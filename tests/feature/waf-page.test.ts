@@ -6,16 +6,15 @@ import { addSiteExclusion } from '../../app/Guardian/waf-enforcement'
 import { freshDatabase } from '../support/database'
 import { clientValue, renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
 async function renderAt(url: string): Promise<string> {
   installRequestScope()
   enterRequestScope(new Request(`http://guardian.test${url}`))
   return renderView(new URL(url, 'http://guardian.test').pathname.replace(/^\//, ''))
 }
 
-describe.skipIf(onPostgres)('the WAF page and the zig-waf controller', () => {
-  let server: ReturnType<typeof Bun.serve>
+describe('the WAF page and the zig-waf controller', () => {
+  // Unset when the setup failed before starting it; that failure is the one to report.
+  let server: ReturnType<typeof Bun.serve> | undefined
   let controllerRequests = 0
 
   beforeAll(async () => {
@@ -34,7 +33,7 @@ describe.skipIf(onPostgres)('the WAF page and the zig-waf controller', () => {
 
   afterAll(() => {
     setSetting('waf_controller_url', '', 'test')
-    server.stop(true)
+    server?.stop(true)
   })
 
   it('renders without asking the controller, and asks it when the fleet tab is opened', async () => {

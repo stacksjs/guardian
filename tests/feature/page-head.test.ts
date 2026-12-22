@@ -5,8 +5,6 @@ import { config, enterRequestScope, installRequestScope } from '@stacksjs/config
 import { APP_PALETTE, SITE_PALETTE } from '../../resources/theme/palette'
 import { renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
 function render(view: string): Promise<string> {
   installRequestScope()
   enterRequestScope(new Request('http://guardian.test/'))
@@ -17,7 +15,7 @@ function head(html: string): string {
   return html.slice(0, html.indexOf('</head>'))
 }
 
-describe.skipIf(onPostgres)('the head of a page', () => {
+describe('the head of a page', () => {
   it('describes the public site on a public page', async () => {
     const page = head(await render('privacy'))
     expect(page).not.toContain('noindex')

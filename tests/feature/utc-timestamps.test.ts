@@ -1,14 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import process from 'node:process'
-import { config } from '@stacksjs/config'
 import { createEnrolmentToken, enrolHost, ingestFindings, authenticateHost } from '../../app/Guardian/ingest'
 import { listEnrolmentTokens } from '../../app/Guardian/operator/enrolment'
 import { listSignatureFeeds } from '../../app/Guardian/operator/feeds'
 import { suppressFinding } from '../../app/Guardian/operator/hosts'
 import { isFindingSuppressed, parsePolicy } from '../../packages/core/src/policy'
+import { utcIso } from '../../packages/core/src/time'
 import { freshDatabase } from '../support/database'
-
-const onPostgres = config.database?.default === 'postgres'
 
 /** A UTC instant as the ORM stores it: no zone. */
 function stored(ms: number): string {
@@ -16,7 +14,7 @@ function stored(ms: number): string {
 }
 
 // Every value here names a UTC instant; reading one in the machine's own zone is the bug.
-describe.skipIf(onPostgres)('timestamps on a server whose zone is not UTC', () => {
+describe('timestamps on a server whose zone is not UTC', () => {
   const zone = process.env.TZ
 
   beforeAll(async () => {
@@ -58,7 +56,8 @@ describe.skipIf(onPostgres)('timestamps on a server whose zone is not UTC', () =
     const findingId = Number(Finding.where('finding_key', 'utc.check:/x').first()!.id)
 
     suppressFinding(findingId, { reason: 'known and accepted', expiresAt: '2099-12-31T10:00' }, 'ops@example.test')
-    expect(db.selectFrom('findings').selectAll().where('id', '=', findingId).first()!.suppression_expires_at).toBe('2099-12-31T10:00:00.000Z')
+    // A string on SQLite and a Date on Postgres; the same instant either way.
+    expect(utcIso(db.selectFrom('findings').selectAll().where('id', '=', findingId).first()!.suppression_expires_at)).toBe('2099-12-31T10:00:00.000Z')
     for (const expiresAt of ['Dec 25 2099', '1', 'tomorrow'])
       expect(() => suppressFinding(findingId, { reason: 'known and accepted', expiresAt }, 'ops@example.test')).toThrow('ISO 8601')
   })

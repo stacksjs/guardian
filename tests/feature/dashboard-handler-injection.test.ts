@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { upsertAlertChannel } from '../../app/Guardian/alerts'
 import { createEnrolmentToken, enrolHost, ingestWafEvents } from '../../app/Guardian/ingest'
 import { exactPathPattern } from '../../app/Guardian/waf-enforcement'
@@ -10,9 +9,7 @@ const HOSTILE_PATH = `/x');alert(document.domain);('`
 const HOSTILE_SITE = `shop'.example`
 const HOSTILE_CHANNEL_ID = `ch');alert(1);('`
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('dashboard event handlers never carry attacker-controlled strings', () => {
+describe('dashboard event handlers never carry attacker-controlled strings', () => {
   beforeAll(async () => {
     await freshDatabase()
     const enrolled = enrolHost({

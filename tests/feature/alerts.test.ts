@@ -18,9 +18,7 @@ import {
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestScans } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49)', () => {
+describe('alert dispatch engine: HMAC, cooldowns, retries, and ingest hooks (#49)', () => {
   let operator: { id: number }
 
   beforeAll(async () => {

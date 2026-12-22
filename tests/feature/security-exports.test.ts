@@ -18,8 +18,6 @@ import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ing
 import { CRON_FINDING, OPENSSL_FINDING, writeFakeZav, zavHostReport } from '../../packages/core/test/support/fake-zav'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () => {
   it('validates SARIF 2.1.0 output for detections, host findings, and CLI --format sarif', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-sarif-'))
@@ -134,7 +132,7 @@ describe('SARIF 2.1.0, CycloneDX 1.5 VEX, and STIX 2.1 serializers (#54)', () =>
   })
 })
 
-describe.skipIf(onPostgres)('HTTP export endpoints share @guardian/core serializers (#54)', () => {
+describe('HTTP export endpoints share @guardian/core serializers (#54)', () => {
   let viewer: { id: number }
   let exportHostId = 0
 

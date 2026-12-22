@@ -12,8 +12,6 @@ import { GuardianDaemonAgent } from '../../packages/cli/src/daemon-loop'
 import { createEnrolmentToken } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 function createInProcessFetch(serverOnline: () => boolean): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
     if (!serverOnline())
@@ -42,7 +40,7 @@ function createInProcessFetch(serverOnline: () => boolean): typeof fetch {
   }) as unknown as typeof fetch
 }
 
-describe.skipIf(onPostgres)('autonomous guardian daemon loop and offline report spool (#56)', () => {
+describe('autonomous guardian daemon loop and offline report spool (#56)', () => {
   let operator: { id: number }
 
   beforeAll(async () => {

@@ -11,8 +11,6 @@ import { buildPostgresMonthlyPartitionSql, pruneExpiredTelemetry, writeAuditLogs
 import PruneTelemetry from '../../app/Jobs/PruneTelemetry'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 describe('Postgres monthly partition DDL generator (#55)', () => {
   it('generates idempotent monthly RANGE partition statements across year boundaries', () => {
     const sql = buildPostgresMonthlyPartitionSql({
@@ -32,7 +30,7 @@ describe('Postgres monthly partition DDL generator (#55)', () => {
   })
 })
 
-describe.skipIf(onPostgres)('automated retention pruning and audit log archival (#55)', () => {
+describe('automated retention pruning and audit log archival (#55)', () => {
   let operator: { id: number }
   let hostId = 0
 

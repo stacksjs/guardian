@@ -12,15 +12,9 @@ import { freshDatabase } from '../support/database'
  * Operators are the accounts holding `config.auth.adminRole`, the role `./buddy seed:admins`
  * grants to `config.auth.admins`. Being signed in is not enough, and nobody can sign themselves
  * up: `/register` is closed.
- *
- * The Postgres migrations hold only Guardian's own tables, not the framework's `users` or role
- * tables (production stays on SQLite), so these tests run on SQLite only.
  */
-const onPostgres = config.database?.default === 'postgres'
-if (onPostgres)
-  console.warn('operator auth tests: skipped on Postgres, whose migrations have no users or role tables')
 
-describe.skipIf(onPostgres)('operator routes', () => {
+describe('operator routes', () => {
   const role = config.auth?.adminRole === false ? null : { name: config.auth?.adminRole?.name ?? 'admin', guard: config.auth?.adminRole?.guard ?? 'web' }
   let operator: { id: number }
   let member: { id: number }

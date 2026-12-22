@@ -1,5 +1,4 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { queueRemoteHostCommand } from '../../app/Guardian/operator/hosts'
 import {
   HOST_COMMAND_ACK_TTL_MS,
@@ -15,8 +14,6 @@ import {
 import { pruneExpiredTelemetry } from '../../app/Guardian/retention'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 function enrol(name: string) {
   const enrolled = enrolHost({ token: createEnrolmentToken(name, 2), name, platform: 'linux', role: 'server' })
   return { hostId: enrolled.hostId, host: authenticateHost(enrolled.credential)! }
@@ -30,7 +27,7 @@ function statusOf(id: number): string {
   return String((db.selectFrom('host_commands').select(['status']).where('id', '=', id).first() as { status: string }).status)
 }
 
-describe.skipIf(onPostgres)('host command lifecycle', () => {
+describe('host command lifecycle', () => {
   beforeAll(async () => {
     await freshDatabase()
   })

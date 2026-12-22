@@ -8,8 +8,6 @@ import { checkGuardianHealth, checkGuardianReadiness, renderPrometheusMetrics } 
 import { setSetting } from '../../app/Guardian/settings'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 async function createUserWithRole(email: string, roleName?: string) {
   const user = await User.create({
     name: email.split('@')[0],
@@ -25,7 +23,7 @@ async function createUserWithRole(email: string, roleName?: string) {
   return user
 }
 
-describe.skipIf(onPostgres)('health probe, Prometheus metrics, and Viewer/Auditor RBAC (#53, #50)', () => {
+describe('health probe, Prometheus metrics, and Viewer/Auditor RBAC (#53, #50)', () => {
   let operatorUser: { id: number }
   let viewerUser: { id: number }
   let auditorUser: { id: number }

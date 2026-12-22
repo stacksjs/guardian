@@ -6,9 +6,7 @@ import { http } from '@stacksjs/testing'
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('compliance posture reports and policy dry-run simulator (#62)', () => {
+describe('compliance posture reports and policy dry-run simulator (#62)', () => {
   let viewer: { id: number }
 
   beforeAll(async () => {

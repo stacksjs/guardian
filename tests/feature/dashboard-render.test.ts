@@ -1,12 +1,9 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestFindings } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 import { renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('dashboard pages render their lists on the server', () => {
+describe('dashboard pages render their lists on the server', () => {
   beforeAll(async () => {
     await freshDatabase()
     const host = authenticateHost(enrolHost({ token: createEnrolmentToken('render'), name: 'render-host', platform: 'linux', role: 'server' }).credential)!

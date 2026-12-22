@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { seedGuardianDemoFleet } from '../../app/Guardian/seed'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('the demo fleet seed', () => {
+describe('the demo fleet seed', () => {
   it('seeds a fresh database once, and leaves a seeded one alone', async () => {
     await freshDatabase()
     const first = seedGuardianDemoFleet()

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
+import { config } from '@stacksjs/config'
 import { FINDING_CATEGORIES, PACKAGE_ECOSYSTEMS } from '../../packages/core/src/report'
 import { freshDatabase } from '../support/database'
 import {
@@ -76,7 +77,9 @@ describe('host enrolment', () => {
     expect(() => enrolHost({ token: createEnrolmentToken(), name: 'box-reborn', platform: 'linux' })).toThrow('already enrolled')
   })
 
-  it('gives a host enrolled before node ids existed a node id of its own when it enrols again', () => {
+  // Only SQLite databases have such hosts: node_id was added there as a nullable column, while the
+  // Postgres schema has required it from its first migration.
+  it.skipIf(config.database?.default === 'postgres')('gives a host enrolled before node ids existed a node id of its own when it enrols again', () => {
     const legacy = ['box-legacy-1', 'box-legacy-2'].map((name) => {
       const { hostId } = enrol(name)
       revokeHost(hostId)

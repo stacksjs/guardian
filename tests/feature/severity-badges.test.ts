@@ -6,8 +6,6 @@ import { severityBadgeClass } from '../../resources/functions/severity'
 import { freshDatabase } from '../support/database'
 import { renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
 describe('severity badges', () => {
   it('draw each step of the severity scale differently, and anything else neutral', () => {
     const classes = SEVERITIES.map(severityBadgeClass)
@@ -25,7 +23,7 @@ describe('severity badges', () => {
   })
 })
 
-describe.skipIf(onPostgres)('a detection opened by link', () => {
+describe('a detection opened by link', () => {
   beforeAll(async () => {
     await freshDatabase()
   }, 60_000)

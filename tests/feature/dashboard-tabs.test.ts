@@ -3,15 +3,13 @@ import { config, enterRequestScope, installRequestScope } from '@stacksjs/config
 import { freshDatabase } from '../support/database'
 import { renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
 function render(view: string): Promise<string> {
   installRequestScope()
   enterRequestScope(new Request('http://guardian.test/'))
   return renderView(view)
 }
 
-describe.skipIf(onPostgres)('section switches and filters', () => {
+describe('section switches and filters', () => {
   beforeAll(async () => {
     await freshDatabase()
   }, 60_000)

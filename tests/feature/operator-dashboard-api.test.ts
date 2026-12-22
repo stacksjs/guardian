@@ -8,8 +8,6 @@ import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ing
 import { computeHostRiskFromRecords, isHostStale, parseUtcMs } from '../../app/Guardian/risk-score'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 describe('risk scoring and cross-engine correlation (P10.12)', () => {
   it('computes an explainable per-host risk score and marks stale hosts', () => {
     const nowMs = Date.parse('2026-12-06T12:00:00Z')
@@ -141,7 +139,7 @@ describe('risk scoring and cross-engine correlation (P10.12)', () => {
   })
 })
 
-describe.skipIf(onPostgres)('operator dashboard API routes (P10.06-P10.14)', () => {
+describe('operator dashboard API routes (P10.06-P10.14)', () => {
   const role = config.auth?.adminRole === false ? null : { name: config.auth?.adminRole?.name ?? 'admin', guard: config.auth?.adminRole?.guard ?? 'web' }
   let operator: { id: number }
   let member: { id: number }

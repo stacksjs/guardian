@@ -1,12 +1,9 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
-import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
-
-const onPostgres = config.database?.default === 'postgres'
 
 /** Requests until the first 429, or -1 if none came within `max`. */
 async function requestsUntilLimited(send: () => Promise<{ status: number }>, max: number): Promise<number> {
@@ -19,7 +16,7 @@ async function requestsUntilLimited(send: () => Promise<{ status: number }>, max
   return -1
 }
 
-describe.skipIf(onPostgres)('rate limits that count the caller, not the address it shares', () => {
+describe('rate limits that count the caller, not the address it shares', () => {
   beforeAll(async () => {
     await freshDatabase()
   })

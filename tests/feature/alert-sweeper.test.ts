@@ -9,9 +9,7 @@ import { createEnrolmentToken, enrolHost, ingestFindings, ingestScans, ingestWaf
 import SweepSecurityAlerts from '../../app/Jobs/SweepSecurityAlerts'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('scheduled stale-host and correlated incident alert sweeper (#59)', () => {
+describe('scheduled stale-host and correlated incident alert sweeper (#59)', () => {
   let operator: { id: number }
 
   beforeAll(async () => {

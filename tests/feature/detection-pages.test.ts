@@ -8,8 +8,6 @@ import { listDetections, walkDetections } from '../../app/Guardian/operator/dete
 import type { Severity } from '../../app/Guardian/severity'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 const iso = (ms: number) => new Date(ms).toISOString()
 /** The form SQLite's CURRENT_TIMESTAMP and the ORM write: no zone, read as UTC. */
 const plain = (ms: number) => iso(ms).replace('T', ' ').slice(0, 19)
@@ -49,7 +47,7 @@ function detection(scanId: number, signature: string, createdAt: string, extra: 
   }).execute()
 }
 
-describe.skipIf(onPostgres)('detections are listed a page at a time', () => {
+describe('detections are listed a page at a time', () => {
   let alpha = 0
   let beta = 0
   let viewer: { id: number }

@@ -1,12 +1,9 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestScans } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 import { clientValue, renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('the quarantine page', () => {
+describe('the quarantine page', () => {
   let html = ''
   let held: number[] = []
 

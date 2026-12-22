@@ -10,8 +10,6 @@ import { EICAR_TEST_STRING, QuarantineStore, isQuarantineVaultFramed } from '../
 import { validateOutboundUrl } from '../../app/Guardian/url-safety'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 describe('defanged GDQR quarantine vault envelope (#57)', () => {
   it('defangs EICAR on disk with GDQR header, verifies integrity, restores exact bytes and mode, and supports legacy raw blobs', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-vault-'))
@@ -72,7 +70,7 @@ describe('defanged GDQR quarantine vault envelope (#57)', () => {
   })
 })
 
-describe.skipIf(onPostgres)('outbound SSRF URL protection (#58)', () => {
+describe('outbound SSRF URL protection (#58)', () => {
   let operator: { id: number }
 
   beforeAll(async () => {

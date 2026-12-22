@@ -8,8 +8,6 @@ import { searchFleet } from '../../app/Guardian/search'
 import { freshDatabase } from '../support/database'
 import { clientValue, renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
 /** Render a dashboard page as a browser asking for `url` would get it. */
 async function renderAt(url: string): Promise<string> {
   installRequestScope()
@@ -24,7 +22,7 @@ function listedCves(html: string): string[] {
   return [...new Set(table.match(/CVE-\d{4}-\d+/g) ?? [])].sort()
 }
 
-describe.skipIf(onPostgres)('dashboard deep links', () => {
+describe('dashboard deep links', () => {
   let quietHostId = 0
   let detectionId = 0
   let findingId = 0

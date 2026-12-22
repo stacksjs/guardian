@@ -1,11 +1,8 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestScans, revokeHost } from '../../app/Guardian/ingest'
 import { removeHost } from '../../app/Guardian/operator/hosts'
 import { assignPolicyRecord, createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { freshDatabase } from '../support/database'
-
-const onPostgres = config.database?.default === 'postgres'
 
 function scanWithDetections(host: NonNullable<ReturnType<typeof authenticateHost>>, key: string, count: number): void {
   ingestScans(host, [{
@@ -34,7 +31,7 @@ const rowsOf = (table: 'scans' | 'detections' | 'quarantine_items', hostId: numb
   return Number(db.selectFrom('quarantine_items').where(db.raw('detection_id IN (SELECT detections.id FROM detections INNER JOIN scans ON scans.id = detections.scan_id WHERE scans.host_id = ?)', [hostId])).count())
 }
 
-describe.skipIf(onPostgres)('removing a host', () => {
+describe('removing a host', () => {
   let gone = 0
   let kept = 0
 

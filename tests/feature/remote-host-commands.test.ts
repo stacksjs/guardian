@@ -18,8 +18,6 @@ import { createEnrolmentToken } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 import { ruleBundle } from '../support/feed-artifacts'
 
-const onPostgres = config.database?.default === 'postgres'
-
 /**
  * The agent's own HTTP stack, answered in process by the real server entry point: the host
  * middleware, rate limits and handlers all run, and the agent gets a real Response with a
@@ -36,7 +34,7 @@ function createInProcessFetch(): typeof fetch {
   }) as unknown as typeof fetch
 }
 
-describe.skipIf(onPostgres)('remote host operations (scan_now, feed_update, policy_sync) and command history (#60)', () => {
+describe('remote host operations (scan_now, feed_update, policy_sync) and command history (#60)', () => {
   let operator: { id: number }
   let viewer: { id: number }
   const feedWork = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-remote-feed-'))

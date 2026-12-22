@@ -1,14 +1,11 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { assignRole, createRole, findRole } from '@stacksjs/auth/rbac'
-import { config } from '@stacksjs/config'
 import User from '@stacksjs/defaults/app/Models/User'
 import { http } from '@stacksjs/testing'
 import { createEnrolmentToken, enrolHost, ingestWafEvents } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('path and body ids and names', () => {
+describe('path and body ids and names', () => {
   let operator: { id: number }
   let hostId: number
 

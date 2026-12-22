@@ -10,14 +10,14 @@ import { runEnrolCommand, runScanCommand } from '../../packages/cli/src/index'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING } from '../../packages/core/src/index'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('CLI to Guardian server end-to-end (P10.16)', () => {
+describe('CLI to Guardian server end-to-end (P10.16)', () => {
   const role = config.auth?.adminRole === false ? null : { name: config.auth?.adminRole?.name ?? 'admin', guard: config.auth?.adminRole?.guard ?? 'web' }
   let operator: { id: number }
   let tmpDir: string
 
   beforeAll(async () => {
+    // First, so the cleanup below has it even when the rest of the setup fails.
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-e2e-'))
     await freshDatabase()
     operator = await User.create({ name: 'E2E Operator', email: 'e2e-ops@example.com', password: 'Correct-horse-9-battery' }) as { id: number }
     if (role) {
@@ -25,7 +25,6 @@ describe.skipIf(onPostgres)('CLI to Guardian server end-to-end (P10.16)', () => 
         await createRole(role.name, role.guard)
       await assignRole(operator.id, role.name, role.guard)
     }
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-e2e-'))
   })
 
   afterAll(() => {

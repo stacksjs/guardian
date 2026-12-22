@@ -1,11 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { AUDIT_CHAINS_TABLE, auditChainGenesis, auditChainHash, canonicalAuditRow } from '@stacksjs/database'
 import { AUDIT_LOG_CHAIN, AUDIT_LOG_CHAIN_SPEC, recordAudit, verifyAuditLogChain } from '../../app/Guardian/audit'
 import { openAuditArchive, writeAuditLogsArchive } from '../../app/Guardian/retention'
 import { freshDatabase } from '../support/database'
-
-const onPostgres = config.database?.default === 'postgres'
 
 function entries(): Array<Record<string, unknown>> {
   return db.selectFrom('audit_logs').selectAll().orderBy('chain_seq', 'asc').get() as Array<Record<string, unknown>>
@@ -15,7 +12,7 @@ function record(n: number, metadata?: Record<string, unknown>): void {
   recordAudit({ actor: 'chain@example.test', action: `chain.step${n}`, targetType: 'audit', targetId: n, reason: `step ${n}`, metadata })
 }
 
-describe.skipIf(onPostgres)('the audit log hash chain', () => {
+describe('the audit log hash chain', () => {
   beforeEach(async () => {
     await freshDatabase()
   })
@@ -46,11 +43,11 @@ describe.skipIf(onPostgres)('the audit log hash chain', () => {
     const second = entries()[1]!
     for (const [column, value] of [['metadata', JSON.stringify({ reason: 'rewritten' })], ['actor', 'someone-else@example.test'], ['reason', null], ['created_at', '2020-01-01T00:00:00.000']] as const) {
       const before = second[column]
-      db.unsafe(`UPDATE audit_logs SET ${column} = ? WHERE id = ?`, [value, Number(second.id)]).execute()
+      db.updateTable('audit_logs').set({ [column]: value }).where('id', '=', Number(second.id)).execute()
       const report = verifyAuditLogChain()
       expect({ column, status: report.status, seq: report.break?.seq, reason: report.break?.reason }).toEqual({ column, status: 'broken', seq: 2, reason: 'edited' })
       expect(report.checked).toBe(1)
-      db.unsafe(`UPDATE audit_logs SET ${column} = ? WHERE id = ?`, [before, Number(second.id)]).execute()
+      db.updateTable('audit_logs').set({ [column]: before }).where('id', '=', Number(second.id)).execute()
     }
     expect(verifyAuditLogChain().status).toBe('ok')
   })
@@ -59,12 +56,12 @@ describe.skipIf(onPostgres)('the audit log hash chain', () => {
     for (let n = 1; n <= 4; n++) record(n)
     const rows = entries()
 
-    db.unsafe('DELETE FROM audit_logs WHERE id = ?', [Number(rows[1]!.id)]).execute()
+    db.deleteFrom('audit_logs').where('id', '=', Number(rows[1]!.id)).execute()
     expect(verifyAuditLogChain()).toMatchObject({ status: 'broken', break: { seq: 2, reason: 'missing' } })
     db.insertInto('audit_logs').values(rows[1]!).execute()
     expect(verifyAuditLogChain().status).toBe('ok')
 
-    db.unsafe('DELETE FROM audit_logs WHERE id = ?', [Number(rows[3]!.id)]).execute()
+    db.deleteFrom('audit_logs').where('id', '=', Number(rows[3]!.id)).execute()
     expect(verifyAuditLogChain()).toMatchObject({ status: 'broken', break: { seq: 4, reason: 'missing' } })
     db.insertInto('audit_logs').values(rows[3]!).execute()
 
@@ -80,7 +77,7 @@ describe.skipIf(onPostgres)('the audit log hash chain', () => {
     const rows = entries()
     const forged = { ...rows[1]!, reason: 'rewritten' }
     const hash = auditChainHash(String(rows[0]!.chain_hash), AUDIT_LOG_CHAIN, 2, canonicalAuditRow(AUDIT_LOG_CHAIN_SPEC, forged))
-    db.unsafe('UPDATE audit_logs SET reason = ?, chain_hash = ? WHERE id = ?', ['rewritten', hash, Number(rows[1]!.id)]).execute()
+    db.updateTable('audit_logs').set({ reason: 'rewritten', chain_hash: hash }).where('id', '=', Number(rows[1]!.id)).execute()
     db.updateTable(AUDIT_CHAINS_TABLE).set({ hash }).where('name', '=', AUDIT_LOG_CHAIN).execute()
     record(3)
 

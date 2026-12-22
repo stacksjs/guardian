@@ -7,7 +7,6 @@ import { authenticateHost, createEnrolmentToken, enrolHost, resolveHostPolicy } 
 import { assignPolicyRecord, createPolicyRecord, deletePolicyRecord, listPoliciesWithAssignments, unassignPolicyRecord, updatePolicyRecord } from '../../app/Guardian/operator/policies'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
 const actor = 'ops@example.test'
 
 function enrol(name: string, platform: 'linux' | 'macos', role: 'server' | 'desktop') {
@@ -124,7 +123,7 @@ describe('assigning, editing and deleting policies', () => {
   })
 })
 
-describe.skipIf(onPostgres)('policy routes', () => {
+describe('policy routes', () => {
   const role = config.auth?.adminRole === false ? null : { name: config.auth?.adminRole?.name ?? 'admin', guard: config.auth?.adminRole?.guard ?? 'web' }
   let operator: { id: number }
 

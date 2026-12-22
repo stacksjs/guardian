@@ -1,16 +1,37 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { config } from '@stacksjs/config'
+import { SQL } from 'bun'
 import { freshDatabase } from '../support/database'
 
 const onPostgres = config.database?.default === 'postgres'
 
-/** How SQLite would run `sql`: the detail line of each step of its plan. */
+/**
+ * How the database would run `sql`, as the text of its plan.
+ *
+ * SQLite: the detail line of each step. Postgres: the plan with sequential scans turned off for
+ * the one transaction, because its planner rightly reads a table of a few test rows whole, which
+ * would say nothing; turned off, it names an index only when one can serve the query.
+ */
 async function plan(sql: string): Promise<string> {
-  const rows = await db.unsafe(`EXPLAIN QUERY PLAN ${sql}`).execute() as Array<{ detail: string }>
-  return rows.map(r => r.detail).join('\n')
+  if (!onPostgres) {
+    const rows = await db.unsafe(`EXPLAIN QUERY PLAN ${sql}`).execute() as Array<{ detail: string }>
+    return rows.map(r => r.detail).join('\n')
+  }
+  const pg = config.database!.connections!.postgres!
+  const client = new SQL({ hostname: pg.host, port: Number(pg.port), username: pg.username, password: pg.password, database: pg.name })
+  try {
+    const rows = await client.begin(async (tx) => {
+      await tx`SET LOCAL enable_seqscan = off`
+      return await tx.unsafe(`EXPLAIN ${sql}`)
+    }) as Array<Record<string, string>>
+    return rows.map(r => r['QUERY PLAN']).join('\n')
+  }
+  finally {
+    await client.close()
+  }
 }
 
-describe.skipIf(onPostgres)('the hot lookups use an index', () => {
+describe('the hot lookups use an index', () => {
   beforeAll(async () => {
     await freshDatabase()
   }, 60_000)

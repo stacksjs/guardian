@@ -1,11 +1,8 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { setSetting } from '../../app/Guardian/settings'
 import { freshDatabase } from '../support/database'
 import { clientValue, eventBindings, renderView } from '../support/render'
-
-const onPostgres = config.database?.default === 'postgres'
 
 /** The `<input>` with this id, as rendered. */
 function input(html: string, id: string): string {
@@ -14,7 +11,7 @@ function input(html: string, id: string): string {
   return match![0]
 }
 
-describe.skipIf(onPostgres)('dashboard forms start from what is saved', () => {
+describe('dashboard forms start from what is saved', () => {
   beforeAll(async () => {
     await freshDatabase()
     setSetting('stale_host_minutes', 45, 'test')

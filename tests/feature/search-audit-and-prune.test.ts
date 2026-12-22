@@ -13,8 +13,6 @@ import { recordAudit } from '../../app/Guardian/audit'
 import { createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ingestScans, ingestWafEvents } from '../../app/Guardian/ingest'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
 describe('QuarantineStore.prune() and CLI quarantine prune', () => {
   it('prunes expired restored/deleted records and orphan blobs while protecting held items unless --include-held --yes', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-qprune-'))
@@ -75,7 +73,7 @@ describe('QuarantineStore.prune() and CLI quarantine prune', () => {
   })
 })
 
-describe.skipIf(onPostgres)('fleet global search and audit-log cryptographic integrity', () => {
+describe('fleet global search and audit-log cryptographic integrity', () => {
   let viewer: { id: number }
 
   beforeAll(async () => {

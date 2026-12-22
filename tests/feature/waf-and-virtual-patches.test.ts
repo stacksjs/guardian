@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { utcIso } from '../../packages/core/src/time'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { listAuditLogs } from '../../app/Guardian/audit'
@@ -26,7 +27,8 @@ import { freshDatabase } from '../support/database'
 
 describe('federated zig-waf client contract and E2E (P10.15)', () => {
   let spec: OpenApiSpec
-  let server: ReturnType<typeof Bun.serve>
+  // Unset when the setup failed before starting it; that failure is the one to report.
+  let server: ReturnType<typeof Bun.serve> | undefined
   let controllerUrl: string
   let hostNodeId: string
   const publishedPolicies: Array<{ name: string, version: number, content: string }> = []
@@ -96,7 +98,7 @@ describe('federated zig-waf client contract and E2E (P10.15)', () => {
   })
 
   afterAll(() => {
-    server.stop(true)
+    server?.stop(true)
   })
 
   it('validates the pinned OpenAPI contract and fails when a used field is removed', () => {
@@ -221,7 +223,7 @@ describe('WAF detection-to-enforcement workflow (P10.11)', () => {
     const host = authenticateHost(enrolHost({ token: createEnrolmentToken('workflow'), name: 'waf-workflow-edge', platform: 'linux', role: 'server' }).credential)!
     ingestWafEvents(host, [{ eventId: 'checkout-1', occurredAt: new Date().toISOString(), site: 'checkout.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.20', method: 'POST', path: '/api/editor/save', messages: [] }])
     ingestWafEvents(host, [{ eventId: 'checkout-2', occurredAt: new Date().toISOString(), site: 'checkout.example', ruleId: 941100, anomalyScore: 5, action: 'logged', clientIp: '198.51.100.21', method: 'POST', path: '/api/editor/save', messages: [] }])
-    firstEventRecordedAt = String((db.selectFrom('waf_events').select(['created_at']).where('event_id', '=', 'checkout-1').first() as { created_at: string }).created_at)
+    firstEventRecordedAt = utcIso((db.selectFrom('waf_events').select(['created_at']).where('event_id', '=', 'checkout-1').first() as { created_at: unknown }).created_at)!
   })
 
   it('reads a site\'s graduation without saving it, and saves one only for a site it has seen', () => {

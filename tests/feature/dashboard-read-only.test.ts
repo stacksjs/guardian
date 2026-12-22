@@ -6,7 +6,6 @@ import User from '@stacksjs/defaults/app/Models/User'
 import { freshDatabase } from '../support/database'
 import { clientValue, renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
 const adminRole = config.auth?.adminRole
 const guard = adminRole && typeof adminRole === 'object' ? (adminRole.guard ?? 'web') : 'web'
 const adminName = adminRole && typeof adminRole === 'object' ? (adminRole.name ?? 'admin') : 'admin'
@@ -35,7 +34,7 @@ function controls(html: string, handlers: RegExp): string[] {
   return found
 }
 
-describe.skipIf(onPostgres)('the dashboard for a read-only visitor', () => {
+describe('the dashboard for a read-only visitor', () => {
   const tokens: Record<'operator' | 'viewer', string> = { operator: '', viewer: '' }
 
   beforeAll(async () => {

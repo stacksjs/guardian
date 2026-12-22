@@ -1,12 +1,9 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { createEnrolmentToken, enrolHost } from '../../app/Guardian/ingest'
 import { listHosts } from '../../app/Guardian/operator/hosts'
 import { getOverviewData } from '../../app/Guardian/operator/overview'
 import { computeHostRiskScore } from '../../app/Guardian/risk-score'
 import { freshDatabase } from '../support/database'
-
-const onPostgres = config.database?.default === 'postgres'
 
 const NOW = Date.parse('2026-12-10T06:00:00Z')
 const HOUR = 3_600_000
@@ -64,7 +61,7 @@ function wafEvent(hostId: number, id: string, occurredAt: number, anomalyScore: 
   }).execute()
 }
 
-describe.skipIf(onPostgres)('the score reads its windows exactly', () => {
+describe('the score reads its windows exactly', () => {
   let alpha = 0
   let beta = 0
 

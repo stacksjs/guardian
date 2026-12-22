@@ -1,13 +1,10 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { createPolicyRecord } from '../../app/Guardian/operator/policies'
 import { SCAN_SURFACES, defaultPolicy } from '../../packages/core/src/policy'
 import { freshDatabase } from '../support/database'
 import { clientValue, renderView } from '../support/render'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('the policies page', () => {
+describe('the policies page', () => {
   let html = ''
   let savedId = 0
 

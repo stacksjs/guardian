@@ -1,13 +1,10 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { config } from '@stacksjs/config'
 import { recordAudit } from '../../app/Guardian/audit'
 import { authenticateHost, createEnrolmentToken, enrolHost, ingestCveExposure, ingestFindings, ingestWafEvents } from '../../app/Guardian/ingest'
 import { searchFleet } from '../../app/Guardian/search'
 import { freshDatabase } from '../support/database'
 
-const onPostgres = config.database?.default === 'postgres'
-
-describe.skipIf(onPostgres)('fleet search matches in the database', () => {
+describe('fleet search matches in the database', () => {
   beforeAll(async () => {
     await freshDatabase()
     const hosts = ['Edge_North', 'edgeXnorth', 'edge-south'].map((name) => {
