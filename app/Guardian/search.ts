@@ -8,6 +8,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { raw } from '@stacksjs/query-builder'
 import { containsPattern } from './sql-text'
 import { flag } from './rows'
+import { utcIso } from '../../packages/core/src/time'
 
 export interface FleetSearchResults {
   query: string
@@ -133,7 +134,7 @@ export function searchFleet(rawQuery: string, limitPerGroup = 10): FleetSearchRe
       action: String(a.action),
       targetType: String(a.target_type),
       targetId: String(a.target_id),
-      createdAt: String(a.created_at ?? ''),
+      createdAt: utcIso(a.created_at) ?? '',
       href: '/dashboard/settings#audit-log',
     }))
 

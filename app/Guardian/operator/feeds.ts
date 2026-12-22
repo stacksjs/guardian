@@ -10,6 +10,7 @@ import { recordAudit } from '../audit'
 import { parseUtcMs } from '../risk-score'
 import { flag, jsonColumn } from '../rows'
 import { getSecretSetting, getSetting, getSettingsSnapshot, setSecretSetting, setSetting } from '../settings'
+import { utcIso } from '../../../packages/core/src/time'
 
 /** List signature feeds with coverage reports and MalwareBazaar opt-in status (P10.14). */
 export function listSignatureFeeds(nowMs = Date.now()) {
@@ -17,7 +18,7 @@ export function listSignatureFeeds(nowMs = Date.now()) {
   const settings = getSettingsSnapshot()
 
   const feeds = rows.map((f) => {
-    const updatedAt = f.last_updated_at ? String(f.last_updated_at) : null
+    const updatedAt = utcIso(f.last_updated_at)
     const updatedMs = parseUtcMs(updatedAt)
     const ageHours = Number.isFinite(updatedMs)
       ? Math.max(0, Math.round((nowMs - updatedMs) / 3_600_000))

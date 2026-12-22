@@ -26,6 +26,7 @@ import {
   sqliteWriteOptions,
 } from '@stacksjs/database'
 import { jsonObject } from './rows'
+import { utcIso } from '../../packages/core/src/time'
 
 export interface AuditEntryInput {
   actor: string
@@ -248,7 +249,7 @@ export function listAuditLogs(options: { action?: string, targetType?: string, l
     targetId: String(row.target_id),
     reason: row.reason ? String(row.reason) : null,
     metadata: jsonObject(row.metadata),
-    createdAt: row.created_at ? String(row.created_at) : null,
+    createdAt: utcIso(row.created_at),
   }))
 }
 

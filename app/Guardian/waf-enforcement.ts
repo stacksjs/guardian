@@ -13,6 +13,7 @@ import { parseUtcMs } from './risk-score'
 import { flag, jsonArray } from './rows'
 import type { WafRuleExclusion } from '../../resources/functions/waf-exclusion'
 import { isSafePattern } from '../../resources/functions/waf-exclusion'
+import { utcIso } from '../../packages/core/src/time'
 
 // The matching rules live beside the dashboard's preview of them, which runs in the browser.
 export { isEventExcluded, isSafePattern } from '../../resources/functions/waf-exclusion'
@@ -252,7 +253,7 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
     paranoiaLevel: (Number(row.paranoia_level ?? 1) as ParanoiaLevel),
     inboundThreshold: Number(row.inbound_threshold ?? 5),
     outboundThreshold: Number(row.outbound_threshold ?? 4),
-    detectionStartedAt: row.detection_started_at ? String(row.detection_started_at) : null,
+    detectionStartedAt: utcIso(row.detection_started_at),
     crsGatesPassed: flag(row.crs_gates_passed),
     fpRate: Number(row.fp_rate ?? 0),
     maxFpRate: Number(row.max_fp_rate ?? 0.01),
@@ -260,7 +261,7 @@ function rowToGraduation(row: Record<string, unknown>): WafGraduationRecord {
     exclusions,
     exclusionsReviewed: flag(row.exclusions_reviewed),
     graduatedBy: row.graduated_by ? String(row.graduated_by) : null,
-    graduatedAt: row.graduated_at ? String(row.graduated_at) : null,
+    graduatedAt: utcIso(row.graduated_at),
     rollbackReason: row.rollback_reason ? String(row.rollback_reason) : null,
   }
 }
@@ -324,7 +325,7 @@ export function evaluateGraduationChecklist(record: WafGraduationRecord, nowMs =
 /** When Guardian first recorded an event for `site`, by its own clock, or null if it never has. */
 function siteFirstRecordedAt(site: string): string | null {
   const first = db.selectFrom('waf_events').select(['created_at']).where('site', '=', site).orderBy('id', 'asc').first() as { created_at?: unknown } | undefined
-  return first?.created_at ? String(first.created_at) : null
+  return first?.created_at ? (utcIso(first.created_at) ?? '') : null
 }
 
 /** The detection-mode settings every site starts with, its clock running from its first event. */

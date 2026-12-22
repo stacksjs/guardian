@@ -11,7 +11,7 @@
  * Every single deducted point traces to a specific database record and dashboard href so an
  * operator can open and resolve the exact cause.
  */
-import { parseUtcMs } from '../../packages/core/src/time'
+import { parseUtcMs, utcIso } from '../../packages/core/src/time'
 import { getSetting } from './settings'
 import type { Severity } from './severity'
 import { flag } from './rows'
@@ -67,7 +67,7 @@ const DETECTION_WEIGHT: Record<Severity, number> = {
 export function isSuppressionActive(row: Record<string, unknown>, nowMs: number): boolean {
   if (!flag(row.suppressed))
     return false
-  const expiresMs = parseUtcMs(row.suppression_expires_at ? String(row.suppression_expires_at) : null)
+  const expiresMs = parseUtcMs(row.suppression_expires_at)
   return !(Number.isFinite(expiresMs) && expiresMs <= nowMs)
 }
 
@@ -170,7 +170,7 @@ export function computeHostRiskFromRecords(input: {
   let detectionPenalty = 0
   let recentDetections = 0
   for (const d of input.detections) {
-    const ts = d.created_at ? parseUtcMs(String(d.created_at)) : nowMs
+    const ts = d.created_at ? parseUtcMs(d.created_at) : nowMs
     if (Number.isFinite(ts) && ts < sevenDaysAgo)
       continue
     recentDetections++
@@ -195,7 +195,7 @@ export function computeHostRiskFromRecords(input: {
   let wafPenalty = 0
   let recentWafAnomalies = 0
   for (const w of input.wafEvents) {
-    const ts = w.occurred_at ? parseUtcMs(String(w.occurred_at)) : nowMs
+    const ts = w.occurred_at ? parseUtcMs(w.occurred_at) : nowMs
     if (Number.isFinite(ts) && ts < oneDayAgo)
       continue
     const anomaly = Number(w.anomaly_score ?? 0)
@@ -370,7 +370,7 @@ export function computeHostRiskScore(hostId: number, nowMs = Date.now()): HostRi
       id: Number(host.id),
       name: String(host.name),
       enrolmentState: String(host.enrolment_state ?? 'active'),
-      lastSeenAt: host.last_seen_at ? String(host.last_seen_at) : null,
+      lastSeenAt: utcIso(host.last_seen_at),
     },
     ...riskRecordsFor(loadHostRiskRecords(nowMs, [hostId]), hostId),
     nowMs,

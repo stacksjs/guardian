@@ -10,6 +10,7 @@ import { hostLabels, hostName } from './host-labels'
 import { isFindingOpen, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 import { SEVERITIES, type Severity, severityRank } from './severity'
+import { utcIso } from '../../packages/core/src/time'
 
 export type EngineKind = 'files' | 'waf' | 'host'
 
@@ -344,7 +345,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
       severity: String(d.severity ?? 'high') as Severity,
       sha256: d.sha256 ? String(d.sha256) : null,
       action: String(d.action ?? 'reported'),
-      createdAt: String(d.created_at ?? new Date().toISOString()),
+      createdAt: utcIso(d.created_at) ?? new Date().toISOString(),
     }))
 
   const wafRows = db.selectFrom('waf_events').selectAll().orderBy('id', 'desc').limit(1000).get() as Array<Record<string, unknown>>
@@ -358,7 +359,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
     clientIp: w.client_ip ? String(w.client_ip) : null,
     method: String(w.method ?? 'GET'),
     path: String(w.path ?? '/'),
-    occurredAt: String(w.occurred_at ?? w.created_at ?? new Date().toISOString()),
+    occurredAt: utcIso(w.occurred_at ?? w.created_at) ?? new Date().toISOString(),
   }))
 
   const nowMs = Date.now()
@@ -371,7 +372,7 @@ export function buildCorrelatedIncidents(windowMinutes?: number): CorrelatedInci
     severity: String(f.severity ?? 'medium') as Severity,
     title: String(f.title),
     open: isFindingOpen(f, nowMs),
-    lastSeenAt: String(f.last_seen_at ?? f.created_at ?? new Date().toISOString()),
+    lastSeenAt: utcIso(f.last_seen_at ?? f.created_at) ?? new Date().toISOString(),
   }))
 
   return correlateEvents({

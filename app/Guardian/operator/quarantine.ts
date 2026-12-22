@@ -9,6 +9,7 @@ import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from '../audit'
 import { hostLabels, hostName } from '../host-labels'
 import { flag, jsonObject } from '../rows'
+import { utcIso } from '../../../packages/core/src/time'
 
 /** The rows of `table` whose `column` is one of `values`, read in bounded `IN` lists. */
 function rowsWhereIn(table: 'detections' | 'scans' | 'quarantine_items', column: string, values: number[]): Array<Record<string, unknown>> {
@@ -57,21 +58,21 @@ export function listQuarantineItems(filter: { state?: string, hostId?: number, i
       detectionId: q.detection_id ? Number(q.detection_id) : null,
       hostId,
       hostName: hostId ? hostName(hosts, hostId) : 'local',
-      storedAt: String(q.stored_at),
+      storedAt: utcIso(q.stored_at) ?? '',
       originalPath: String(q.original_path),
       size: Number(q.size ?? 0),
       sha256: q.sha256 ? String(q.sha256) : (det?.sha256 ? String(det.sha256) : null),
       signature: q.signature ? String(q.signature) : (det?.signature ? String(det.signature) : null),
       severity: det?.severity ? String(det.severity) : 'high',
       state: String(q.state ?? 'held'),
-      restoredAt: q.restored_at ? String(q.restored_at) : null,
+      restoredAt: utcIso(q.restored_at),
       restoredBy: q.restored_by ? String(q.restored_by) : null,
       restoreOverride: flag(q.restore_override),
       restoreReason: q.restore_reason ? String(q.restore_reason) : null,
-      deletedAt: q.deleted_at ? String(q.deleted_at) : null,
+      deletedAt: utcIso(q.deleted_at),
       deletedBy: q.deleted_by ? String(q.deleted_by) : null,
       deleteReason: q.delete_reason ? String(q.delete_reason) : null,
-      createdAt: String(q.created_at ?? ''),
+      createdAt: utcIso(q.created_at) ?? '',
     }
   }).filter((item) => {
     if (filter.state && item.state !== filter.state)

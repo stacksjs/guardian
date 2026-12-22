@@ -12,6 +12,7 @@ import { escapeSecLang } from './waf-enforcement'
 import type { ZigWafFleetClient } from './waf-client.generated'
 import { type ControllerOverride, createFederatedWafClient } from './waf-federation'
 import { flag } from './rows'
+import { utcIso } from '../../packages/core/src/time'
 
 export interface VirtualPatchTemplate {
   packages: string[]
@@ -117,11 +118,11 @@ function rowToPatch(row: Record<string, unknown>): VirtualPatchDto {
     mode: String(row.mode ?? 'detection') as 'detection' | 'blocking',
     status: String(row.status ?? 'proposed') as VirtualPatchDto['status'],
     approvedBy: row.approved_by ? String(row.approved_by) : null,
-    approvedAt: row.approved_at ? String(row.approved_at) : null,
+    approvedAt: utcIso(row.approved_at),
     rolledBackBy: row.rolled_back_by ? String(row.rolled_back_by) : null,
-    rolledBackAt: row.rolled_back_at ? String(row.rolled_back_at) : null,
+    rolledBackAt: utcIso(row.rolled_back_at),
     reason: row.reason ? String(row.reason) : null,
-    createdAt: row.created_at ? String(row.created_at) : null,
+    createdAt: utcIso(row.created_at),
   }
 }
 

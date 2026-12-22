@@ -11,6 +11,7 @@ import { isFindingOpen, parseUtcMs, utcDay } from '../risk-score'
 import { getSetting } from '../settings'
 import type { Severity } from '../severity'
 import { containsPattern } from '../sql-text'
+import { utcIso } from '../../../packages/core/src/time'
 
 export interface DetectionFilter {
   hostId?: number
@@ -101,7 +102,7 @@ export function* walkDetections(filter: DetectionFilter = {}, options: { before?
 
     const page: DetectionItem[] = []
     for (const d of rows) {
-      const createdMs = parseUtcMs(d.created_at ? String(d.created_at) : null)
+      const createdMs = parseUtcMs(d.created_at)
       if (Number.isFinite(sinceMs) && !(createdMs >= sinceMs))
         continue
       if (Number.isFinite(untilMs) && !(createdMs <= untilMs))
@@ -123,7 +124,7 @@ export function* walkDetections(filter: DetectionFilter = {}, options: { before?
         action: String(d.action ?? 'reported'),
         quarantineId: q ? Number(q.id) : null,
         quarantineState: q ? String(q.state) : null,
-        createdAt: String(d.created_at ?? ''),
+        createdAt: utcIso(d.created_at) ?? '',
       })
     }
     yield page
@@ -189,11 +190,11 @@ export function getDetectionDetail(detectionId: number) {
   const host = hostId ? db.selectFrom('hosts').selectAll().where('id', '=', hostId).first() as Record<string, unknown> | undefined : undefined
   const quarantine = db.selectFrom('quarantine_items').selectAll().where('detection_id', '=', detectionId).first() as Record<string, unknown> | undefined
 
-  const detTs = parseUtcMs(String(det.created_at ?? ''))
+  const detTs = parseUtcMs(det.created_at)
   const windowMs = getSetting('correlation_window_minutes') * 60_000
   const relatedWaf = hostId
     ? (db.selectFrom('waf_events').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(100).get() as Array<Record<string, unknown>>)
-        .filter(w => !Number.isFinite(detTs) || Math.abs(parseUtcMs(String(w.occurred_at ?? '')) - detTs) <= windowMs)
+        .filter(w => !Number.isFinite(detTs) || Math.abs(parseUtcMs(w.occurred_at) - detTs) <= windowMs)
         .slice(0, 10)
     : []
   const relatedFindings = hostId
@@ -212,15 +213,15 @@ export function getDetectionDetail(detectionId: number) {
       severity: String(det.severity),
       sha256: det.sha256 ? String(det.sha256) : null,
       action: String(det.action),
-      createdAt: String(det.created_at ?? ''),
+      createdAt: utcIso(det.created_at) ?? '',
     },
     scan: scan
       ? {
           id: Number(scan.id),
           target: String(scan.target),
           trigger: String(scan.trigger),
-          startedAt: String(scan.started_at),
-          finishedAt: scan.finished_at ? String(scan.finished_at) : null,
+          startedAt: utcIso(scan.started_at) ?? '',
+          finishedAt: utcIso(scan.finished_at),
           files: Number(scan.files ?? 0),
           bytes: Number(scan.bytes ?? 0),
           engineVersion: scan.engine_version ? String(scan.engine_version) : null,
@@ -231,7 +232,7 @@ export function getDetectionDetail(detectionId: number) {
     quarantine: quarantine
       ? {
           id: Number(quarantine.id),
-          storedAt: String(quarantine.stored_at),
+          storedAt: utcIso(quarantine.stored_at) ?? '',
           originalPath: String(quarantine.original_path),
           size: Number(quarantine.size ?? 0),
           state: String(quarantine.state),

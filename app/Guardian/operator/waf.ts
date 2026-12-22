@@ -7,6 +7,7 @@
 import type { WafExclusionSample } from '../../../resources/functions/waf-exclusion'
 import { jsonColumn } from '../rows'
 import { evaluateGraduationChecklist, exactPathPattern, renderExclusionConfigPatch, siteGraduation } from '../waf-enforcement'
+import { utcIso } from '../../../packages/core/src/time'
 
 /** How many of the newest WAF events the overview, and the exclusion preview, look at. */
 export const WAF_EVENT_WINDOW = 1000
@@ -140,7 +141,7 @@ export function getWafOverview(filter: { site?: string } = {}) {
     id: Number(e.id),
     eventId: String(e.event_id),
     hostId: Number(e.host_id),
-    occurredAt: String(e.occurred_at ?? ''),
+    occurredAt: utcIso(e.occurred_at) ?? '',
     site: String(e.site),
     ruleId: e.rule_id === null || e.rule_id === undefined ? null : Number(e.rule_id),
     anomalyScore: Number(e.anomaly_score ?? 0),

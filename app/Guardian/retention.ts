@@ -15,6 +15,7 @@ import { recordAudit, walkAuditLogs } from './audit'
 import { expireHostCommands } from './ingest'
 import { parseUtcMs } from './risk-score'
 import { readSettings } from './settings'
+import { utcIso } from '../../packages/core/src/time'
 
 export interface RetentionPolicy {
   wafEventsDays: number
@@ -95,8 +96,9 @@ function pruneInPages(
 
 const FINISHED_COMMAND_STATUSES = new Set(['completed', 'failed', 'expired', 'cancelled'])
 
-function isOlderThan(iso: unknown, cutoffMs: number): boolean {
-  const ts = parseUtcMs(iso ? String(iso) : null)
+function isOlderThan(value: unknown, cutoffMs: number): boolean {
+  // The value itself, not String(value): Postgres returns a Date, whose String() form names no instant.
+  const ts = parseUtcMs(value)
   return Number.isFinite(ts) && ts < cutoffMs
 }
 
@@ -259,7 +261,7 @@ export function writeAuditLogsArchive(options: { before?: string } = {}): AuditA
           targetId: String(r.target_id),
           reason: r.reason ? String(r.reason) : null,
           metadata: r.metadata ?? null,
-          createdAt: String(r.created_at ?? ''),
+          createdAt: utcIso(r.created_at) ?? '',
           uuid: r.uuid ? String(r.uuid) : null,
           chainSeq: r.chain_seq === null || r.chain_seq === undefined ? null : Number(r.chain_seq),
           chainHash: r.chain_hash ? String(r.chain_hash) : null,

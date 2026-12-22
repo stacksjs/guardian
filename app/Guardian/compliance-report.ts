@@ -19,6 +19,7 @@ import { listQuarantineItems } from './operator/quarantine'
 import { getWafOverview } from './operator/waf'
 import { isFindingOpen, parseUtcMs } from './risk-score'
 import { flag, jsonColumn } from './rows'
+import { utcIso } from '../../packages/core/src/time'
 
 export interface CompliancePostureReport {
   generatedAt: string
@@ -113,7 +114,7 @@ export function generateCompliancePostureReport(nowMs = Date.now()): ComplianceP
 
   for (const f of rawFindings) {
     const isSup = flag(f.suppressed)
-    const expStr = f.suppression_expires_at ? String(f.suppression_expires_at) : null
+    const expStr = utcIso(f.suppression_expires_at)
     const expMs = parseUtcMs(expStr)
     const isExpired = isSup && Number.isFinite(expMs) && expMs <= nowMs
 

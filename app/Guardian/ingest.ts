@@ -22,6 +22,7 @@ import { isSuppressionActive, parseUtcMs } from './risk-score'
 import { type FeedKeyInfo, feedKeyInfo } from './feed'
 import { SEVERITIES, type Severity } from './severity'
 import { flag, jsonArray, jsonObject } from './rows'
+import { utcIso } from '../../packages/core/src/time'
 
 const ENROLMENT_PREFIX = 'gde_'
 const CREDENTIAL_PREFIX = 'gdh_'
@@ -199,7 +200,7 @@ export function enrolHost(input: EnrolInput): Enrolment {
     const record = EnrolmentToken.where('token_hash', hashSecret(token)).first()
     if (!record || record.usedAt)
       fail(401, 'Enrolment token is not valid')
-    if (!(parseUtcMs(String(record.expiresAt ?? '')) >= Date.now()))
+    if (!(parseUtcMs(record.expiresAt) >= Date.now()))
       fail(401, 'Enrolment token has expired')
     const previous = Host.where('name', name).first()
     if (previous && previous.enrolmentState !== 'revoked')
@@ -222,7 +223,7 @@ export function enrolHost(input: EnrolInput): Enrolment {
     } as const
     let host
     if (previous) {
-      const revokedAt = previous.revokedAt ? String(previous.revokedAt) : null
+      const revokedAt = utcIso(previous.revokedAt)
       previous.update({ ...enrolled, revokedAt: null })
       host = previous
       recordAudit({
@@ -302,8 +303,8 @@ export function expireHostCommands(nowMs = Date.now(), hostId?: number): number 
   const rows = query.get() as Array<{ id: number, host_id: number, status: string, created_at: unknown, delivered_at: unknown }>
   const byHost = new Map<number, number[]>()
   for (const row of rows) {
-    const deliveredMs = parseUtcMs(row.delivered_at ? String(row.delivered_at) : null)
-    const createdMs = parseUtcMs(row.created_at ? String(row.created_at) : null)
+    const deliveredMs = parseUtcMs(row.delivered_at)
+    const createdMs = parseUtcMs(row.created_at)
     const stale = row.status === 'delivered' && Number.isFinite(deliveredMs)
       ? nowMs - deliveredMs > HOST_COMMAND_ACK_TTL_MS
       : Number.isFinite(createdMs) && nowMs - createdMs > HOST_COMMAND_DELIVERY_TTL_MS
@@ -360,7 +361,7 @@ export function listPendingCommandsForHost(hostId: number): HostCommandDto[] {
     overrideSignature: flag(r.override_signature),
     reason: r.reason ? String(r.reason) : null,
     issuedBy: r.issued_by ? String(r.issued_by) : null,
-    createdAt: r.created_at ? String(r.created_at) : null,
+    createdAt: utcIso(r.created_at),
   }))
 }
 
@@ -497,7 +498,7 @@ export function resolveHostPolicy(host: HostRow): {
       findingKey: String(f.finding_key),
       check: String(f.check),
       reason: f.suppression_reason ? String(f.suppression_reason) : null,
-      expiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
+      expiresAt: utcIso(f.suppression_expires_at),
     }))
 
   return { policy, suppressions }

@@ -119,7 +119,8 @@ describe.skipIf(onPostgres)('detections are listed a page at a time', () => {
     const trojan = page.grouped!.find(g => g.signature === 'Win.Trojan_A')!
     expect(trojan.count).toBe(3)
     expect(trojan.hosts.sort()).toEqual(['pages-alpha', 'pages-beta'])
-    expect(trojan.latestAt).toBe(plain(T0 + 5 * HOUR))
+    // Stored without a zone, returned as the UTC instant it names.
+    expect(trojan.latestAt).toBe(iso(T0 + 5 * HOUR))
   })
 
   it('serves pages over the API and refuses a page it cannot read', async () => {

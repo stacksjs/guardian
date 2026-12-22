@@ -2,6 +2,7 @@
  * Standard defensive HTTP response headers and cryptographic audit-log integrity hashing.
  */
 import { type AuditChainVerification, verifyAuditLogChain, walkAuditLogs } from './audit'
+import { utcIso } from '../../packages/core/src/time'
 
 const GUARDIAN_SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -64,8 +65,8 @@ export function computeAuditLogIntegrity(nowMs = Date.now()): AuditIntegrityRepo
     totalRecords,
     firstRecordId: first ? Number(first.id) : null,
     lastRecordId: last ? Number(last.id) : null,
-    firstTimestamp: first ? String(first.created_at ?? '') : null,
-    lastTimestamp: last ? String(last.created_at ?? '') : null,
+    firstTimestamp: first ? (utcIso(first.created_at) ?? '') : null,
+    lastTimestamp: last ? (utcIso(last.created_at) ?? '') : null,
     monotonicIds,
     chainDigestSha256: chain.head?.hash ?? '',
     actionCounts,

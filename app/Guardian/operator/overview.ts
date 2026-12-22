@@ -8,6 +8,7 @@ import { buildCorrelatedIncidents } from '../correlation'
 import { computeHostRiskFromRecords, isFindingOpen, loadHostRiskRecords, parseUtcMs, riskRecordsFor, utcDay, WAF_ANOMALY_THRESHOLD } from '../risk-score'
 import { flag } from '../rows'
 import { getSetting } from '../settings'
+import { utcIso } from '../../../packages/core/src/time'
 
 /** Fleet-wide overview metrics for the dashboard home screen (P10.06). */
 export function getOverviewData(nowMs = Date.now()) {
@@ -26,7 +27,7 @@ export function getOverviewData(nowMs = Date.now()) {
         id,
         name: String(h.name),
         enrolmentState: String(h.enrolment_state ?? 'active'),
-        lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
+        lastSeenAt: utcIso(h.last_seen_at),
       },
       ...riskRecordsFor(loaded, id),
       staleThresholdMinutes: staleThreshold,
@@ -74,7 +75,7 @@ export function getOverviewData(nowMs = Date.now()) {
   const wafAnomalies24h = Number(db.selectFrom('waf_events').where('occurred_at', '>=', since24h).where('anomaly_score', '>=', WAF_ANOMALY_THRESHOLD).count())
 
   const feedAges = feeds.map((f) => {
-    const updatedAt = f.last_updated_at ? String(f.last_updated_at) : null
+    const updatedAt = utcIso(f.last_updated_at)
     const updatedMs = parseUtcMs(updatedAt)
     const ageHours = Number.isFinite(updatedMs)
       ? Math.max(0, Math.round((nowMs - updatedMs) / 3_600_000))

@@ -8,6 +8,7 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { recordAudit } from '../audit'
 import { parseUtcMs } from '../risk-score'
+import { utcIso } from '../../../packages/core/src/time'
 
 export function listEnrolmentTokens() {
   const rows = db.selectFrom('enrolment_tokens').selectAll().orderBy('id', 'desc').limit(50).get() as Array<Record<string, unknown>>
@@ -16,10 +17,10 @@ export function listEnrolmentTokens() {
     id: Number(r.id),
     label: r.label ? String(r.label) : null,
     hostId: r.host_id ? Number(r.host_id) : null,
-    usedAt: r.used_at ? String(r.used_at) : null,
-    expiresAt: String(r.expires_at ?? ''),
-    state: r.used_at ? 'used' : (parseUtcMs(String(r.expires_at ?? '')) >= nowMs ? 'active' : 'expired'),
-    createdAt: String(r.created_at ?? ''),
+    usedAt: utcIso(r.used_at),
+    expiresAt: utcIso(r.expires_at) ?? '',
+    state: r.used_at ? 'used' : (parseUtcMs(r.expires_at) >= nowMs ? 'active' : 'expired'),
+    createdAt: utcIso(r.created_at) ?? '',
   }))
 }
 

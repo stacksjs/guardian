@@ -8,7 +8,7 @@
 import { HttpError } from '@stacksjs/error-handling'
 import { POLICY_LIMITS } from '../../../packages/core/src/policy'
 import { FINDING_CATEGORIES } from '../../../packages/core/src/report'
-import { parseTimestampInput } from '../../../packages/core/src/time'
+import { parseTimestampInput, utcIso } from '../../../packages/core/src/time'
 import { recordAudit } from '../audit'
 import { computeHostRiskFromRecords, computeHostRiskScore, isHostStale, isSuppressionActive, loadHostRiskRecords, riskRecordsFor } from '../risk-score'
 import { flag, jsonColumn } from '../rows'
@@ -27,7 +27,7 @@ export function listHosts(nowMs = Date.now()) {
         id,
         name: String(h.name),
         enrolmentState: String(h.enrolment_state ?? 'active'),
-        lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
+        lastSeenAt: utcIso(h.last_seen_at),
       },
       ...riskRecordsFor(loaded, id),
       staleThresholdMinutes: staleThreshold,
@@ -44,7 +44,7 @@ export function listHosts(nowMs = Date.now()) {
       enrolmentState: String(h.enrolment_state),
       agentVersion: h.agent_version ? String(h.agent_version) : null,
       databaseVersion: h.database_version ? String(h.database_version) : null,
-      lastSeenAt: h.last_seen_at ? String(h.last_seen_at) : null,
+      lastSeenAt: utcIso(h.last_seen_at),
       stale: risk.stale,
       staleMinutes: risk.staleMinutes,
       status: risk.status,
@@ -85,14 +85,14 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       title: String(f.title),
       remediation: f.remediation ? String(f.remediation) : null,
       details: jsonColumn(f.details, null),
-      firstSeenAt: String(f.first_seen_at ?? ''),
-      lastSeenAt: String(f.last_seen_at ?? ''),
+      firstSeenAt: utcIso(f.first_seen_at) ?? '',
+      lastSeenAt: utcIso(f.last_seen_at) ?? '',
       // Suppressed means in force now; an expired suppression leaves the finding open again.
       suppressed: isSuppressionActive(f, nowMs),
       suppressionReason: f.suppression_reason ? String(f.suppression_reason) : null,
-      suppressionExpiresAt: f.suppression_expires_at ? String(f.suppression_expires_at) : null,
+      suppressionExpiresAt: utcIso(f.suppression_expires_at),
       suppressedBy: f.suppressed_by ? String(f.suppressed_by) : null,
-      resolvedAt: f.resolved_at ? String(f.resolved_at) : null,
+      resolvedAt: utcIso(f.resolved_at),
     })
   }
   // Only the categories this host has findings in, in zav's order.
@@ -105,8 +105,8 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
     id: Number(s.id),
     target: String(s.target),
     trigger: String(s.trigger),
-    startedAt: String(s.started_at),
-    finishedAt: s.finished_at ? String(s.finished_at) : null,
+    startedAt: utcIso(s.started_at) ?? '',
+    finishedAt: utcIso(s.finished_at),
     files: Number(s.files ?? 0),
     bytes: Number(s.bytes ?? 0),
     infected: Number(s.infected ?? 0),
@@ -120,7 +120,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
   const sites = [...new Set(wafEvents.map(w => String(w.site)))]
   const commands = db.selectFrom('host_commands').selectAll().where('host_id', '=', hostId).orderBy('id', 'desc').limit(20).get() as Array<Record<string, unknown>>
 
-  const { stale, minutesAgo } = isHostStale(host.last_seen_at ? String(host.last_seen_at) : null, getSetting('stale_host_minutes'), nowMs)
+  const { stale, minutesAgo } = isHostStale(utcIso(host.last_seen_at), getSetting('stale_host_minutes'), nowMs)
   return {
     host: {
       id: Number(host.id),
@@ -131,7 +131,7 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       enrolmentState: String(host.enrolment_state),
       agentVersion: host.agent_version ? String(host.agent_version) : null,
       databaseVersion: host.database_version ? String(host.database_version) : null,
-      lastSeenAt: host.last_seen_at ? String(host.last_seen_at) : null,
+      lastSeenAt: utcIso(host.last_seen_at),
       stale,
       staleMinutes: minutesAgo,
       protection: jsonColumn<Record<string, unknown>>(host.protection, {}),
@@ -156,8 +156,8 @@ export function getHostDetail(hostId: number, nowMs = Date.now()) {
       kind: String(c.kind),
       status: String(c.status),
       issuedBy: c.issued_by ? String(c.issued_by) : null,
-      completedAt: c.completed_at ? String(c.completed_at) : null,
-      createdAt: c.created_at ? String(c.created_at) : null,
+      completedAt: utcIso(c.completed_at),
+      createdAt: utcIso(c.created_at),
     })),
   }
 }
@@ -386,8 +386,8 @@ export function listHostCommands(hostId: number, limit = 30) {
     result: jsonColumn<Record<string, unknown> | null>(r.result, null),
     issuedBy: r.issued_by ? String(r.issued_by) : null,
     reason: r.reason ? String(r.reason) : null,
-    deliveredAt: r.delivered_at ? String(r.delivered_at) : null,
-    completedAt: r.completed_at ? String(r.completed_at) : null,
-    createdAt: r.created_at ? String(r.created_at) : null,
+    deliveredAt: utcIso(r.delivered_at),
+    completedAt: utcIso(r.completed_at),
+    createdAt: utcIso(r.created_at),
   }))
 }

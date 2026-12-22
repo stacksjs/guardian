@@ -14,6 +14,7 @@ import { isHostStale, parseUtcMs } from './risk-score'
 import { getSetting } from './settings'
 import { createFederatedWafClient } from './waf-federation'
 import { flag } from './rows'
+import { utcIso } from '../../packages/core/src/time'
 
 export interface HealthCheckOptions {
   nowMs?: number
@@ -120,7 +121,7 @@ function fleetHealthCounts(nowMs: number): { totalHosts: number, staleHosts: num
   for (const h of hosts) {
     if (String(h.enrolment_state ?? 'active') === 'revoked')
       continue
-    if (isHostStale(h.last_seen_at ? String(h.last_seen_at) : null, staleThresholdMinutes, nowMs).stale)
+    if (isHostStale(utcIso(h.last_seen_at), staleThresholdMinutes, nowMs).stale)
       staleHosts++
   }
   const feeds = db.selectFrom('signature_feeds').select(['enabled']).get() as Array<{ enabled?: boolean | number }>
@@ -297,7 +298,7 @@ export function renderPrometheusMetrics(nowMs = Date.now()): string {
   for (const f of feeds) {
     const kind = String(f.source ?? 'unknown')
     const name = String(f.name ?? kind)
-    const updatedMs = parseUtcMs(f.last_updated_at ? String(f.last_updated_at) : null)
+    const updatedMs = parseUtcMs(f.last_updated_at)
     const ageSeconds = Number.isFinite(updatedMs) ? Math.max(0, Math.round((nowMs - updatedMs) / 1000)) : -1
     lines.push(`guardian_feed_age_seconds${promLabels({ kind, name })} ${ageSeconds}`)
   }
