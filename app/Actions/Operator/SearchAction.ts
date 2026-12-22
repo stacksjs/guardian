@@ -1,6 +1,6 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { queryParam } from '../../Guardian/route-params'
+import { positiveIntParam, queryParam } from '../../Guardian/route-params'
 import { searchFleet } from '../../Guardian/search'
 
 export default new Action({
@@ -10,7 +10,6 @@ export default new Action({
 
   handle(request) {
     const q = queryParam(request, 'q') ?? ''
-    const limit = queryParam(request, 'limit')
-    return response.json(searchFleet(q, limit ? Number(limit) : 10))
+    return response.json(searchFleet(q, positiveIntParam(request, 'limit')))
   },
 })

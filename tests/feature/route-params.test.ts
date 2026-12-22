@@ -47,4 +47,27 @@ describe('path and body ids and names', () => {
     expect((await propose({ hostId: hostId + 1000 })).status).toBe(404)
     expect((await propose({ hostId })).status).toBe(201)
   })
+
+  it('refuses a body that is JSON but not an object, on host and operator routes, without a 500', async () => {
+    const enrolled = enrolHost({ token: createEnrolmentToken('params-body'), name: 'params-body', platform: 'linux', role: 'server' })
+    const asHost = { Authorization: `Bearer ${enrolled.credential}` }
+    for (const raw of ['null', '[]', '"text"', '7']) {
+      const headers = { 'Content-Type': 'application/json' }
+      const responses = {
+        enrol: await http.post('/api/hosts/enrol', { headers, body: raw }),
+        findings: await http.post('/api/ingest/findings', { headers: { ...headers, ...asHost }, body: raw }),
+        scans: await http.post('/api/ingest/scans', { headers: { ...headers, ...asHost }, body: raw }),
+        checklist: await http.patch('/api/operator/waf/sites/shop.example/checklist', { actingAs: operator, headers, body: raw }),
+      }
+      for (const [route, res] of Object.entries(responses))
+        expect({ raw, route, status: res.status }).toEqual({ raw, route, status: 422 })
+      expect((await responses.checklist.json() as { message: string }).message).toBe('The request body must be a JSON object.')
+    }
+  })
+
+  it('refuses a search limit that is not a whole number', async () => {
+    for (const limit of ['abc', '0', '-3', '1.5'])
+      expect({ limit, status: (await http.get(`/api/operator/search?q=shop&limit=${limit}`, { actingAs: operator })).status }).toEqual({ limit, status: 422 })
+    expect((await http.get('/api/operator/search?q=shop&limit=5', { actingAs: operator })).status).toBe(200)
+  })
 })

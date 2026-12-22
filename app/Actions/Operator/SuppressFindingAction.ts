@@ -1,9 +1,8 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { resolveActor } from '../../Guardian/audit'
 import { suppressFinding } from '../../Guardian/operator/hosts'
-import { idParam, OPERATOR_BODY_LIMIT, textField } from '../../Guardian/route-params'
+import { idParam, OPERATOR_BODY_LIMIT, readJsonObject, textField } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'SuppressFindingAction',
@@ -11,7 +10,7 @@ export default new Action({
   method: 'POST',
 
   async handle(request) {
-    const body = await readJsonBody(request, OPERATOR_BODY_LIMIT) as Record<string, unknown>
+    const body = await readJsonObject(request, OPERATOR_BODY_LIMIT)
     return response.json(suppressFinding(
       idParam(request, 'Finding'),
       { reason: textField(body, 'reason') ?? '', expiresAt: textField(body, 'expiresAt') ?? null },

@@ -52,6 +52,17 @@ export function positiveIntParam(request: any, key: string): number | undefined 
 }
 
 /**
+ * The fields of a JSON body the request must send. A body that is not a JSON object (`null`, an
+ * array, a bare string) is a 422, rather than a 500 from the first field read off it.
+ */
+export async function readJsonObject<T extends object = Record<string, unknown>>(request: Parameters<typeof readJsonBody>[0], maxBytes: number): Promise<T> {
+  const body = await readJsonBody(request, maxBytes)
+  if (body === null || typeof body !== 'object' || Array.isArray(body))
+    throw new HttpError(422, 'The request body must be a JSON object.')
+  return body as T
+}
+
+/**
  * The fields of a JSON body the request may leave out, as on a DELETE: an absent, unreadable or
  * non-object body has no fields, rather than refusing a request that needs none.
  */

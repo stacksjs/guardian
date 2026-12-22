@@ -1,8 +1,7 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { resolveActor } from '../../Guardian/audit'
-import { OPERATOR_BODY_LIMIT } from '../../Guardian/route-params'
+import { OPERATOR_BODY_LIMIT, readJsonObject } from '../../Guardian/route-params'
 import { type ParanoiaLevel, updateSiteGraduationChecks } from '../../Guardian/waf-enforcement'
 
 export default new Action({
@@ -11,14 +10,14 @@ export default new Action({
   method: 'PATCH',
 
   async handle(request) {
-    const body = await readJsonBody(request, OPERATOR_BODY_LIMIT) as {
+    const body = await readJsonObject<{
       crsGatesPassed?: boolean
       fpRate?: number
       maxFpRate?: number
       minDetectionDays?: number
       exclusionsReviewed?: boolean
       paranoiaLevel?: ParanoiaLevel
-    }
+    }>(request, OPERATOR_BODY_LIMIT)
     return response.json(updateSiteGraduationChecks(
       String(request.params.site),
       body,

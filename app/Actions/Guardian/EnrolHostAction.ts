@@ -1,9 +1,9 @@
 import type { EnrolInput } from '../../Guardian/ingest'
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { HOST_BODY_LIMIT } from '../../Guardian/host-api'
 import { enrolHost } from '../../Guardian/ingest'
+import { readJsonObject } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'EnrolHostAction',
@@ -11,6 +11,6 @@ export default new Action({
   method: 'POST',
 
   async handle(request) {
-    return response.json(enrolHost(await readJsonBody(request, HOST_BODY_LIMIT) as EnrolInput), 201)
+    return response.json(enrolHost(await readJsonObject<EnrolInput>(request, HOST_BODY_LIMIT)), 201)
   },
 })

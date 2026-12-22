@@ -1,9 +1,8 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { type AlertEventKind, upsertAlertRule } from '../../Guardian/alerts'
 import { resolveActor } from '../../Guardian/audit'
-import { OPERATOR_BODY_LIMIT } from '../../Guardian/route-params'
+import { OPERATOR_BODY_LIMIT, readJsonObject } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'UpsertAlertRuleAction',
@@ -11,7 +10,7 @@ export default new Action({
   method: 'POST',
 
   async handle(request) {
-    const body = await readJsonBody(request, OPERATOR_BODY_LIMIT) as {
+    const body = await readJsonObject<{
       id?: string
       name: string
       enabled?: boolean
@@ -19,7 +18,7 @@ export default new Action({
       minSeverity: 'info' | 'low' | 'medium' | 'high' | 'critical'
       cooldownMinutes?: number
       channelIds?: string[]
-    }
+    }>(request, OPERATOR_BODY_LIMIT)
     return response.json({ rule: upsertAlertRule(body, await resolveActor(request)) }, 201)
   },
 })

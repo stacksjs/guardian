@@ -1,8 +1,7 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { readPolicySimulationInput, simulatePolicyEvaluation } from '../../Guardian/compliance-report'
-import { OPERATOR_BODY_LIMIT } from '../../Guardian/route-params'
+import { OPERATOR_BODY_LIMIT, readJsonObject } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'SimulatePolicyAction',
@@ -10,7 +9,7 @@ export default new Action({
   method: 'POST',
 
   async handle(request) {
-    const input = readPolicySimulationInput(await readJsonBody(request, OPERATOR_BODY_LIMIT))
+    const input = readPolicySimulationInput(await readJsonObject(request, OPERATOR_BODY_LIMIT))
     return response.json(simulatePolicyEvaluation(input))
   },
 })

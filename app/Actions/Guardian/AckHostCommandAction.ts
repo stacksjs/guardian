@@ -1,9 +1,8 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { HOST_BODY_LIMIT, limitPerHost, requestHost } from '../../Guardian/host-api'
 import { ackHostCommand } from '../../Guardian/ingest'
-import { idParam } from '../../Guardian/route-params'
+import { idParam, readJsonObject } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'AckHostCommandAction',
@@ -12,7 +11,7 @@ export default new Action({
 
   async handle(request) {
     await limitPerHost(request, 'commands:ack')
-    const body = await readJsonBody(request, HOST_BODY_LIMIT) as Record<string, unknown>
+    const body = await readJsonObject(request, HOST_BODY_LIMIT)
     return response.json(ackHostCommand(requestHost(request), idParam(request, 'Command'), body))
   },
 })

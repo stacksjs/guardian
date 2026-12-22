@@ -1,8 +1,7 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { resolveActor } from '../../Guardian/audit'
-import { OPERATOR_BODY_LIMIT } from '../../Guardian/route-params'
+import { OPERATOR_BODY_LIMIT, readJsonObject } from '../../Guardian/route-params'
 import { addSiteExclusion } from '../../Guardian/waf-enforcement'
 
 export default new Action({
@@ -11,7 +10,7 @@ export default new Action({
   method: 'POST',
 
   async handle(request) {
-    const body = await readJsonBody(request, OPERATOR_BODY_LIMIT) as { ruleId?: number, pathPattern?: string, reason?: string }
+    const body = await readJsonObject<{ ruleId?: number, pathPattern?: string, reason?: string }>(request, OPERATOR_BODY_LIMIT)
     return response.json(addSiteExclusion(
       String(request.params.site),
       body,

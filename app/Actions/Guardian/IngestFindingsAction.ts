@@ -1,8 +1,8 @@
 import { Action } from '@stacksjs/actions/runtime'
 import { response } from '@stacksjs/router'
-import { readJsonBody } from '@stacksjs/router/body'
 import { HOST_BATCH_LIMIT, limitPerHost, requestHost } from '../../Guardian/host-api'
 import { ingestFindings } from '../../Guardian/ingest'
+import { readJsonObject } from '../../Guardian/route-params'
 
 export default new Action({
   name: 'IngestFindingsAction',
@@ -11,7 +11,7 @@ export default new Action({
 
   async handle(request) {
     await limitPerHost(request, 'ingest:findings')
-    const body = await readJsonBody(request, HOST_BATCH_LIMIT) as { findings?: unknown, completedChecks?: unknown, suppressedKeys?: unknown }
+    const body = await readJsonObject<{ findings?: unknown, completedChecks?: unknown, suppressedKeys?: unknown }>(request, HOST_BATCH_LIMIT)
     return response.json(ingestFindings(requestHost(request), body.findings, { completedChecks: body.completedChecks, suppressedKeys: body.suppressedKeys }))
   },
 })
