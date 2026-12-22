@@ -32,6 +32,13 @@ export default defineModel({
     /** Last reported protection state (real-time on/off, database versions, engine). */
     protection: { required: false, fillable: true, validation: { rule: schema.json() }, factory: () => JSON.stringify({ realtime: true }) },
     lastSeenAt: { required: false, fillable: true, validation: { rule: schema.timestamp() }, factory: faker => faker.date.recent({ days: 1 }).toISOString() },
+    /**
+     * Each host check to when the latest run that completed it ran, so a report that arrives late
+     * (sent from the host's offline queue) cannot undo what a later run found.
+     */
+    completedChecks: { required: false, fillable: true, hidden: true, validation: { rule: schema.json() }, factory: () => null },
+    /** When the package inventory behind the host's stored CVE exposures ran. */
+    cveInventoryAt: { required: false, fillable: true, validation: { rule: schema.timestamp() }, factory: () => null },
   },
   dashboard: { columns: ['name', 'platform', 'role', 'enrolmentState', 'lastSeenAt'] },
 } as const)

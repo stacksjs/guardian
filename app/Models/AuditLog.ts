@@ -11,6 +11,7 @@ export default defineModel({
   },
   indexes: [
     { name: 'audit_logs_action_created', columns: ['action', 'created_at'] },
+    { name: 'audit_logs_created', columns: ['created_at'] },
     { name: 'audit_logs_target', columns: ['target_type', 'target_id'] },
     { name: 'audit_logs_chain_seq_unique', columns: ['chain_seq'], unique: true },
   ],

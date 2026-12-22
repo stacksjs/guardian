@@ -710,6 +710,22 @@
             "isUnique": false,
             "isNullable": true,
             "hasDefault": false
+          },
+          {
+            "name": "completed_checks",
+            "type": "json",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false
+          },
+          {
+            "name": "cve_inventory_at",
+            "type": "datetime",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false
           }
         ],
         "indexes": [
@@ -1044,6 +1060,14 @@
           {
             "name": "quarantine_items_state",
             "columns": [
+              "state"
+            ],
+            "type": "index"
+          },
+          {
+            "name": "quarantine_items_host_state",
+            "columns": [
+              "host_id",
               "state"
             ],
             "type": "index"
@@ -1661,6 +1685,13 @@
               "token_hash"
             ],
             "type": "unique"
+          },
+          {
+            "name": "enrolment_tokens_host",
+            "columns": [
+              "host_id"
+            ],
+            "type": "index"
           }
         ]
       },
@@ -1800,6 +1831,13 @@
               "chain_seq"
             ],
             "type": "unique"
+          },
+          {
+            "name": "audit_logs_created",
+            "columns": [
+              "created_at"
+            ],
+            "type": "index"
           }
         ]
       },
@@ -2029,6 +2067,14 @@
             "columns": [
               "status",
               "kind"
+            ],
+            "type": "index"
+          },
+          {
+            "name": "host_commands_status_completed",
+            "columns": [
+              "status",
+              "completed_at"
             ],
             "type": "index"
           }
@@ -2539,6 +2585,14 @@
             "isUnique": true,
             "isNullable": true,
             "hasDefault": false
+          },
+          {
+            "name": "fp_rate_measured_at",
+            "type": "datetime",
+            "isPrimaryKey": false,
+            "isUnique": false,
+            "isNullable": true,
+            "hasDefault": false
           }
         ],
         "indexes": [
@@ -2656,7 +2710,7 @@
       }
     ]
   },
-  "hash": "a1768f5aa1b352fb59704e2ccff87a5000234267717427b2276ee4ee5b76bd04",
+  "hash": "6ebb40475fbe28e0a0ca135df7bc076984115769bdd356749a74701812464830",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-21T06:55:17.492Z"
+  "updatedAt": "2026-12-22T18:38:35.349Z"
 }

@@ -16,6 +16,8 @@ export default defineModel({
     // The expiry sweep reads open commands across every host, and quarantine and policy views
     // read them by kind.
     { name: 'host_commands_status_kind', columns: ['status', 'kind'] },
+    // Retention removes finished commands by when they finished.
+    { name: 'host_commands_status_completed', columns: ['status', 'completed_at'] },
   ],
   attributes: {
     hostId: { required: true, fillable: true, validation: { rule: schema.number().integer() } },

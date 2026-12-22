@@ -15,6 +15,7 @@ export default defineModel({
   indexes: [
     { name: 'quarantine_items_detection', columns: ['detection_id'] },
     { name: 'quarantine_items_state', columns: ['state'] },
+    { name: 'quarantine_items_host_state', columns: ['host_id', 'state'] },
   ],
   attributes: {
     storedAt: { required: true, fillable: true, validation: { rule: schema.string().max(4096) }, factory: faker => `quarantine/${faker.string.uuid()}` },
