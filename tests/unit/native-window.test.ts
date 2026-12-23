@@ -105,13 +105,14 @@ describe('the native window', () => {
     await screen.waitFor(() => shows(screen, 'No scan since Guardian started.'), 'the first reading')
     screen.press(screen.byTestID('overview-quick-scan')!)
     await screen.waitFor(() => shows(screen, 'Scanned 4 file(s), found 0 threat(s).'), 'its own scan')
+    // The scan shows before the reading that follows it has been asked for.
+    await screen.waitFor(() => readings === 2, 'the reading after the scan')
 
     screen.disappear()
-    const before = readings
     lastScan = { finishedAt: '2026-12-20T11:00:00.000Z', files: 9, infected: 1 }
     screen.appear()
     await screen.waitFor(() => shows(screen, '9 file(s) scanned, 1 threat(s).'), 'the later scan')
-    expect(readings).toBe(before + 1)
+    expect(readings).toBe(3)
   })
 
   it('says when malware detection is off or the policy is not in force', async () => {
