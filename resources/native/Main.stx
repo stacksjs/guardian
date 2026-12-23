@@ -374,7 +374,9 @@ onDestroy(() => {
         testID="es-note"
       />
       <Button
-        :if="esInfo().canActivate" :title="activating() ? 'Requesting...' : 'Turn on blocking mode'" @click="activateBlocking()"
+        :if="esInfo().canActivate || esInfo().canUpdate"
+        :title="activating() ? 'Requesting...' : esInfo().canUpdate ? 'Update the blocking extension' : 'Turn on blocking mode'"
+        @click="activateBlocking()"
         testID="es-activate"
       />
       <Button

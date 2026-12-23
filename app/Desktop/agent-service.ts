@@ -50,6 +50,7 @@ import {
   ES_STATUS_FILE,
   EXTENSIONS_SETTINGS_URL,
   HelperEventReader,
+  bundledExtensionVersion,
   describeEndpointSecurity,
   isDeadlineMiss,
   isExtensionBundled,
@@ -111,8 +112,12 @@ export interface EndpointSecurityOptions {
   listExtensions?: () => string | Promise<string>
   /** Whether this build carries the extension; probed from the app bundle when omitted. */
   bundled?: boolean
+  /** The version of the extension in this app; read from the bundle when omitted. */
+  bundledVersion?: string
   /** Activation library; Contents/Frameworks/libguardian-sysext.dylib when omitted. */
   libraryPath?: string
+  /** Submits the activation request; `requestActivation` when omitted. */
+  activate?: () => Promise<ActivationOutcome>
   pollMs?: number
   /** Poll the helper's log even off macOS (tests). */
   forcePolling?: boolean
@@ -339,6 +344,18 @@ export class DesktopAgentService {
     if (this.settings.realtimeEnabled)
       this.startWatching()
     this.startEndpointSecurityPolling()
+    // Beside the start, not in its way: macOS can take a while to answer.
+    this.updateExtension().catch(err => console.error('The Endpoint Security extension was not updated:', err))
+  }
+
+  /**
+   * Replace the extension the user approved with the newer one an updated app carries: macOS goes on
+   * running the old one until the app asks. It needs no new approval, and a request that fails
+   * leaves the old one in place and the update on offer in Settings.
+   */
+  private async updateExtension(): Promise<void> {
+    if ((await this.getEndpointSecurity()).canUpdate)
+      await this.activateEndpointSecurity()
   }
 
   async stop(): Promise<void> {
@@ -411,6 +428,7 @@ export class DesktopAgentService {
       extension: await this.extensionStatus(),
       helper,
       bundled: this.esOptions.bundled ?? isExtensionBundled(),
+      bundledVersion: this.esOptions.bundledVersion ?? bundledExtensionVersion(),
     })
     return {
       ...view,
@@ -427,7 +445,7 @@ export class DesktopAgentService {
 
   /** Submit the activation request; macOS then asks the user to approve the extension. */
   async activateEndpointSecurity(): Promise<{ outcome: ActivationOutcome, endpointSecurity: Awaited<ReturnType<DesktopAgentService['getEndpointSecurity']>> }> {
-    const outcome = await requestActivation({ libraryPath: this.esOptions.libraryPath })
+    const outcome = await (this.esOptions.activate?.() ?? requestActivation({ libraryPath: this.esOptions.libraryPath }))
     this.esExtensionCache = null
     return { outcome, endpointSecurity: await this.getEndpointSecurity() }
   }
@@ -711,6 +729,7 @@ export class DesktopAgentService {
           helperState: es.helper?.state ?? null,
           helperFresh: es.helperFresh,
           canActivate: es.canActivate,
+          canUpdate: es.canUpdate,
           needsApproval: es.needsApproval,
           blocked: es.blocked,
           deadlineMisses: es.deadlineMisses.total,

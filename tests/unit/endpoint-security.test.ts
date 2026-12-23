@@ -3,11 +3,14 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
+import { plistXml, systemExtensionInfoPlist } from '../../app/Desktop/bundle'
 import {
+  type ActivationOutcome,
   ES_EXTENSION_ID,
   HelperEventReader,
   type HelperStatus,
   bundledExtensionPath,
+  bundledExtensionVersion,
   describeEndpointSecurity,
   listSystemExtensions,
   querySystemExtension,
@@ -49,6 +52,63 @@ function tmpDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-es-'))
 }
 
+describe('an updated app', () => {
+  /** An agent over an extension macOS runs as `installed`, until a request replaces it with 410. */
+  const start = async (installed: string, outcome: ActivationOutcome) => {
+    const dir = tmpDir()
+    const statusFile = path.join(dir, 'status.json')
+    fs.writeFileSync(statusFile, `${JSON.stringify(helper({ updated_at: Date.now() }))}\n`)
+    let version = installed
+    let requests = 0
+    const agent = new DesktopAgentService({
+      dataDir: path.join(dir, 'data'),
+      watchedFolders: [],
+      endpointSecurity: {
+        statusFile,
+        bundled: true,
+        bundledVersion: '0.1.0/410',
+        listExtensions: () => listing(row(true, true, version, 'activated enabled')),
+        activate: async () => {
+          requests++
+          if (outcome.status === 'activated')
+            version = '0.1.0/410'
+          return outcome
+        },
+      },
+    })
+    await agent.start()
+    await Bun.sleep(50)
+    const es = await agent.getEndpointSecurity()
+    await agent.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+    return { requests, version: es.extension.version, mode: es.mode, canUpdate: es.canUpdate }
+  }
+
+  it('has macOS replace the older extension it still runs', async () => {
+    expect(await start('0.1.0/332', { status: 'activated' })).toEqual({ requests: 1, version: '0.1.0/410', mode: 'endpoint-security', canUpdate: false })
+  })
+
+  it('keeps blocking with the old one, and offers the update, when macOS refuses', async () => {
+    expect(await start('0.1.0/332', { status: 'failed', code: 1, reason: 'unknown', message: 'refused' })).toEqual({ requests: 1, version: '0.1.0/332', mode: 'endpoint-security', canUpdate: true })
+  })
+
+  it('asks for nothing when the running one is the same or newer', async () => {
+    for (const installed of ['0.1.0/410', '0.1.0/411'])
+      expect(await start(installed, { status: 'activated' })).toMatchObject({ requests: 0, version: installed, canUpdate: false })
+  })
+
+  it('reads the version from the extension it carries', () => {
+    const dir = tmpDir()
+    const executable = path.join(dir, 'Guardian.app/Contents/MacOS/Guardian')
+    expect(bundledExtensionVersion(executable)).toBeNull()
+    const contents = path.join(bundledExtensionPath(executable), 'Contents')
+    fs.mkdirSync(contents, { recursive: true })
+    fs.writeFileSync(path.join(contents, 'Info.plist'), plistXml(systemExtensionInfoPlist('0.1.0', '410')))
+    expect(bundledExtensionVersion(executable)).toBe('0.1.0/410')
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+})
+
 describe('system extension state (P11.09)', () => {
   it('parses systemextensionsctl list for each lifecycle state', () => {
     expect(parseSystemExtensionsList('0 extension(s)\n').state).toBe('not-installed')
@@ -75,6 +135,10 @@ describe('system extension state (P11.09)', () => {
     const on = describeEndpointSecurity({ extension: enabled, helper: helper(), bundled: true, now: 12_000 })
     expect(on.mode).toBe('endpoint-security')
     expect(on.note).toContain('Blocking mode is on')
+
+    // An updated app: only a newer extension than the running one is an update.
+    for (const [bundledVersion, canUpdate] of [['0.1.0/2', true], ['0.1.0/1', false], ['0.2.0/0', false], [null, false]] as const)
+      expect(describeEndpointSecurity({ extension: enabled, helper: helper(), bundled: true, bundledVersion, now: 12_000 })).toMatchObject({ mode: 'endpoint-security', canUpdate, canActivate: false })
 
     const stale = describeEndpointSecurity({ extension: enabled, helper: helper(), bundled: true, now: 60_000 })
     expect(stale.mode).toBe('fsevents-detection')

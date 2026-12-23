@@ -232,6 +232,8 @@ export interface EndpointSecurityView {
   bundled: boolean
   /** Show the "Turn on blocking mode" action. */
   canActivate: boolean
+  /** The app carries a newer extension than the one macOS runs, which stays until it is replaced. */
+  canUpdate: boolean
   /** Show the "Open Login Items & Extensions" action. */
   needsApproval: boolean
   note: string
@@ -245,12 +247,14 @@ export function describeEndpointSecurity(input: {
   extension: ExtensionStatus
   helper: HelperStatus | null
   bundled: boolean
+  /** The version of the extension in this app, as `bundledExtensionVersion` gives it. */
+  bundledVersion?: string | null
   now?: number
 }): EndpointSecurityView {
   const { extension, helper, bundled } = input
   const now = input.now ?? Date.now()
   const helperFresh = helper !== null && now - helper.updated_at <= HELPER_STALE_MS
-  const base = { extension, helper, helperFresh, bundled, canActivate: false, needsApproval: false }
+  const base = { extension, helper, helperFresh, bundled, canActivate: false, canUpdate: false, needsApproval: false }
 
   if (extension.state === 'unsupported')
     return { ...base, mode: 'fsevents-detection', note: 'Endpoint Security blocking is only available on macOS.' }
@@ -263,11 +267,12 @@ export function describeEndpointSecurity(input: {
   }
 
   if (extension.state === 'enabled') {
+    const canUpdate = extensionBuild(input.bundledVersion) > extensionBuild(extension.version)
     if (helper?.state === 'running' && helperFresh)
-      return { ...base, mode: 'endpoint-security', note: BLOCKING_ON }
+      return { ...base, canUpdate, mode: 'endpoint-security', note: canUpdate ? `${BLOCKING_ON} This app includes a newer version of the extension.` : BLOCKING_ON }
     if (helper && helper.state !== 'running')
-      return { ...base, mode: 'fsevents-detection', note: `The Endpoint Security extension is approved but could not start (${helperReason(helper.state)}). ${FALLBACK}` }
-    return { ...base, mode: 'fsevents-detection', note: `The Endpoint Security extension is approved but is not reporting. ${FALLBACK}` }
+      return { ...base, canUpdate, mode: 'fsevents-detection', note: `The Endpoint Security extension is approved but could not start (${helperReason(helper.state)}). ${FALLBACK}` }
+    return { ...base, canUpdate, mode: 'fsevents-detection', note: `The Endpoint Security extension is approved but is not reporting. ${FALLBACK}` }
   }
 
   if (extension.state === 'awaiting-approval') {
@@ -313,6 +318,28 @@ export function bundledExtensionPath(execPath: string): string {
 
 export function isExtensionBundled(execPath: string = process.execPath): boolean {
   return process.platform === 'darwin' && fs.existsSync(path.posix.join(bundledExtensionPath(execPath), 'Contents', 'Info.plist'))
+}
+
+/**
+ * The version of the extension inside the app, written the way `systemextensionsctl list` prints
+ * the installed one (`0.1.0/332`), or null when the app carries none.
+ */
+export function bundledExtensionVersion(execPath: string = process.execPath): string | null {
+  let plist: string
+  try {
+    plist = fs.readFileSync(path.posix.join(bundledExtensionPath(execPath), 'Contents', 'Info.plist'), 'utf8')
+  }
+  catch {
+    return null
+  }
+  const value = (key: string) => new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(plist)?.[1]
+  const build = value('CFBundleVersion')
+  return build ? `${value('CFBundleShortVersionString') ?? ''}/${build}` : null
+}
+
+/** The build number in `0.1.0/332`, which every build raises; 0 when there is none to compare. */
+function extensionBuild(version: string | null | undefined): number {
+  return Number(/\/(\d+)$/.exec(version ?? '')?.[1] ?? 0)
 }
 
 // Activation ---------------------------------------------------------------------------------------

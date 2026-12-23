@@ -145,6 +145,16 @@ describe('the native window', () => {
     await screen.waitFor(() => shows(screen, 'settings are read-only'), 'the error')
   })
 
+  it('offers to update an older blocking extension, and to turn blocking on when there is none', async () => {
+    for (const [endpointSecurity, title] of [[{ canUpdate: true }, 'Update the blocking extension'], [{ canActivate: true }, 'Turn on blocking mode'], [{}, undefined]] as const) {
+      const screen = open({ 'GET /api/desktop/status': () => ({ ...PROTECTED, protection: { ...PROTECTED.protection, endpointSecurity } }) })
+      await screen.waitFor(() => shows(screen, 'Real-time protection is active.'), 'the first reading')
+      screen.press(screen.byTestID('nav-settings')!)
+      await screen.waitFor(() => screen.byTestID('es-mode') !== undefined, 'the settings')
+      expect(screen.byTestID('es-activate')?.props.title).toBe(title)
+    }
+  })
+
   it('asks for Full Disk Access when it is missing, and shows the host score and exposures', async () => {
     const screen = open({
       'GET /api/desktop/status': () => ({ ...PROTECTED, protection: { ...PROTECTED.protection, fullDiskAccessGranted: false } }),
