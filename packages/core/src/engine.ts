@@ -703,6 +703,7 @@ export class EngineClient {
   private ffiEngine: ZavFfiEngine | null = null
   private engineVersionLabel = `guardian-core/${GUARDIAN_VERSION}`
   private unavailableReason: string | null = null
+  private refusedUnsigned = false
   /** The database file as it was when the engine last loaded it, or tried to. */
   private databaseStamp: string | null = null
   /** Why the database now on disk is not the one in use, or null when it is. */
@@ -730,6 +731,7 @@ export class EngineClient {
     if (this.transport !== 'in-process' || this.ffiEngine)
       return
     this.unavailableReason = null
+    this.refusedUnsigned = false
     const dbPath = this.options.dbPath
     if (!dbPath)
       return
@@ -752,7 +754,8 @@ export class EngineClient {
         this.engineVersionLabel = typeof mod.version === 'function' ? `zav-ffi/${mod.version()}` : 'zav-ffi'
       }
       catch (err) {
-        this.unavailableReason = isUnsignedDatabaseError(err)
+        this.refusedUnsigned = isUnsignedDatabaseError(err)
+        this.unavailableReason = this.refusedUnsigned
           ? `the signature database ${dbPath} is not signed. One compiled on this host with zav is not: accept it with --allow-unsigned or ZAV_ALLOW_UNSIGNED=1`
           : `the signature database ${dbPath} could not be opened: ${err instanceof Error ? err.message : String(err)}`
       }
@@ -817,6 +820,11 @@ export class EngineClient {
   /** The signature database the native engine has loaded, or null when it has none loaded. */
   loadedDatabasePath(): string | null {
     return this.ffiEngine && this.options.dbPath ? path.resolve(this.options.dbPath) : null
+  }
+
+  /** The database `open()` refused only because it is not signed, or null when it did not. */
+  unsignedDatabasePath(): string | null {
+    return this.refusedUnsigned && this.options.dbPath ? path.resolve(this.options.dbPath) : null
   }
 
   /** Whether an in-process native `@zig-utils/anti-virus` FFI engine handle is active. */
