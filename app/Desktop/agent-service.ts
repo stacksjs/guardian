@@ -1,10 +1,10 @@
 /**
- * Stateful desktop agent service powering Guardian's native macOS app and tray popover (P11.02).
+ * Stateful desktop agent service powering Guardian's native macOS app and menu bar popover (P11.02).
  *
  * Uses `@guardian/core` (no runtime Bun.build and no import.meta.dir file reads), watches
  * configured folders with debouncing and write-stability checks so files still being downloaded
  * are skipped until finished, quarantines detections automatically, and exposes typed state for
- * both the native sidebar screens and the tray popover.
+ * both the main window and the menu bar popover.
  */
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
@@ -84,11 +84,18 @@ export interface DesktopSettings {
   malwareBazaarTermsAccepted: boolean
   schedule: string
   endpointSecurityApproved: boolean
+  /** Whether the user accepts a signature database nobody signed, such as one compiled on this Mac. */
+  allowUnsignedDatabase: boolean
 }
 
 export interface DesktopAgentOptions {
   dataDir?: string
   engineOptions?: EngineClientOptions
+  /**
+   * Where to look for the signature database, in order, when neither `engineOptions` nor
+   * `GUARDIAN_ZAV_DB` names one. None by default; the app passes `databaseLocations()`.
+   */
+  databaseLocations?: string[]
   watchedFolders?: string[]
   debounceMs?: number
   onNotification?: (title: string, body: string) => void
@@ -139,7 +146,11 @@ export class DesktopAgentService {
   private readonly policyFile: string
   private readonly settingsFile: string
   private readonly enrolmentFile: string
-  private readonly engine: EngineClient
+  private engine: EngineClient
+  private readonly engineOptions: EngineClientOptions
+  private readonly databaseLocations: string[]
+  /** The engine being opened, which takes a moment for a large database. */
+  private opening: Promise<void> = Promise.resolve()
   /** Why the configured engine could not open, when the policy is fail-closed. */
   private engineError: string | null = null
   private readonly quarantine: QuarantineStore
@@ -200,9 +211,62 @@ export class DesktopAgentService {
     ]
 
     this.settings = this.loadSettings(defaultFolders)
-    const policy = this.loadPolicy()
-    this.engine = new EngineClient({ ...options.engineOptions, policy })
+    this.engineOptions = options.engineOptions ?? {}
+    this.databaseLocations = options.databaseLocations ?? []
+    this.engine = this.newEngine()
     this.quarantine = new QuarantineStore(this.quarantineDir)
+  }
+
+  /** An engine on the signature database there is now, not opened yet. */
+  private newEngine(): EngineClient {
+    const named = this.engineOptions.dbPath ?? (process.env.GUARDIAN_ZAV_DB?.trim() || undefined)
+    return new EngineClient({
+      ...this.engineOptions,
+      policy: this.loadPolicy(),
+      dbPath: named ?? this.databaseLocations.find(file => fs.existsSync(file)),
+      // Undefined leaves the choice to ZAV_ALLOW_UNSIGNED.
+      allowUnsignedDb: this.engineOptions.allowUnsignedDb ?? (this.settings.allowUnsignedDatabase || undefined),
+    })
+  }
+
+  private openEngine(): Promise<void> {
+    this.opening = this.tryOpenEngine()
+    return this.opening
+  }
+
+  private async tryOpenEngine(): Promise<void> {
+    try {
+      await this.engine.open()
+      this.engineError = null
+    }
+    catch (err) {
+      if (!(err instanceof EngineUnavailableError))
+        throw err
+      // Fail closed: no scans or real-time protection on an engine that is not the configured one.
+      this.engineError = err.message
+    }
+  }
+
+  /** Start over with the database there is now, watching with it as before. */
+  private async replaceEngine(): Promise<void> {
+    const previous = this.engine
+    this.stopWatching()
+    this.engine = this.newEngine()
+    await this.openEngine()
+    await previous.close()
+    if (this.settings.realtimeEnabled)
+      this.startWatching()
+  }
+
+  /** Why malware detection is off or degraded, in terms of what the user can do about it here. */
+  private degradedReason(): string | null {
+    const unsigned = this.engine.unsignedDatabasePath()
+    if (unsigned)
+      return `the signature database ${unsigned} is not signed. If you compiled it on this Mac, accept it in Updates.`
+    const { mode, degradedReason } = this.engine.coverage()
+    if (mode === 'baseline' && !this.engineError && this.databaseLocations.length > 0)
+      return `there is no signature database. Put one at ${this.databaseLocations.join(' or ')}, then reload signatures in Updates.`
+    return degradedReason
   }
 
   /** The policy in force: `policy.json`, or the default when there is none or it is not valid. */
@@ -246,6 +310,7 @@ export class DesktopAgentService {
           malwareBazaarTermsAccepted: parsed.malwareBazaarTermsAccepted ?? false,
           schedule: parsed.schedule ?? '0 3 * * *',
           endpointSecurityApproved: false,
+          allowUnsignedDatabase: parsed.allowUnsignedDatabase === true,
         }
       }
       catch {
@@ -261,6 +326,7 @@ export class DesktopAgentService {
       malwareBazaarTermsAccepted: false,
       schedule: '0 3 * * *',
       endpointSecurityApproved: false,
+      allowUnsignedDatabase: false,
     }
   }
 
@@ -271,16 +337,7 @@ export class DesktopAgentService {
   }
 
   async start(): Promise<void> {
-    try {
-      await this.engine.open()
-      this.engineError = null
-    }
-    catch (err) {
-      if (!(err instanceof EngineUnavailableError))
-        throw err
-      // Fail closed: no scans or real-time protection on an engine that is not the configured one.
-      this.engineError = err.message
-    }
+    await this.openEngine()
     if (this.settings.realtimeEnabled)
       this.startWatching()
     this.startEndpointSecurityPolling()
@@ -574,8 +631,9 @@ export class DesktopAgentService {
    * user restored before, keeps the action `reported`; `notQuarantined` has the reason for the first.
    */
   async runScan(targets: string[], options: { quarantine?: boolean } = {}): Promise<ScanReport & { notQuarantined: QuarantineFailure[] }> {
+    await this.opening
     if (this.engineError)
-      throw new Error(this.engineError)
+      throw new EngineUnavailableError(`Nothing was scanned: ${this.degradedReason()}`)
     const resolvedTargets = targets.length > 0 ? targets : this.settings.watchedFolders.filter(f => fs.existsSync(f))
     this.scanProgress = {
       state: 'scanning',
@@ -611,6 +669,8 @@ export class DesktopAgentService {
   }
 
   async getStatus() {
+    // Until the database is loaded there is no telling whether detection is on.
+    await this.opening
     const fda = this.checkFullDiskAccess()
     const heldThreats = this.quarantine.list('held').length
     const lastScan = this.scanHistory[0] ?? null
@@ -626,7 +686,7 @@ export class DesktopAgentService {
     let trayState: TrayIconState = 'protected'
     if (this.scanProgress.state === 'scanning')
       trayState = 'scanning'
-    else if (!this.settings.realtimeEnabled || !fda.granted || heldThreats > 0 || coverage.mode === 'baseline' || engineVersion === null || policyError)
+    else if (!this.settings.realtimeEnabled || this.watchedFolderCount() === 0 || !fda.granted || heldThreats > 0 || coverage.mode === 'baseline' || engineVersion === null || policyError)
       trayState = 'attention'
 
     const enrolled = loadEnrolmentConfig(this.enrolmentFile)
@@ -639,7 +699,8 @@ export class DesktopAgentService {
       trayState,
       protection: {
         coverage: coverage.mode,
-        degradedReason: this.engineError ?? coverage.degradedReason ?? (engineVersion === null ? 'the engine does not answer' : null),
+        degradedReason: this.degradedReason() ?? (engineVersion === null ? 'the engine does not answer' : null),
+        unsignedDatabase: this.engine.unsignedDatabasePath(),
         policyError,
         realtimeEnabled: this.settings.realtimeEnabled,
         watchingCount: this.watchedFolderCount(),
@@ -757,15 +818,16 @@ export class DesktopAgentService {
 
   /**
    * Reload the signature database from disk, so a newer one built since the agent started is
-   * picked up. This agent does not download signatures, so it says what it loaded and when that
-   * was built, and never that the signatures are up to date.
+   * picked up, or the first one put in place since. This agent does not download signatures, so it
+   * says what it loaded and when that was built, and never that the signatures are up to date.
    */
   async checkUpdates(): Promise<{ status: 'reloaded' | 'no-database', updatedAt: string | null, message: string }> {
-    if (!this.engine.loadedDatabasePath()) {
-      const { degradedReason } = this.engine.coverage()
-      return { status: 'no-database', updatedAt: null, message: `No signature database is loaded: ${this.engineError ?? degradedReason ?? 'the engine has none'}.` }
-    }
-    await this.engine.reload()
+    if (this.engine.loadedDatabasePath())
+      await this.engine.reload()
+    else
+      await this.replaceEngine()
+    if (!this.engine.loadedDatabasePath())
+      return { status: 'no-database', updatedAt: null, message: `No signature database is loaded: ${this.degradedReason() ?? 'the engine has none'}` }
     const updatedAt = this.signaturesUpdatedAt()
     return { status: 'reloaded', updatedAt, message: `Reloaded the signature database, built ${updatedAt ? BUILT_AT.format(new Date(updatedAt)) : 'at an unknown time'}.` }
   }
@@ -823,6 +885,9 @@ export class DesktopAgentService {
     const policyErrors = validatePolicy(policy)
     if (policyErrors.length > 0)
       throw new DesktopSettingsError(policyErrors.join('; '))
+    const unsignedChanges = patch.allowUnsignedDatabase !== undefined && patch.allowUnsignedDatabase !== this.settings.allowUnsignedDatabase
+    if (unsignedChanges && this.scanProgress.state === 'scanning')
+      throw new DesktopSettingsError('Wait for the scan to finish, then change which signature databases are accepted.')
     const newKey = patch.malwareBazaarApiKey?.trim()
     if (patch.malwareBazaarEnabled) {
       const hasKey = Boolean(newKey) || fs.existsSync(this.malwareBazaarKeyFile)
@@ -838,6 +903,8 @@ export class DesktopAgentService {
       this.settings.malwareBazaarEnabled = patch.malwareBazaarEnabled
     if (patch.quarantineOnDetect !== undefined)
       this.settings.quarantineOnDetect = patch.quarantineOnDetect
+    if (unsignedChanges)
+      this.settings.allowUnsignedDatabase = patch.allowUnsignedDatabase === true
     if (patch.schedule !== undefined)
       this.settings.schedule = patch.schedule
     if (patch.realtimeEnabled !== undefined)
@@ -847,6 +914,8 @@ export class DesktopAgentService {
 
     policy.schedule = this.settings.schedule
     savePolicyToFile(this.policyFile, policy)
+    if (unsignedChanges)
+      await this.replaceEngine()
     return this.getSettings()
   }
 

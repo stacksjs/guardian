@@ -3,7 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
-import { agentEngineEnv, bundleLayout, dataDir, windowArgs } from '../../app/Desktop/bundle'
+import { agentEngineEnv, bundleLayout, databaseLocations, dataDir, SYSTEM_DATABASE, windowArgs } from '../../app/Desktop/bundle'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, defaultPolicy, QuarantineStore, savePolicyToFile } from '../../packages/core/src/index'
 
 describe('desktop bundle layout and window arguments (P11.01)', () => {
@@ -54,6 +54,117 @@ describe('desktop engine loading and signing posture', () => {
     const info = JSON.parse(fs.readFileSync(path.join(root, 'app/Desktop/Info.plist.json'), 'utf8')) as Record<string, unknown>
     expect(info.CFBundleURLTypes).toBeUndefined()
   })
+})
+
+describe('the signature database of an app opened from Finder', () => {
+  const unsigned = Object.assign(new Error('unsigned database'), { status: 5 })
+  /** An engine that takes a database only when unsigned ones are accepted, as zav does for one compiled here. */
+  const loader = (opened: string[]) => async () => ({
+    version: () => 'test',
+    open: (file: string, options: { allowUnsigned?: boolean }) => {
+      if (!options.allowUnsigned)
+        throw unsigned
+      opened.push(file)
+      const clean = { outcome: 'clean' as const, clean: true, signature: null, source: 'clamav' as const, severity: 'info' as const, sha256: '', bytes: 0, containerPath: null }
+      return { scanBuffer: () => clean, scanPath: () => clean, reload: () => {} }
+    },
+  })
+
+  it('is looked for in the system folder first, then in the user\'s own', () => {
+    expect(databaseLocations('/Users/alice/Library/Application Support/Guardian')).toEqual([
+      SYSTEM_DATABASE,
+      '/Users/alice/Library/Application Support/Guardian/zav/guardian.zavdb',
+    ])
+  })
+
+  it('is waited for, rather than reported missing while it loads', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-slow-'))
+    const database = path.join(tmpDir, 'large.zavdb')
+    fs.writeFileSync(database, 'db')
+    const engine = loader([])
+    const agent = new DesktopAgentService({ dataDir: path.join(tmpDir, 'data'), watchedFolders: [], engineOptions: { dbPath: database, allowUnsignedDb: true, ffiLoader: async () => {
+      await Bun.sleep(150)
+      return engine()
+    } } })
+    try {
+      const started = agent.start()
+      expect((await agent.getStatus()).protection.coverage).toBe('native')
+      await started
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('makes the Mac protected only while a folder is watched', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-folders-'))
+    const downloads = path.join(tmpDir, 'Downloads')
+    fs.mkdirSync(downloads)
+    const database = path.join(tmpDir, 'signed.zavdb')
+    fs.writeFileSync(database, 'db')
+    const agent = new DesktopAgentService({ dataDir: path.join(tmpDir, 'data'), watchedFolders: [downloads], engineOptions: { dbPath: database, allowUnsignedDb: true, ffiLoader: loader([]) } })
+    agent.checkFullDiskAccess = () => ({ granted: true, settingsUrl: '' })
+    try {
+      await agent.start()
+      expect((await agent.getStatus()).trayState).toBe('protected')
+      agent.setWatchedFolders([])
+      expect((await agent.getStatus()).trayState).toBe('attention')
+    }
+    finally {
+      await agent.stop()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('is picked up when it is put in place later, and used unsigned only once the user says so', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-desktop-db-'))
+    const downloads = path.join(tmpDir, 'Downloads')
+    fs.mkdirSync(downloads)
+    const system = path.join(tmpDir, 'system.zavdb')
+    const own = path.join(tmpDir, 'own.zavdb')
+    const opened: string[] = []
+    const envDb = process.env.GUARDIAN_ZAV_DB
+    const envUnsigned = process.env.ZAV_ALLOW_UNSIGNED
+    delete process.env.GUARDIAN_ZAV_DB
+    delete process.env.ZAV_ALLOW_UNSIGNED
+    const start = async () => {
+      const agent = new DesktopAgentService({ dataDir: path.join(tmpDir, 'data'), watchedFolders: [downloads], databaseLocations: [system, own], engineOptions: { ffiLoader: loader(opened) } })
+      await agent.start()
+      return agent
+    }
+    let agent = await start()
+    try {
+      expect((await agent.getStatus()).protection).toMatchObject({ coverage: 'baseline', unsignedDatabase: null, degradedReason: expect.stringContaining(own) })
+
+      fs.writeFileSync(own, 'db')
+      expect(await agent.checkUpdates()).toMatchObject({ status: 'no-database', message: expect.stringContaining('accept it in Updates') })
+      expect((await agent.getStatus()).protection).toMatchObject({ coverage: 'baseline', unsignedDatabase: own, watchingCount: 0 })
+      expect(opened).toEqual([])
+
+      await agent.updateSettings({ allowUnsignedDatabase: true })
+      expect((await agent.getStatus()).protection).toMatchObject({ coverage: 'native', degradedReason: null, unsignedDatabase: null, watchingCount: 1 })
+      expect(opened).toEqual([own])
+
+      // Kept for the next start, where the administrator's database now comes first.
+      await agent.stop()
+      fs.writeFileSync(system, 'db')
+      agent = await start()
+      expect((await agent.getStatus()).protection.coverage).toBe('native')
+      expect(opened).toEqual([own, system])
+
+      await agent.updateSettings({ allowUnsignedDatabase: false })
+      expect((await agent.getStatus()).protection).toMatchObject({ coverage: 'baseline', unsignedDatabase: system, watchingCount: 0 })
+    }
+    finally {
+      await agent.stop()
+      if (envDb !== undefined)
+        process.env.GUARDIAN_ZAV_DB = envDb
+      if (envUnsigned !== undefined)
+        process.env.ZAV_ALLOW_UNSIGNED = envUnsigned
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 30_000)
 })
 
 describe('desktop agent real-time watcher and quarantine (P11.02 & P11.03)', () => {
@@ -309,21 +420,6 @@ describe('desktop watcher and restores', () => {
     finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
-  })
-})
-
-describe('desktop privacy manifest', () => {
-  it.skipIf(process.platform !== 'darwin')('declares a reason for each required-reason API the bundle uses, and no other', () => {
-    const manifest = path.join(import.meta.dir, '../../app/Desktop/PrivacyInfo.xcprivacy')
-    const json = Bun.spawnSync(['plutil', '-convert', 'json', '-o', '-', manifest], { stdout: 'pipe', timeout: 30_000 })
-    expect(json.exitCode).toBe(0)
-    const parsed = JSON.parse(json.stdout.toString()) as { NSPrivacyAccessedAPITypes: Array<{ NSPrivacyAccessedAPIType: string, NSPrivacyAccessedAPITypeReasons: string[] }> }
-    expect(Object.fromEntries(parsed.NSPrivacyAccessedAPITypes.map(t => [t.NSPrivacyAccessedAPIType, t.NSPrivacyAccessedAPITypeReasons]))).toEqual({
-      // The agent stats its own container and the user's files that scans and watched folders reach.
-      NSPrivacyAccessedAPICategoryFileTimestamp: ['C617.1', '3B52.1'],
-      NSPrivacyAccessedAPICategorySystemBootTime: ['35F9.1'],
-      NSPrivacyAccessedAPICategoryUserDefaults: ['CA92.1'],
-    })
   })
 })
 

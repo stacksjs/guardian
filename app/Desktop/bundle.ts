@@ -146,6 +146,18 @@ export function windowArgs(options: WindowArgsOptions): string[] {
   return args
 }
 
+/** Where zav's own tools and the Endpoint Security extension keep the signature database. */
+export const SYSTEM_DATABASE = '/Library/Application Support/Guardian/zav/guardian.zavdb'
+
+/**
+ * Where the app looks for its signature database, in order. The system's folder comes first: only
+ * an administrator can write there. `GUARDIAN_ZAV_DB` overrides both, but an app opened from
+ * Finder has no such variable.
+ */
+export function databaseLocations(dataDir: string): string[] {
+  return [SYSTEM_DATABASE, path.join(dataDir, 'zav', 'guardian.zavdb')]
+}
+
 /** macOS System Settings URL opening Full Disk Access for Guardian's first-run onboarding. */
 export const FULL_DISK_ACCESS_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'
 
