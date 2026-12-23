@@ -55,8 +55,7 @@ describe('the audit log hash chain', () => {
     expect(verifyAuditLogChain().status).toBe('ok')
   })
 
-  // On SQLite the change goes through, and the check above is what finds it.
-  it.skipIf(!onPostgres)('is refused a change or a deletion by the database itself', () => {
+  it('is refused a change or a deletion by the database itself', () => {
     record(1)
     record(2)
     const [first] = entries()
@@ -65,7 +64,23 @@ describe('the audit log hash chain', () => {
     expect(() => db.updateTable('audit_logs').set({ chain_seq: null, chain_hash: null }).where('id', '=', id).execute()).toThrow('audit_logs is append-only')
     expect(() => db.deleteFrom('audit_logs').where('id', '=', id).execute()).toThrow('audit_logs is append-only')
 
+    // An upsert takes an entry's place without an UPDATE or a DELETE of its own on SQLite.
+    db.insertInto('audit_logs').values({ uuid: crypto.randomUUID(), actor: 'x', action: 'legacy', target_type: 'audit', target_id: '9' }).execute()
+    if (!onPostgres) {
+      for (const sql of [
+        `INSERT OR REPLACE INTO audit_logs (id, uuid, actor, action, target_type, target_id) VALUES (${id}, 'forged', 'x', 'forged', 'audit', '1')`,
+        `INSERT OR REPLACE INTO audit_logs (uuid, actor, action, target_type, target_id) VALUES ('${first!.uuid}', 'x', 'forged', 'audit', '1')`,
+        `INSERT OR REPLACE INTO audit_logs (uuid, chain_seq, actor, action, target_type, target_id) VALUES ('forged', 1, 'x', 'forged', 'audit', '1')`,
+        `UPDATE OR REPLACE audit_logs SET chain_seq = 1 WHERE action = 'legacy'`,
+        `UPDATE OR REPLACE audit_logs SET uuid = '${first!.uuid}' WHERE action = 'legacy'`,
+        `UPDATE OR REPLACE audit_logs SET id = ${id} WHERE action = 'legacy'`,
+      ])
+        expect(() => db.unsafe(sql).execute(), sql).toThrow('audit_logs is append-only')
+    }
+    tamperWithAuditLog(() => { db.deleteFrom('audit_logs').where('action', '=', 'legacy').execute() })
+
     expect(entries()[0]).toEqual(first!)
+    expect(entries()).toHaveLength(2)
     record(3)
     expect(verifyAuditLogChain()).toMatchObject({ status: 'ok', checked: 3 })
   })

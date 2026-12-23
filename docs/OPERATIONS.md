@@ -225,10 +225,10 @@ chain against its head: `chain.status` is `ok`, or `broken` with `chain.break` n
 entry that was edited or is missing, and `chain.outside` counting entries written outside the
 chain. Entries written before the chain existed join it, oldest first, with the next entry.
 
-On Postgres the database also refuses to change an entry that is in the chain, and to delete any
+The database also refuses to change an entry that is in the chain, and to delete or replace any
 entry, with `audit_logs is append-only`. That stops a mistake, a bug or an injected query. It does
-not stop the table's owner, who can truncate the table or switch the triggers off, so the check
-still matters. On SQLite there is no such refusal yet, only the check.
+not stop whoever owns the database: on Postgres the table's owner can truncate it or switch the
+triggers off, and on SQLite anyone who can write the file can drop them. So the check still matters.
 
 The check finds an entry changed through the database, but someone who can rewrite the database
 can also rewrite every hash after the entry they change. To catch that, record

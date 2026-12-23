@@ -52,16 +52,26 @@ export async function freshDatabase(): Promise<void> {
 /**
  * Change the audit log behind the back of the database, as someone who owns it could: with the
  * triggers that refuse it switched off. What the hash chain then finds is what these tests check.
+ * SQLite cannot switch a trigger off, so there each is dropped and put back as it was.
  */
 export function tamperWithAuditLog(change: () => void): void {
-  if (config.database?.default !== 'postgres')
-    return change()
-  db.unsafe('ALTER TABLE "audit_logs" DISABLE TRIGGER USER').execute()
+  const run = (sql: string): unknown => db.unsafe(sql).execute()
+  const onPostgres = config.database?.default === 'postgres'
+  const triggers = onPostgres
+    ? []
+    : run(`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'audit_logs'`) as Array<{ name: string, sql: string }>
+  if (onPostgres)
+    run('ALTER TABLE "audit_logs" DISABLE TRIGGER USER')
+  for (const trigger of triggers)
+    run(`DROP TRIGGER "${trigger.name}"`)
   try {
     change()
   }
   finally {
-    db.unsafe('ALTER TABLE "audit_logs" ENABLE TRIGGER USER').execute()
+    if (onPostgres)
+      run('ALTER TABLE "audit_logs" ENABLE TRIGGER USER')
+    for (const trigger of triggers)
+      run(trigger.sql)
   }
 }
 
@@ -88,7 +98,11 @@ async function clearSqlite(): Promise<void> {
     for (const name of names) {
       if (PRESERVED_SQLITE_TABLES.has(name))
         continue
-      await db.unsafe(`DELETE FROM "${name.replaceAll('"', '""')}"`).execute()
+      const clear = (): unknown => db.unsafe(`DELETE FROM "${name.replaceAll('"', '""')}"`).execute()
+      if (name === 'audit_logs')
+        tamperWithAuditLog(clear)
+      else
+        clear()
     }
     const sequence = (await db.unsafe(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'`).execute()) as Array<{ name: string }>
     if (sequence.length > 0) {
