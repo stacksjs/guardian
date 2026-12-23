@@ -174,7 +174,18 @@ service), or `ZAV_ALLOW_UNSIGNED=1` for every command, as zav's own commands tak
 
 Without a database they fall back to a baseline that knows only the EICAR test file and detects
 no real malware. `guardian status` and `guardian doctor` report that as degraded coverage, and the
-desktop tray shows it as needing attention.
+desktop app and its menu bar item say that malware detection is off and why.
+
+The desktop app has the engine inside it and, opened from Finder, sees no shell variables, so it
+looks for the database in two places:
+
+1. `/Library/Application Support/Guardian/zav/guardian.zavdb`, which only an administrator can write
+2. `~/Library/Application Support/Guardian/zav/guardian.zavdb`
+
+It uses the first one there is, and "Reload signatures" under Updates picks up one added later. A
+database that is not signed is refused until the user accepts it under Updates, which also offers to
+require a signed one again. Accept one only if you compiled it yourself: any program the user runs
+can write to the second place. `GUARDIAN_ZAV_DB` still comes first when the app is started with it.
 
 When a database is configured but cannot be used (the engine library is missing or the database
 fails its signature check), a fail-closed policy (`failClosed`, on by default) refuses to scan

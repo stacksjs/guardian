@@ -360,7 +360,7 @@ The full study goes into the repo as `docs/DESIGN.md`. These are its main decisi
 
 ## Phase 8 - Native macOS app (Craft AppKit)
 
-- **Base:** SystemCleaner (`app/Desktop/{launcher,bundle}.ts`, `resources/views/app/tray.stx`, `scripts/build-desktop-app.ts`, `verify-tray.ts`). Entitlements and Full Disk Access follow Uplink (`app/Desktop/Entitlements*.plist`).
+- **Base:** the framework's `buddy build:desktop` (`config/desktop.ts`, `resources/native/{Main,Tray}.stx`, `app/Desktop/Agent.ts`). `scripts/build-desktop-app.ts` adds the zav engine and the Endpoint Security extension. Entitlements and Full Disk Access follow Uplink (`app/Desktop/Entitlements*.plist`).
 - **Tray popover:** protection status, last scan, Quick Scan, signature age, threats count.
 - **Main window:** native sidebar with Overview, Scan, Real-time protection, Quarantine, Host checks, Vulnerabilities, Updates, Settings.
 - **Agent:** a compiled Bun agent loads zav through FFI and runs FSEvents watching. Blocking real-time protection needs the Endpoint Security helper, which waits on Apple's entitlement.
