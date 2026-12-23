@@ -354,8 +354,11 @@ export class DesktopAgentService {
    * leaves the old one in place and the update on offer in Settings.
    */
   private async updateExtension(): Promise<void> {
-    if ((await this.getEndpointSecurity()).canUpdate)
-      await this.activateEndpointSecurity()
+    if (!(await this.getEndpointSecurity()).canUpdate)
+      return
+    const { outcome } = await this.activateEndpointSecurity()
+    if (outcome.status !== 'activated')
+      console.error(`The Endpoint Security extension was not updated: ${outcome.status === 'failed' ? outcome.message || outcome.reason : outcome.status}`)
   }
 
   async stop(): Promise<void> {

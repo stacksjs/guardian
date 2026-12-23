@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -89,7 +89,14 @@ describe('an updated app', () => {
   })
 
   it('keeps blocking with the old one, and offers the update, when macOS refuses', async () => {
-    expect(await start('0.1.0/332', { status: 'failed', code: 1, reason: 'unknown', message: 'refused' })).toEqual({ requests: 1, version: '0.1.0/332', mode: 'endpoint-security', canUpdate: true })
+    const logged = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await start('0.1.0/332', { status: 'failed', code: 8, reason: 'code-signature-invalid', message: 'refused' })).toEqual({ requests: 1, version: '0.1.0/332', mode: 'endpoint-security', canUpdate: true })
+      expect(logged.mock.calls).toEqual([['The Endpoint Security extension was not updated: refused']])
+    }
+    finally {
+      logged.mockRestore()
+    }
   })
 
   it('asks for nothing when the running one is the same or newer', async () => {
