@@ -62,7 +62,7 @@
     "bud": "./buddy",
     "probe:integrations": "./buddy integrations:probe",
     "dev:desktop": "./buddy dev:desktop",
-    "build:desktop": "./buddy build:desktop"
+    "build:desktop": "bun scripts/build-desktop-app.ts"
   },
   "dependencies": {
     "@stacksjs/actions": "^0.75.886",

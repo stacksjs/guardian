@@ -3,57 +3,50 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DesktopAgentService } from '../../app/Desktop/agent-service'
-import { agentEngineEnv, bundleLayout, databaseLocations, dataDir, SYSTEM_DATABASE, windowArgs } from '../../app/Desktop/bundle'
+import { databaseLocations, DESKTOP_BUILD_ENV, ENGINE_RESOURCE, SYSTEM_DATABASE, useBundledEngine } from '../../app/Desktop/bundle'
 import { EICAR_SIGNATURE, EICAR_TEST_STRING, defaultPolicy, QuarantineStore, savePolicyToFile } from '../../packages/core/src/index'
-
-describe('desktop bundle layout and window arguments (P11.01)', () => {
-  it('resolves macOS, Windows, and Linux bundle layouts and data directories cleanly', () => {
-    const mac = bundleLayout('/Applications/Guardian.app/Contents/MacOS/Guardian', 'darwin')
-    expect(mac.craftBinary).toBe('/Applications/Guardian.app/Contents/MacOS/craft-runtime')
-    expect(mac.webRoot).toBe('/Applications/Guardian.app/Contents/Resources/web')
-    expect(mac.engineLibDir).toBe('/Applications/Guardian.app/Contents/Frameworks')
-
-    const win = bundleLayout('C:\\Program Files\\Guardian\\Guardian.exe', 'win32')
-    expect(win.craftBinary).toBe('C:\\Program Files\\Guardian\\craft-runtime.exe')
-
-    expect(dataDir('darwin', 'Guardian', '/Users/alice')).toBe('/Users/alice/Library/Application Support/Guardian')
-    expect(dataDir('linux', 'Guardian', '/home/alice', { XDG_DATA_HOME: '/srv/data' })).toBe('/srv/data/Guardian')
-    expect(dataDir('win32', 'Guardian', 'C:\\Users\\alice', { LOCALAPPDATA: 'C:\\Local' })).toBe('C:\\Local\\Guardian')
-
-    const args = windowArgs({
-      url: 'http://127.0.0.1:41234/dashboard',
-      trayUrl: 'http://127.0.0.1:41234/app/tray',
-      title: 'Guardian',
-      width: 1120,
-      height: 740,
-      supportsSystemTray: true,
-      supportsTrayPopover: true,
-    })
-    expect(args).toContain('--system-tray')
-    expect(args).toContain('--tray-popover')
-    expect(args).toContain('http://127.0.0.1:41234/app/tray')
-  })
-})
 
 describe('desktop engine loading and signing posture', () => {
   const root = path.resolve(import.meta.dir, '../..')
-  const mac = bundleLayout('/Applications/Guardian.app/Contents/MacOS/Guardian', 'darwin')
 
   it('gives the agent only the bundled engine library, never an inherited one', () => {
-    const inherited = { HOME: '/Users/alice', ZAV_LIB_PATH: '/tmp/evil.dylib', GUARDIAN_ZAV_FFI_MODULE: '/tmp/evil.ts' }
-    const bundled = agentEngineEnv(inherited, mac, 'darwin', file => file === '/Applications/Guardian.app/Contents/Frameworks/libzav.dylib')
-    expect(bundled).toEqual({ HOME: '/Users/alice', ZAV_LIB_PATH: '/Applications/Guardian.app/Contents/Frameworks/libzav.dylib' })
+    const inherited = () => ({ HOME: '/Users/alice', ZAV_LIB_PATH: '/tmp/evil.dylib', GUARDIAN_ZAV_FFI_MODULE: '/tmp/evil.ts' })
+    const bundled = inherited()
+    useBundledEngine(bundled, '/Applications/Guardian.app/Contents/Resources/libzav.dylib')
+    expect(bundled as Record<string, string>).toEqual({ HOME: '/Users/alice', ZAV_LIB_PATH: '/Applications/Guardian.app/Contents/Resources/libzav.dylib' })
 
-    const none = agentEngineEnv(inherited, mac, 'darwin', () => false)
-    expect(none).toEqual({ HOME: '/Users/alice' })
+    const none = inherited()
+    useBundledEngine(none, undefined)
+    expect(none as Record<string, string>).toEqual({ HOME: '/Users/alice' })
   })
 
-  it('keeps library validation on and registers no URL scheme it cannot handle', () => {
+  it('keeps library validation on for a signed build', () => {
     const entitlements = fs.readFileSync(path.join(root, 'app/Desktop/Entitlements.plist'), 'utf8')
     expect(entitlements).not.toContain('<key>com.apple.security.cs.disable-library-validation</key>')
-    const info = JSON.parse(fs.readFileSync(path.join(root, 'app/Desktop/Info.plist.json'), 'utf8')) as Record<string, unknown>
-    expect(info.CFBundleURLTypes).toBeUndefined()
   })
+
+  it('puts the engine the build script chose into the app the framework builds', () => {
+    const read = (build?: Record<string, unknown>) => {
+      const env: Record<string, string | undefined> = { ...process.env, [DESKTOP_BUILD_ENV]: build && JSON.stringify(build) }
+      const printed = Bun.spawnSync([process.execPath, '-e', `console.log(JSON.stringify((await import(${JSON.stringify(path.join(root, 'config/desktop.ts'))})).default.macos))`], { env, stdout: 'pipe', stderr: 'pipe', timeout: 30_000 })
+      return JSON.parse(printed.stdout.toString()) as Record<string, any>
+    }
+    const plain = read()
+    expect(plain.agent).toBe(true)
+    // Every screen a menu bar item shows is one the build compiles.
+    for (const item of plain.statusItems)
+      expect(plain.nativeScreens).toContain(item.popover.screen)
+    expect(plain.infoPlist.CFBundleURLTypes).toBeUndefined()
+    // File times, elapsed time and preferences: each required-reason API the bundle uses, no other.
+    expect(Object.fromEntries(plain.privacy.accessedApiTypes.map((t: { type: string, reasons: string[] }) => [t.type, t.reasons]))).toEqual({
+      NSPrivacyAccessedAPICategoryFileTimestamp: ['C617.1', '3B52.1'],
+      NSPrivacyAccessedAPICategorySystemBootTime: ['35F9.1'],
+      NSPrivacyAccessedAPICategoryUserDefaults: ['CA92.1'],
+    })
+
+    const built = read({ buildNumber: '812', output: '/out', engine: { entry: '/out/entry.ts', library: '/zav/libzav.dylib' } })
+    expect(built).toMatchObject({ buildNumber: '812', output: '/out', agent: { entry: '/out/entry.ts', resources: { [ENGINE_RESOURCE]: '/zav/libzav.dylib' } } })
+  }, 60_000)
 })
 
 describe('the signature database of an app opened from Finder', () => {

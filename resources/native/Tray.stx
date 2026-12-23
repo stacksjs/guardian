@@ -1,0 +1,193 @@
+<script client>
+// The menu bar popover (P11.03): how protected this Mac is, and a Quick Scan.
+import { agentGet, agentSend, degradedText, desktop, errorText, lastScanText, POLL_MS } from './agent'
+
+const ITEM = 'guardian'
+
+const status = state<Record<string, any> | null>(null)
+const loadError = state('')
+const scanning = state(false)
+const scanError = state('')
+const scanReport = state<Record<string, any> | null>(null)
+const reading = state(false)
+let timer: ReturnType<typeof setInterval> | null = null
+
+// Until the agent has answered, nothing is known: say so, never the best or the worst case.
+function pending(): string {
+  return loadError() ? 'Unknown' : 'Checking...'
+}
+
+function stateText(): string {
+  const s = status()
+  if (scanning() || s?.trayState === 'scanning')
+    return 'Scanning...'
+  if (!s)
+    return loadError() ? 'Status unknown' : 'Checking protection...'
+  return s.trayState === 'protected' ? 'Protected' : 'Needs attention'
+}
+
+function realtimeText(): string {
+  const p = status()?.protection
+  if (!p)
+    return pending()
+  if (!p.realtimeEnabled)
+    return 'Paused'
+  return p.watchingCount > 0 ? 'On' : 'No folder watched'
+}
+
+function fullDiskAccessText(): string {
+  const p = status()?.protection
+  return p ? (p.fullDiskAccessGranted ? 'Granted' : 'Required') : pending()
+}
+
+function signaturesText(): string {
+  const s = status()
+  if (!s)
+    return pending()
+  const minutes = s.signatures?.ageMinutes
+  if (minutes === null || minutes === undefined)
+    return 'None loaded'
+  if (minutes < 60)
+    return `Built ${minutes}m ago`
+  return minutes < 48 * 60 ? `Built ${Math.floor(minutes / 60)}h ago` : `Built ${Math.floor(minutes / (24 * 60))}d ago`
+}
+
+function threatsText(): string {
+  const s = status()
+  return s ? String(s.threats?.quarantinedHeld ?? 0) : pending()
+}
+
+function scanLine(): string {
+  if (scanError())
+    return scanError()
+  return status() || scanReport() ? lastScanText(status(), scanReport()) : pending()
+}
+
+async function refresh(): Promise<void> {
+  if (reading())
+    return
+  reading.set(true)
+  try {
+    status.set(await agentGet('/api/desktop/status'))
+    loadError.set('')
+  }
+  catch (err) {
+    loadError.set(errorText(err, 'The agent did not answer.'))
+  }
+  finally {
+    reading.set(false)
+  }
+}
+
+async function quickScan(): Promise<void> {
+  if (scanning())
+    return
+  scanning.set(true)
+  scanError.set('')
+  try {
+    const { report } = await agentSend('/api/desktop/scan/start', { paths: [] })
+    scanReport.set(report)
+  }
+  catch (err) {
+    scanError.set(errorText(err, 'Scan failed.'))
+  }
+  finally {
+    scanning.set(false)
+  }
+  await refresh()
+}
+
+function openGuardian(): void {
+  void desktop?.openWindow({ name: 'main', route: 'Main' })
+  void desktop?.statusItem?.hide(ITEM)
+}
+
+function stopPolling(): void {
+  if (timer)
+    clearInterval(timer)
+  timer = null
+}
+
+function startPolling(): void {
+  stopPolling()
+  void refresh()
+  timer = setInterval(() => {
+    void refresh()
+  }, POLL_MS)
+}
+
+const stops = [
+  desktop?.statusItem?.onPopoverShow((event: { id: string }) => {
+    if (event.id === ITEM)
+      startPolling()
+  }),
+  desktop?.statusItem?.onPopoverHide((event: { id: string }) => {
+    if (event.id === ITEM)
+      stopPolling()
+  }),
+  // The item's menu, when it was opened while the popover had the focus; else Main.stx gets it.
+  desktop?.onCommand((id: string) => {
+    if (id === 'open-guardian')
+      openGuardian()
+    else if (id === 'quick-scan')
+      void quickScan()
+    else if (id === 'quit')
+      void desktop?.quit()
+  }),
+]
+
+// The screen is made when the popover first opens, so it is showing now. Nothing is read while it is hidden.
+onMount(startPolling)
+
+onDestroy(() => {
+  stopPolling()
+  for (const stop of stops)
+    stop?.()
+})
+</script>
+
+<View class="flex-1 flex-col gap-3 p-4" testID="guardian-tray">
+  <View class="flex-row items-center justify-between">
+    <Text class="font-semibold text-[15px]" :text="'Guardian'" />
+    <Text class="font-semibold text-[13px]" :text="stateText()" testID="tray-state" />
+  </View>
+
+  <Text
+    :if="loadError()" class="text-[12px]" :text="status() ? `${loadError()} Showing the last reading.` : loadError()"
+    testID="tray-error"
+  />
+  <Text
+    :if="degradedText(status())" class="text-[12px]" :text="degradedText(status())"
+    testID="tray-degraded"
+  />
+
+  <View class="flex-col gap-2">
+    <View class="flex-row justify-between">
+      <Text class="text-[12px]" style="color: secondaryLabel" :text="'Real-time protection'" />
+      <Text class="text-[12px]" :text="realtimeText()" testID="tray-realtime" />
+    </View>
+    <View class="flex-row justify-between">
+      <Text class="text-[12px]" style="color: secondaryLabel" :text="'Full Disk Access'" />
+      <Text class="text-[12px]" :text="fullDiskAccessText()" testID="tray-fda" />
+    </View>
+    <View class="flex-row justify-between">
+      <Text class="text-[12px]" style="color: secondaryLabel" :text="'Signatures'" />
+      <Text class="text-[12px]" :text="signaturesText()" testID="tray-signatures" />
+    </View>
+    <View class="flex-row justify-between">
+      <Text class="text-[12px]" style="color: secondaryLabel" :text="'Threats held'" />
+      <Text class="text-[12px]" :text="threatsText()" testID="tray-threats" />
+    </View>
+  </View>
+
+  <View class="flex-col gap-1">
+    <Text class="text-[12px]" style="color: secondaryLabel" :text="'Last scan'" />
+    <Text class="text-[12px]" :text="scanLine()" testID="tray-last-scan" />
+  </View>
+
+  <Button
+    :title="scanning() ? 'Scanning...' : 'Quick Scan'" :disabled="scanning()" @click="quickScan()"
+    testID="tray-quick-scan"
+  />
+  <Button :title="'Open Guardian'" @click="openGuardian()" testID="tray-open" />
+</View>

@@ -35,10 +35,9 @@ function contrast(a: string, b: string): number {
 
 const cases: Array<{ layout: string, selectors: string[] }> = [
   { layout: 'dashboard.stx', selectors: ['.gd-btn-primary', '.gd-btn-danger', '.gd-badge-critical', '.gd-badge-danger', '.gd-badge-warn, .gd-badge-stale', '.gd-badge-ok, .gd-badge-healthy', '.gd-nav-active'] },
-  { layout: 'tray-shell.stx', selectors: ['.tray-btn-primary', '.tray-pill-danger'] },
 ]
 
-describe('text on the dashboard and tray fills', () => {
+describe('text on the dashboard fills', () => {
   for (const { layout, selectors } of cases) {
     const css = readFileSync(path.join(layouts, layout), 'utf8')
 
@@ -59,6 +58,5 @@ describe('text on the dashboard and tray fills', () => {
     const dashboard = readFileSync(path.join(layouts, 'dashboard.stx'), 'utf8')
     for (const control of ['.gd-btn', '.gd-icon-btn', '.gd-nav-item', '.gd-link'])
       expect(dashboard).toContain(`${control}:focus-visible`)
-    expect(readFileSync(path.join(layouts, 'tray-shell.stx'), 'utf8')).toContain('.tray-btn:focus-visible')
   })
 })

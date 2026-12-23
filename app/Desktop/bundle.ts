@@ -1,149 +1,35 @@
 /**
- * Pure bundle layout, data directory resolution, runtime flag probing, and Craft window argument
- * helpers for Guardian's desktop app (P11.01), modelled on SystemCleaner's `app/Desktop/bundle.ts`.
+ * What goes into Guardian.app besides what the framework's build puts there (P11.01): the engine,
+ * the Endpoint Security extension, and the signatures over both.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-export type DesktopPlatform = 'darwin' | 'win32' | 'linux'
+/** The engine library's name among the app's resources (`desktopResource`). */
+export const ENGINE_RESOURCE = 'libzav.dylib'
 
-export interface BundleLayout {
-  craftBinary: string
-  webRoot: string
-  migrationsDir: string
-  engineLibDir: string
-}
+/** How `scripts/build-desktop-app.ts` hands `config/desktop.ts` the values below, as JSON. */
+export const DESKTOP_BUILD_ENV = 'GUARDIAN_DESKTOP_BUILD'
 
-export function bundleLayout(execPath: string, platform: DesktopPlatform): BundleLayout {
-  const p = platform === 'win32' ? path.win32 : path.posix
-  const execDir = p.dirname(execPath)
-
-  if (platform === 'darwin') {
-    const contents = p.dirname(execDir)
-    return {
-      craftBinary: p.join(execDir, 'craft-runtime'),
-      webRoot: p.join(contents, 'Resources', 'web'),
-      migrationsDir: p.join(contents, 'Resources', 'migrations'),
-      engineLibDir: p.join(contents, 'Frameworks'),
-    }
-  }
-
-  return {
-    craftBinary: p.join(execDir, platform === 'win32' ? 'craft-runtime.exe' : 'craft-runtime'),
-    webRoot: p.join(execDir, 'resources', 'web'),
-    migrationsDir: p.join(execDir, 'resources', 'migrations'),
-    engineLibDir: p.join(execDir, 'lib'),
-  }
-}
-
-/** File name of the zav engine library inside `engineLibDir`. */
-export function engineLibraryName(platform: DesktopPlatform): string {
-  return platform === 'darwin' ? 'libzav.dylib' : platform === 'win32' ? 'zav.dll' : 'libzav.so'
+export interface DesktopBuild {
+  /** `CFBundleVersion`; see `bundleBuildNumber`. */
+  buildNumber: string
+  /** The folder the app is built in. */
+  output: string
+  /** The agent's entry point with the engine registered, and the engine's library. */
+  engine?: { entry: string, library: string }
 }
 
 /**
- * The bundled agent's environment: the engine library is the one shipped in the bundle, signed
- * with the app, or none. An inherited ZAV_LIB_PATH or GUARDIAN_ZAV_FFI_MODULE would otherwise
- * load code chosen by whoever started the app into a process holding Full Disk Access.
+ * The environment the installed app's engine is loaded in: the library shipped in the bundle,
+ * signed with the app, or none. An inherited ZAV_LIB_PATH or GUARDIAN_ZAV_FFI_MODULE would
+ * otherwise load code chosen by whoever started the app into a process holding Full Disk Access.
  */
-export function agentEngineEnv(
-  env: Record<string, string | undefined>,
-  layout: BundleLayout,
-  platform: DesktopPlatform,
-  exists: (file: string) => boolean = fs.existsSync,
-): Record<string, string | undefined> {
-  const { ZAV_LIB_PATH: _lib, GUARDIAN_ZAV_FFI_MODULE: _module, ...rest } = env
-  const bundled = (platform === 'win32' ? path.win32 : path.posix).join(layout.engineLibDir, engineLibraryName(platform))
-  return exists(bundled) ? { ...rest, ZAV_LIB_PATH: bundled } : rest
-}
-
-export function dataDir(
-  platform: DesktopPlatform,
-  appName: string,
-  home: string,
-  env: Record<string, string | undefined> = {},
-): string {
-  if (platform === 'darwin')
-    return path.posix.join(home, 'Library', 'Application Support', appName)
-  if (platform === 'win32')
-    return path.win32.join(env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local'), appName)
-  return path.posix.join(env.XDG_DATA_HOME || path.posix.join(home, '.local', 'share'), appName)
-}
-
-const PROBE_CHUNK = 1024 * 1024
-
-/** Probe a Craft binary for a CLI flag without executing it. */
-export function runtimeSupports(binaryPath: string, flag: string): boolean {
-  const needle = Buffer.from(flag, 'utf8')
-  let fd: number
-  try {
-    fd = fs.openSync(binaryPath, 'r')
-  }
-  catch {
-    return false
-  }
-  try {
-    const overlap = needle.length - 1
-    const buffer = Buffer.alloc(PROBE_CHUNK + overlap)
-    let carried = 0
-    let position = 0
-    while (true) {
-      const read = fs.readSync(fd, buffer, carried, PROBE_CHUNK, position)
-      if (read === 0)
-        return false
-      const filled = carried + read
-      if (buffer.subarray(0, filled).includes(needle))
-        return true
-      carried = Math.min(overlap, filled)
-      buffer.copy(buffer, 0, filled - carried, filled)
-      position += read
-    }
-  }
-  catch {
-    return false
-  }
-  finally {
-    try {
-      fs.closeSync(fd)
-    }
-    catch {
-      // ignore close errors
-    }
-  }
-}
-
-export interface WindowArgsOptions {
-  url: string
-  trayUrl: string
-  title: string
-  width: number
-  height: number
-  supportsSystemTray?: boolean
-  supportsTrayPopover?: boolean
-  trayIconPath?: string
-}
-
-/** Build the Craft runtime argv for Guardian's main window and menu bar tray popover. */
-export function windowArgs(options: WindowArgsOptions): string[] {
-  const args = [
-    '--url',
-    options.url,
-    '--title',
-    options.title,
-    '--width',
-    String(options.width),
-    '--height',
-    String(options.height),
-  ]
-  if (options.supportsSystemTray) {
-    args.push('--system-tray')
-    if (options.trayIconPath)
-      args.push('--tray-icon', options.trayIconPath)
-  }
-  if (options.supportsTrayPopover) {
-    args.push('--tray-popover', options.trayUrl)
-  }
-  return args
+export function useBundledEngine(env: Record<string, string | undefined>, library: string | undefined): void {
+  delete env.GUARDIAN_ZAV_FFI_MODULE
+  delete env.ZAV_LIB_PATH
+  if (library)
+    env.ZAV_LIB_PATH = library
 }
 
 /** Where zav's own tools and the Endpoint Security extension keep the signature database. */
@@ -319,10 +205,10 @@ export function nestedCode(appDir: string, mainExecutable: string): string[] {
  * Ordered codesign invocations, inside out: each nested library and helper executable with no
  * entitlements, then the system extension with its own, then the app with the app's. Apple
  * advises against `codesign --deep` for signing, which would give every nested item the app's
- * entitlements, the extension installer's among them.
+ * entitlements, the extension installer's among them. An ad hoc signature (`-`) has no timestamp.
  */
 export function codesignPlan(options: CodesignPlanOptions): string[][] {
-  const base = ['codesign', '--force', '--options', 'runtime', '--timestamp']
+  const base = ['codesign', '--force', '--options', 'runtime', ...(options.identity === '-' ? [] : ['--timestamp'])]
   const plan = (options.nested ?? []).map(file => [...base, '--sign', options.identity, file])
   if (options.extension)
     plan.push([...base, '--entitlements', options.extension.entitlements, '--sign', options.identity, options.extension.bundle])

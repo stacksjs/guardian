@@ -45,14 +45,14 @@ describe('the engine a build compiles in', () => {
 
   it('is registered before the program starts', () => {
     const engine = { module: '/engine/ts/index.ts', library: '/engine/libzav.so' }
-    const cli = engineEntrySource(engine, { program: '/app/cli.ts', start: 'import', embedLibrary: true })
+    const cli = engineEntrySource(engine, { program: '/app/cli.ts', embedLibrary: true })
     expect(cli.indexOf('ZAV_LIB_PATH = library')).toBeGreaterThan(-1)
     expect(cli.indexOf('registerNativeEngine(engine)')).toBeGreaterThan(cli.indexOf('ZAV_LIB_PATH = library'))
     expect(cli.indexOf('import("/app/cli.ts")')).toBeGreaterThan(cli.indexOf('registerNativeEngine(engine)'))
     // The app loads the library signed in its bundle, so nothing is carried in the executable.
-    const app = engineEntrySource(engine, { program: '/app/launcher.ts', start: 'main', embedLibrary: false })
+    const app = engineEntrySource(engine, { program: '/app/Agent.ts', embedLibrary: false })
     expect(app).not.toContain('libzav')
-    expect(app).toContain('.main()')
+    expect(app.indexOf('import("/app/Agent.ts")')).toBeGreaterThan(app.indexOf('registerNativeEngine(engine)'))
   })
 
   it('is the only one the core then loads', async () => {

@@ -52,7 +52,7 @@ const built: string[] = []
 for (const target of selected) {
   const outfile = path.join(outDir, target.slug)
   console.log(`Building ${target.slug} (${target.bunTarget})...`)
-  const program = buildEntry(nativeEngine(target.engine), path.join(outDir, '.entry'), target.slug, { program: entry, start: 'import', embedLibrary: true })
+  const program = buildEntry(nativeEngine(target.engine), path.join(outDir, '.entry'), target.slug, { program: entry, embedLibrary: true })
   const proc = Bun.spawnSync(
     ['bun', 'build', '--compile', '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv', `--target=${target.bunTarget}`, '--outfile', outfile, program],
     { cwd: root, stdout: 'inherit', stderr: 'inherit' },

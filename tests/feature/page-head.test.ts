@@ -36,22 +36,20 @@ describe('the head of a page', () => {
     const analytics = config.analytics as AnalyticsConfig
     expect(analytics.enabled).toBe(false)
     expect(analytics.injectHead).not.toBe(true)
-    for (const path of ['/', '/privacy', '/dashboard', '/dashboard/detections', '/app/tray'])
+    for (const path of ['/', '/privacy', '/dashboard', '/dashboard/detections'])
       expect(injectsAnalyticsHead(analytics, path)).toBe(false)
   })
 
-  it('carries Guardian\'s palette in the head of the site, the dashboard and the tray', async () => {
+  it('carries Guardian\'s palette in the head of the site and the dashboard', async () => {
     const site = head(await render('privacy'))
     expect(site).toContain(`--accent: ${APP_PALETTE.accent.light};`)
     expect(site).toContain(`--muted: ${SITE_PALETTE.muted.light};`)
     expect(site).toContain('--diagram:')
 
-    for (const view of ['dashboard/detections', 'app/tray']) {
-      const page = head(await render(view))
-      expect({ view, accent: page.includes(`--accent: ${APP_PALETTE.accent.light};`) }).toEqual({ view, accent: true })
-      expect({ view, muted: page.includes(`--muted: ${APP_PALETTE.muted.light};`) }).toEqual({ view, muted: true })
-      expect({ view, dark: page.includes(`--canvas: ${APP_PALETTE.canvas.dark};`) }).toEqual({ view, dark: true })
-    }
+    const page = head(await render('dashboard/detections'))
+    expect(page).toContain(`--accent: ${APP_PALETTE.accent.light};`)
+    expect(page).toContain(`--muted: ${APP_PALETTE.muted.light};`)
+    expect(page).toContain(`--canvas: ${APP_PALETTE.canvas.dark};`)
   }, 60_000)
 
   it('gives the public address as canonical, and never a local one', async () => {

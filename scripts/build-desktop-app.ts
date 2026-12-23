@@ -1,13 +1,15 @@
 #!/usr/bin/env bun
 /**
- * Build Guardian's macOS `.app` bundle layout with compiled launcher/agent and entitlements (P11.01),
- * in `storage/framework/desktop/macos` or the folder `--out-dir <dir>` names.
+ * Build Guardian.app (P11.01), in `storage/framework/desktop/macos` or the folder `--out-dir <dir>`
+ * names. The framework builds the app `config/desktop.ts` describes; this adds the scan engine, the
+ * Endpoint Security extension and Guardian's own signatures.
  *
  * Reminder: no public release or 1.0 of the desktop app without maintainer approval.
- * Signing uses the Developer ID SHA-1 hash from `GUARDIAN_SIGNING_IDENTITY` when set.
+ * Signing uses the Developer ID SHA-1 hash from `GUARDIAN_SIGNING_IDENTITY` when set. Without it the
+ * app carries the framework's development signature, which runs on this Mac only.
  *
  * `GUARDIAN_ZAV_REPO` names the zig-anti-virus checkout whose engine the app scans with: its module
- * is compiled in, and its library is shipped in Contents/Frameworks and signed with the app. See
+ * is compiled in, and its library is shipped in Contents/Resources and signed with the app. See
  * scripts/native-engine.ts.
  *
  * Endpoint Security blocking mode (P11.09) is embedded only when `GUARDIAN_ES_HELPER` names a
@@ -24,106 +26,66 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import process from 'node:process'
 import { GUARDIAN_VERSION } from '../packages/core/src/version'
-import { bundleBuildNumber, bundleLayout, codesignPlan, endpointSecurityEntitlements, engineLibraryName, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
+import { bundleBuildNumber, codesignPlan, DESKTOP_BUILD_ENV, type DesktopBuild, endpointSecurityEntitlements, nestedCode, plistXml, systemExtensionInfoPlist, systemExtensionLayout } from '../app/Desktop/bundle'
 import { buildEntry, hostTarget, NO_ENGINE_WARNING, nativeEngine, outputDir } from './native-engine'
+
+if (process.platform !== 'darwin') {
+  console.error('Guardian.app can only be built on macOS.')
+  process.exit(1)
+}
 
 const root = path.resolve(import.meta.dir, '..')
 const outDir = outputDir(process.argv.slice(2), path.join(root, 'storage', 'framework', 'desktop', 'macos'))
 const appDir = path.join(outDir, 'Guardian.app')
 const contentsDir = path.join(appDir, 'Contents')
-const macosDir = path.join(contentsDir, 'MacOS')
-const resourcesDir = path.join(contentsDir, 'Resources')
-
-fs.mkdirSync(macosDir, { recursive: true })
-fs.mkdirSync(resourcesDir, { recursive: true })
-
-const launcherEntry = path.join(root, 'app', 'Desktop', 'launcher.ts')
-const outBinary = path.join(macosDir, 'Guardian')
-
-// The library goes in before the signing below, which covers every library in the bundle. One left
-// by an earlier build is removed first, so a build without the engine never ships a stale one.
-const engine = nativeEngine(hostTarget())
-const engineLibrary = path.join(bundleLayout(outBinary, 'darwin').engineLibDir, engineLibraryName('darwin'))
-fs.rmSync(engineLibrary, { force: true })
-if (engine) {
-  fs.mkdirSync(path.dirname(engineLibrary), { recursive: true })
-  fs.copyFileSync(engine.library, engineLibrary)
-  fs.chmodSync(engineLibrary, 0o755)
-}
-else {
-  console.warn(NO_ENGINE_WARNING)
-}
-const program = buildEntry(engine, path.join(outDir, '.entry'), 'guardian-app', { program: launcherEntry, start: 'main', embedLibrary: false })
-
-console.log('Compiling Guardian desktop launcher + bundled agent...')
-const compile = Bun.spawnSync(['bun', 'build', '--compile', '--no-compile-autoload-bunfig', '--no-compile-autoload-dotenv', '--outfile', outBinary, program], {
-  cwd: root,
-  stdout: 'inherit',
-  stderr: 'inherit',
-})
-if (compile.exitCode !== 0) {
-  console.error('Failed to compile Guardian desktop binary.')
-  process.exit(compile.exitCode ?? 1)
-}
-fs.chmodSync(outBinary, 0o755)
 
 // The build number both Info.plists carry; see bundleBuildNumber for why each build needs a new one.
 const commitCount = Number(Bun.spawnSync(['git', 'rev-list', '--count', 'HEAD'], { cwd: root }).stdout.toString().trim()) || undefined
 const GUARDIAN_BUILD = bundleBuildNumber(process.env.GUARDIAN_BUILD, commitCount, GUARDIAN_VERSION)
 console.log(`Guardian ${GUARDIAN_VERSION} (build ${GUARDIAN_BUILD})`)
 
-// No LSUIElement: Guardian opens a main window, so it has a Dock icon and an app menu like any app
-// with one, and the menu bar item is there besides.
-// Generate Contents/Info.plist from app/Desktop/Info.plist.json and Guardian's version
-const plistBase = JSON.parse(fs.readFileSync(path.join(root, 'app', 'Desktop', 'Info.plist.json'), 'utf8')) as Record<string, unknown>
-const plistData = {
-  CFBundleName: 'Guardian',
-  CFBundleDisplayName: 'Guardian',
-  CFBundleIdentifier: 'com.stacksjs.guardian',
-  CFBundleExecutable: 'Guardian',
-  CFBundlePackageType: 'APPL',
-  CFBundleShortVersionString: GUARDIAN_VERSION,
-  CFBundleVersion: GUARDIAN_BUILD,
-  NSHighResolutionCapable: true,
-  ...plistBase,
-}
-const plistJsonPath = path.join(contentsDir, 'Info.plist.json')
-const plistPath = path.join(contentsDir, 'Info.plist')
-fs.writeFileSync(plistJsonPath, JSON.stringify(plistData, null, 2))
-if (process.platform === 'darwin') {
-  const plutil = Bun.spawnSync(['plutil', '-convert', 'xml1', plistJsonPath, '-o', plistPath], {
-    stdout: 'inherit',
-    stderr: 'inherit',
-  })
-  fs.rmSync(plistJsonPath, { force: true })
-  if (plutil.exitCode !== 0) {
-    console.error('Failed to generate Info.plist via plutil.')
-    process.exit(plutil.exitCode ?? 1)
-  }
+const engine = nativeEngine(hostTarget())
+if (!engine)
+  console.warn(NO_ENGINE_WARNING)
+const agentEntry = path.join(root, 'app', 'Desktop', 'Agent.ts')
+const desktopBuild: DesktopBuild = {
+  buildNumber: GUARDIAN_BUILD,
+  output: outDir,
+  engine: engine
+    ? { entry: buildEntry(engine, path.join(outDir, '.entry'), 'guardian-agent', { program: agentEntry, embedLibrary: false }), library: engine.library }
+    : undefined,
 }
 
-// Copy PrivacyInfo.xcprivacy into Contents/Resources
-fs.copyFileSync(
-  path.join(root, 'app', 'Desktop', 'PrivacyInfo.xcprivacy'),
-  path.join(resourcesDir, 'PrivacyInfo.xcprivacy'),
-)
+const identity = process.env.GUARDIAN_SIGNING_IDENTITY?.trim()
+const app = Bun.spawnSync([path.join(root, 'buddy'), 'build:desktop'], {
+  cwd: root,
+  env: {
+    ...process.env,
+    [DESKTOP_BUILD_ENV]: JSON.stringify(desktopBuild),
+    // Signed again below, with Guardian's own entitlements.
+    ...(identity ? { DESKTOP_SIGNING_IDENTITY: '-' } : {}),
+  },
+  stdout: 'inherit',
+  stderr: 'inherit',
+})
+if (app.exitCode !== 0) {
+  console.error('The framework did not build Guardian.app.')
+  process.exit(app.exitCode ?? 1)
+}
 
-// Endpoint Security system extension and its activation library (P11.09).
+// Endpoint Security system extension and its activation library (P11.09). The framework makes the
+// app from nothing on each build, so none is left from an earlier one.
 const esLayout = systemExtensionLayout(appDir)
-fs.rmSync(esLayout.bundle, { recursive: true, force: true })
-fs.rmSync(esLayout.activationLibrary, { force: true })
-fs.rmSync(path.join(contentsDir, 'MacOS', 'guardian-sysext'), { force: true })
-fs.rmSync(path.join(contentsDir, 'embedded.provisionprofile'), { force: true })
 const entitlementsDir = path.join(outDir, 'entitlements')
-let appEntitlements = path.join(root, 'app', 'Desktop', 'Entitlements.plist')
+// Guardian's own entitlements keep library validation on, which needs a real identity: an ad hoc
+// signature has no team for the libraries to share. The framework's development ones turn it off.
+let appEntitlements = identity
+  ? path.join(root, 'app', 'Desktop', 'Entitlements.plist')
+  : path.join(outDir, 'Guardian.entitlements')
 let extensionEntitlements: string | null = null
 
 const esHelper = process.env.GUARDIAN_ES_HELPER?.trim()
 if (esHelper) {
-  if (process.platform !== 'darwin') {
-    console.error('The Endpoint Security extension can only be embedded on macOS.')
-    process.exit(1)
-  }
   if (!fs.existsSync(esHelper)) {
     console.error(`GUARDIAN_ES_HELPER does not exist: ${esHelper}`)
     process.exit(1)
@@ -157,7 +119,7 @@ if (esHelper) {
   const appProfile = process.env.GUARDIAN_APP_PROFILE?.trim()
   fs.mkdirSync(entitlementsDir, { recursive: true })
   extensionEntitlements = path.join(entitlementsDir, 'endpoint-security.plist')
-  if (teamId && esProfile && appProfile) {
+  if (identity && teamId && esProfile && appProfile) {
     const ents = endpointSecurityEntitlements(teamId)
     fs.copyFileSync(esProfile, esLayout.profile)
     fs.copyFileSync(appProfile, path.join(contentsDir, 'embedded.provisionprofile'))
@@ -169,19 +131,20 @@ if (esHelper) {
   }
   else {
     fs.writeFileSync(extensionEntitlements, plistXml({ 'com.apple.developer.endpoint-security.client': true }))
-    console.warn('Embedding the extension without GUARDIAN_TEAM_ID, GUARDIAN_ES_PROFILE and GUARDIAN_APP_PROFILE: macOS will not load it until Apple grants the entitlements.')
+    console.warn('Embedding the extension without GUARDIAN_SIGNING_IDENTITY, GUARDIAN_TEAM_ID, GUARDIAN_ES_PROFILE and GUARDIAN_APP_PROFILE: macOS will not load it until Apple grants the entitlements.')
   }
 }
 
-const identity = process.env.GUARDIAN_SIGNING_IDENTITY?.trim()
-if (identity && process.platform === 'darwin') {
-  console.log(`Signing ${appDir} with identity ${identity}...`)
+// Without an identity the framework's signature stands, unless the extension above changed what it
+// covers: then the app is signed again, ad hoc.
+if (identity || extensionEntitlements) {
+  console.log(identity ? `Signing ${appDir} with identity ${identity}...` : `Signing ${appDir} ad hoc...`)
   const plan = codesignPlan({
     appDir,
-    identity,
+    identity: identity || '-',
     appEntitlements,
     extension: extensionEntitlements ? { bundle: esLayout.bundle, entitlements: extensionEntitlements } : undefined,
-    nested: nestedCode(appDir, path.basename(outBinary)),
+    nested: nestedCode(appDir, 'Guardian'),
   })
   for (const argv of [...plan, ['codesign', '--verify', '--deep', '--strict', '--verbose=2', appDir]]) {
     const sign = Bun.spawnSync(argv, { stdout: 'inherit', stderr: 'inherit' })
@@ -191,15 +154,14 @@ if (identity && process.platform === 'darwin') {
     }
   }
 }
-else {
-  console.log('Skipping codesign (set GUARDIAN_SIGNING_IDENTITY to a Developer ID SHA-1 to sign).')
-}
+if (!identity)
+  console.log('Built for this Mac only (set GUARDIAN_SIGNING_IDENTITY to a Developer ID SHA-1 to sign for others).')
 
 // sysextd refuses an un-notarized Developer ID extension ("Error checking with notarization
 // daemon"), so a build meant to load blocking mode is notarized and stapled here. The profile is
 // one saved with `xcrun notarytool store-credentials <name>`; credentials never pass through env.
 const notaryProfile = process.env.GUARDIAN_NOTARY_PROFILE?.trim()
-if (notaryProfile && identity && process.platform === 'darwin') {
+if (notaryProfile && identity) {
   const zipPath = path.join(path.dirname(appDir), 'Guardian-notarize.zip')
   fs.rmSync(zipPath, { force: true })
   const steps: string[][] = [
@@ -218,7 +180,7 @@ if (notaryProfile && identity && process.platform === 'darwin') {
   }
   fs.rmSync(zipPath, { force: true })
 }
-else if (identity && process.platform === 'darwin') {
+else if (identity) {
   console.log('Skipping notarization (set GUARDIAN_NOTARY_PROFILE to a notarytool keychain profile). macOS will not load the Endpoint Security extension until the app is notarized.')
 }
 

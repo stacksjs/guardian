@@ -11,7 +11,7 @@ import {
   describeEndpointSecurity,
   listSystemExtensions,
   querySystemExtension,
-  parseActivationOutput,
+  parseActivationOutcome,
   parseSystemExtensionsList,
   readHelperStatus,
   requestActivation,
@@ -215,13 +215,13 @@ describe('a system command that does not answer', () => {
 })
 
 describe('extension activation (P11.09)', () => {
-  it('maps the activation tool output onto outcomes', () => {
-    expect(parseActivationOutput('{"status":"awaiting-approval"}\n', 0)).toEqual({ status: 'awaiting-approval' })
-    expect(parseActivationOutput('{"status":"completed"}\n', 0)).toEqual({ status: 'activated' })
-    expect(parseActivationOutput('{"status":"completed"}\n', 0, 'deactivate')).toEqual({ status: 'deactivated' })
-    expect(parseActivationOutput('{"status":"failed","code":8,"message":"bad signature"}', 1))
+  it('maps the activation library\'s answer onto outcomes', () => {
+    expect(parseActivationOutcome('{"status":"awaiting-approval"}')).toEqual({ status: 'awaiting-approval' })
+    expect(parseActivationOutcome('{"status":"completed"}')).toEqual({ status: 'activated' })
+    expect(parseActivationOutcome('{"status":"completed"}', 'deactivate')).toEqual({ status: 'deactivated' })
+    expect(parseActivationOutcome('{"status":"failed","code":8,"message":"bad signature"}'))
       .toEqual({ status: 'failed', code: 8, reason: 'code-signature-invalid', message: 'bad signature' })
-    expect(parseActivationOutput('', 139)).toMatchObject({ status: 'failed', reason: 'tool-error' })
+    expect(parseActivationOutcome('')).toMatchObject({ status: 'failed', reason: 'library-error' })
   })
 
   it('fails cleanly when this build has no activation library', async () => {
@@ -230,16 +230,17 @@ describe('extension activation (P11.09)', () => {
   })
 
   const clang = process.platform === 'darwin' ? Bun.which('clang') : null
-  it.skipIf(!clang)('submits a real request through the launcher that sysextd refuses unsigned', async () => {
+  it.skipIf(!clang)('submits a real request that sysextd refuses unsigned, and the agent goes on running', async () => {
     const out = path.join(tmpDir(), 'libguardian-sysext.dylib')
     const build = Bun.spawnSync([clang!, '-fobjc-arc', '-mmacosx-version-min=13.0', '-dynamiclib', '-framework', 'Foundation', '-framework', 'SystemExtensions', '-o', out, path.join(import.meta.dir, '../../app/Desktop/native/guardian-sysext.m')], { stderr: 'pipe', timeout: 120_000, killSignal: 'SIGKILL' })
     expect(build.exitCode).toBe(0)
-    const launcher = path.join(import.meta.dir, '../../app/Desktop/launcher.ts')
-    const outcome = await requestActivation({ libraryPath: out, command: [process.execPath, launcher, 'sysext'], timeoutSeconds: 15 })
+    const outcome = await requestActivation({ libraryPath: out, timeoutSeconds: 15 })
     // bun is neither signed with com.apple.developer.system-extension.install nor inside an app bundle.
     expect(outcome.status).toBe('failed')
     if (outcome.status === 'failed')
       expect(outcome.code).toBeGreaterThan(0)
+    // A second request gets an answer of its own, not the first one's.
+    expect((await requestActivation({ libraryPath: out, action: 'deactivate', timeoutSeconds: 15 })).status).toBe('failed')
   }, 180_000)
 })
 

@@ -51,9 +51,8 @@ export function nativeEngine(target: EngineTarget, repo: string | undefined = pr
 }
 
 export interface EntryOptions {
-  /** The program, and how to start it once the engine is registered: importing it, or its `main()`. */
+  /** The program, imported once the engine is registered. */
   program: string
-  start: 'import' | 'main'
   /**
    * Carry the library inside the executable and load that one, whatever `ZAV_LIB_PATH` says.
    * Without this the program sets `ZAV_LIB_PATH` to the library shipped beside it.
@@ -72,9 +71,7 @@ export function engineEntrySource(engine: NativeEngine, options: EntryOptions): 
       ? [`import library from ${JSON.stringify(engine.library)} with { type: 'file' }`, '', 'process.env.ZAV_LIB_PATH = library']
       : ['']),
     'registerNativeEngine(engine)',
-    options.start === 'main'
-      ? `await (await import(${JSON.stringify(options.program)})).main()`
-      : `await import(${JSON.stringify(options.program)})`,
+    `await import(${JSON.stringify(options.program)})`,
     '',
   ].join('\n')
 }

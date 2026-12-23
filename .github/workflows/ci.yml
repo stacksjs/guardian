@@ -341,4 +341,4 @@ jobs:
           GUARDIAN_ZAV_REPO: ${{ env.ZAV_DIR }}
           GUARDIAN_ZAV_BIN: ${{ env.ZAV_DIR }}/zig-out/bin/zav
           GUARDIAN_ZAV_FFI_MODULE: ${{ env.ZAV_DIR }}/ts/index.ts
-        run: bun test ./tests/feature/native-ffi-and-fsevents.test.ts ./tests/feature/compiled-engine.test.ts ./packages/core/test/core.test.ts ./tests/unit/desktop-agent.test.ts ./tests/unit/desktop-supervisor.test.ts ./tests/unit/endpoint-security.test.ts
+        run: bun test ./tests/feature/native-ffi-and-fsevents.test.ts ./tests/feature/compiled-engine.test.ts ./packages/core/test/core.test.ts ./tests/unit/desktop-agent.test.ts ./tests/unit/native-window.test.ts ./tests/unit/endpoint-security.test.ts

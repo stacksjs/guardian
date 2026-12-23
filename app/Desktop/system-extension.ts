@@ -319,12 +319,10 @@ export function isExtensionBundled(execPath: string = process.execPath): boolean
 
 /**
  * The activation code, built from `app/Desktop/native/guardian-sysext.m` into
- * Contents/Frameworks. The app's main executable loads it (`Guardian sysext ...`): AMFI only
- * honours the restricted system-extension.install entitlement on a bundle's main executable.
+ * Contents/Frameworks. The agent loads it, because it is the app's main executable: AMFI only
+ * honours the restricted system-extension.install entitlement there.
  */
 export const SYSEXT_LIBRARY = 'libguardian-sysext.dylib'
-/** The subcommand of the main executable that submits the request. */
-export const SYSEXT_COMMAND = 'sysext'
 
 export type ActivationOutcome =
   | { status: 'activated' }
@@ -356,27 +354,25 @@ export function activationErrorReason(code: number): string {
   return OS_SYSTEM_EXTENSION_ERRORS[code] ?? 'unknown'
 }
 
-/** Map the tool's JSON line (and exit code) onto an outcome. */
-export function parseActivationOutput(stdout: string, exitCode: number | null, action: 'activate' | 'deactivate' = 'activate'): ActivationOutcome {
-  const line = stdout.trim().split('\n').pop() ?? ''
+/** Map the library's JSON onto an outcome. */
+export function parseActivationOutcome(json: string, action: 'activate' | 'deactivate' = 'activate'): ActivationOutcome {
   let parsed: { status?: string, code?: number, message?: string } = {}
   try {
-    parsed = JSON.parse(line)
+    parsed = JSON.parse(json)
   }
   catch {
-    return { status: 'failed', code: -1, reason: 'tool-error', message: line || `${SYSEXT_COMMAND} exited with ${exitCode}` }
+    return { status: 'failed', code: -1, reason: 'library-error', message: json || 'the activation library gave no answer' }
   }
   switch (parsed.status) {
     case 'completed': return { status: action === 'activate' ? 'activated' : 'deactivated' }
     case 'reboot-required': return { status: 'reboot-required' }
     case 'awaiting-approval': return { status: 'awaiting-approval' }
-    case 'timeout': return { status: 'timeout' }
     case 'failed': {
       const code = Number(parsed.code ?? -1)
       return { status: 'failed', code, reason: activationErrorReason(code), message: parsed.message ?? '' }
     }
     default:
-      return { status: 'failed', code: -1, reason: 'tool-error', message: line }
+      return { status: 'failed', code: -1, reason: 'library-error', message: json }
   }
 }
 
@@ -385,24 +381,15 @@ export function sysextLibraryPath(execPath: string = process.execPath): string {
   return path.posix.join(path.posix.dirname(path.posix.dirname(execPath)), 'Frameworks', SYSEXT_LIBRARY)
 }
 
-/**
- * The body of `Guardian sysext activate|deactivate BUNDLE_ID [TIMEOUT_SECONDS]`: load the library
- * and hand it the main thread. It prints one JSON line and exits the process; it never returns.
- */
-export async function runSysextCommand(args: string[], libraryPath: string = process.env.GUARDIAN_SYSEXT_LIB || sysextLibraryPath()): Promise<never> {
-  if (!fs.existsSync(libraryPath)) {
-    console.log(JSON.stringify({ status: 'failed', code: 4, message: 'This build does not include the Endpoint Security extension.' }))
-    process.exit(1)
-  }
+const OUTCOME_CAPACITY = 4096
+const OUTCOME_POLL_MS = 50
+
+async function openActivationLibrary(file: string) {
   const { dlopen, FFIType } = await import('bun:ffi')
-  const lib = dlopen(libraryPath, {
-    guardian_sysext_run: { args: [FFIType.ptr, FFIType.ptr, FFIType.f64], returns: FFIType.i32 },
-  })
-  const cstr = (value: string) => Buffer.from(`${value}\0`, 'utf8')
-  const [action = '', bundleId = ES_EXTENSION_ID, timeout = '30'] = args
-  lib.symbols.guardian_sysext_run(cstr(action), cstr(bundleId), Number(timeout) || 30)
-  // Unreachable: the library exits the process from its dispatch_main loop.
-  process.exit(1)
+  return dlopen(file, {
+    guardian_sysext_start: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    guardian_sysext_outcome: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+  }).symbols
 }
 
 /**
@@ -410,14 +397,13 @@ export async function runSysextCommand(args: string[], libraryPath: string = pro
  * `awaiting-approval`: the user then approves it in System Settings, and the request completes
  * in sysextd without the app. The request must come from the app installed in /Applications,
  * signed with `com.apple.developer.system-extension.install`; anything else fails with an
- * OSSystemExtensionErrorDomain code, returned rather than thrown. `command` is the argv prefix
- * that runs the subcommand: the app's own executable by default.
+ * OSSystemExtensionErrorDomain code, returned rather than thrown. The library stays loaded: a
+ * request awaiting approval still calls back into it.
  */
 export async function requestActivation(options: {
   action?: 'activate' | 'deactivate'
   bundleId?: string
   timeoutSeconds?: number
-  command?: string[]
   libraryPath?: string
 } = {}): Promise<ActivationOutcome> {
   if (process.platform !== 'darwin')
@@ -426,18 +412,21 @@ export async function requestActivation(options: {
   const libraryPath = options.libraryPath ?? sysextLibraryPath()
   if (!fs.existsSync(libraryPath))
     return { status: 'failed', code: 4, reason: 'extension-not-found', message: 'This build does not include the Endpoint Security extension.' }
-  const command = options.command ?? [process.execPath, SYSEXT_COMMAND]
-  const timeoutSeconds = options.timeoutSeconds ?? 30
-  const proc = Bun.spawn([...command, action, options.bundleId ?? ES_EXTENSION_ID, String(timeoutSeconds)], {
-    env: { ...process.env, GUARDIAN_SYSEXT_LIB: libraryPath },
-    stdout: 'pipe',
-    stderr: 'ignore',
-    // The subcommand ends itself after `timeoutSeconds`; this is for one that hangs before it can.
-    timeout: (timeoutSeconds + 5) * 1000,
-    killSignal: 'SIGKILL',
-  })
-  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
-  if (proc.signalCode === 'SIGKILL' && !stdout.trim())
-    return { status: 'timeout' }
-  return parseActivationOutput(stdout, exitCode, action)
+
+  const library = await openActivationLibrary(libraryPath)
+  const cstr = (value: string) => Buffer.from(`${value}\0`, 'utf8')
+  if (library.guardian_sysext_start(cstr(action), cstr(options.bundleId ?? ES_EXTENSION_ID)) !== 0)
+    return { status: 'failed', code: -1, reason: 'library-error', message: 'the activation library refused the request' }
+
+  const buffer = Buffer.alloc(OUTCOME_CAPACITY)
+  const deadline = Date.now() + (options.timeoutSeconds ?? 30) * 1000
+  while (Date.now() < deadline) {
+    const length = library.guardian_sysext_outcome(buffer, buffer.length)
+    if (length < 0)
+      return { status: 'failed', code: -1, reason: 'library-error', message: 'the outcome was too long to read' }
+    if (length > 0)
+      return parseActivationOutcome(buffer.toString('utf8', 0, length), action)
+    await Bun.sleep(OUTCOME_POLL_MS)
+  }
+  return { status: 'timeout' }
 }

@@ -1,7 +1,0 @@
-{
-  "LSMinimumSystemVersion": "13.0",
-  "NSUserNotificationAlertStyle": "alert",
-  "NSDownloadsFolderUsageDescription": "Guardian scans files in your Downloads folder for malware.",
-  "NSDesktopFolderUsageDescription": "Guardian scans files on your Desktop when you enable real-time protection or run a scan.",
-  "NSDocumentsFolderUsageDescription": "Guardian scans files in your Documents folder when you enable real-time protection or run a scan."
-}
